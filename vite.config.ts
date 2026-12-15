@@ -4,15 +4,15 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(({mode}) => {
-  const isProd = mode === 'production';
-  const rawBase = process.env.VITE_BASE_PATH || (isProd ? '/enroll/' : '/');
+export default defineConfig(({command, mode}) => {
+  const isBuild = command === 'build' || mode === 'production';
+  const rawBase = process.env.VITE_BASE_PATH || (isBuild ? '/enroll/' : '/');
   const basePath = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-  const prodApiBase = process.env.VITE_API_BASE || (isProd ? 'https://codilearn.com/enroll/api' : '');
+  const prodApiBase = process.env.VITE_API_BASE || (isBuild ? 'https://codilearn.com/enroll/api' : '');
 
   return {
     base: basePath,
-    define: isProd
+    define: isBuild
       ? {
           'import.meta.env.VITE_API_BASE': JSON.stringify(prodApiBase),
         }

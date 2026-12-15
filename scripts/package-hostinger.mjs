@@ -33,6 +33,20 @@ if (!distHtml.includes('/enroll/assets/')) {
   console.error('Error: dist/index.html does not reference compiled /enroll/assets/ bundles.');
   process.exit(1);
 }
+const distAssetsDir = path.join(DIST_DIR, 'assets');
+if (!fs.existsSync(distAssetsDir)) {
+  console.error('Error: dist/assets/ directory is missing.');
+  process.exit(1);
+}
+for (const assetFile of fs.readdirSync(distAssetsDir)) {
+  if (assetFile.endsWith('.js')) {
+    const jsContent = fs.readFileSync(path.join(distAssetsDir, assetFile), 'utf8');
+    if (jsContent.includes('/src/main.tsx') || jsContent.includes('jsxDEV')) {
+      console.error(`Error: dist/assets/${assetFile} contains development JSX or /src/main.tsx references. Ensure NODE_ENV=production.`);
+      process.exit(1);
+    }
+  }
+}
 
 function addDirectoryToZip(zip, dirPath, zipPrefix = '') {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });

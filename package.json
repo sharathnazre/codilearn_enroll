@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
-    "build:hostinger": "VITE_BASE_PATH=/enroll/ VITE_API_BASE=https://codilearn.com/enroll/api vite build && node scripts/package-hostinger.mjs",
+    "build": "NODE_ENV=production VITE_BASE_PATH=/enroll/ VITE_API_BASE=https://codilearn.com/enroll/api vite build",
+    "build:hostinger": "NODE_ENV=production VITE_BASE_PATH=/enroll/ VITE_API_BASE=https://codilearn.com/enroll/api vite build && node scripts/package-hostinger.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
