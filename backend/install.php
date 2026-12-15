@@ -10,11 +10,15 @@ declare(strict_types=1);
  * - Creates storage/install.lock after successful installation to prevent public reinstallation.
  */
 
-require_once __DIR__ . '/app/Response.php';
-require_once __DIR__ . '/app/Database.php';
-require_once __DIR__ . '/app/Security.php';
-require_once __DIR__ . '/app/Validator.php';
-require_once __DIR__ . '/app/Migrations.php';
+$backendRoot = is_dir(__DIR__ . '/app')
+    ? __DIR__
+    : (is_dir(__DIR__ . '/backend/app') ? __DIR__ . '/backend' : __DIR__);
+
+require_once $backendRoot . '/app/Response.php';
+require_once $backendRoot . '/app/Database.php';
+require_once $backendRoot . '/app/Security.php';
+require_once $backendRoot . '/app/Validator.php';
+require_once $backendRoot . '/app/Migrations.php';
 
 use App\Database;
 use App\Migrations;
@@ -32,7 +36,7 @@ $csrf = Security::getCsrfToken();
 
 $dbMeta = Database::getSafeMeta();
 $paramCheck = Database::verifyConnectionParameters();
-$configHtaccessPath = __DIR__ . '/config/.htaccess';
+$configHtaccessPath = $backendRoot . '/config/.htaccess';
 $configHtaccessOk = false;
 if (is_file($configHtaccessPath) && is_readable($configHtaccessPath)) {
     $htContent = (string)@file_get_contents($configHtaccessPath);

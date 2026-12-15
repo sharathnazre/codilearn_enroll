@@ -8,10 +8,14 @@ declare(strict_types=1);
  * - Otherwise renders the compiled React CRM SPA shell so /enroll/login.php opens Admin Login directly.
  */
 
-require_once __DIR__ . '/app/Response.php';
-require_once __DIR__ . '/app/Database.php';
-require_once __DIR__ . '/app/Security.php';
-require_once __DIR__ . '/app/Auth.php';
+$backendRoot = is_dir(__DIR__ . '/app')
+    ? __DIR__
+    : (is_dir(__DIR__ . '/backend/app') ? __DIR__ . '/backend' : __DIR__);
+
+require_once $backendRoot . '/app/Response.php';
+require_once $backendRoot . '/app/Database.php';
+require_once $backendRoot . '/app/Security.php';
+require_once $backendRoot . '/app/Auth.php';
 
 use App\Auth;
 use App\Database;

@@ -7,9 +7,13 @@ declare(strict_types=1);
  * and <base href="/enroll/" /> so every route, redirect, API call, and asset stays under /enroll/.
  */
 
-require_once __DIR__ . '/app/Response.php';
-require_once __DIR__ . '/app/Database.php';
-require_once __DIR__ . '/app/Security.php';
+$backendRoot = is_dir(__DIR__ . '/app')
+    ? __DIR__
+    : (is_dir(__DIR__ . '/backend/app') ? __DIR__ . '/backend' : __DIR__);
+
+require_once $backendRoot . '/app/Response.php';
+require_once $backendRoot . '/app/Database.php';
+require_once $backendRoot . '/app/Security.php';
 
 use App\Database;
 use App\Security;
@@ -37,29 +41,39 @@ $runtimeConfig = [
     'dbPasswordConfigured' => Database::isPasswordConfigured(),
 ];
 
-$spaHtmlFile = __DIR__ . '/index.html';
+$htmlCandidates = [
+    __DIR__ . '/index.html',
+    __DIR__ . '/dist-hostinger/index.html',
+    dirname(__DIR__) . '/index.html',
+    dirname(__DIR__) . '/dist-hostinger/index.html',
+];
+
 $devHtmlUploaded = false;
-if (is_file($spaHtmlFile) && is_readable($spaHtmlFile)) {
-    $html = (string)file_get_contents($spaHtmlFile);
+foreach ($htmlCandidates as $candidate) {
+    if (!is_file($candidate) || !is_readable($candidate)) {
+        continue;
+    }
+    $html = (string)file_get_contents($candidate);
     if (stripos($html, '/src/main.tsx') !== false) {
         $devHtmlUploaded = true;
-    } else {
-        $inject = '<script>window.__CRM_CONFIG__=' . json_encode($runtimeConfig, JSON_UNESCAPED_SLASHES) . ';</script>';
-        $baseHref = rtrim($basePath, '/') . '/';
-        $baseTag = stripos($html, '<base ') === false
-            ? '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '" />' . "\n    "
-            : '';
-        $html = preg_replace_callback(
-            '/<head>/i',
-            static fn (): string => "<head>\n    {$baseTag}{$inject}",
-            $html,
-            1
-        ) ?? $html;
-        header('Content-Type: text/html; charset=utf-8');
-        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-        echo $html;
-        exit;
+        continue;
     }
+
+    $inject = '<script>window.__CRM_CONFIG__=' . json_encode($runtimeConfig, JSON_UNESCAPED_SLASHES) . ';</script>';
+    $baseHref = rtrim($basePath, '/') . '/';
+    $baseTag = stripos($html, '<base ') === false
+        ? '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '" />' . "\n    "
+        : '';
+    $html = preg_replace_callback(
+        '/<head>/i',
+        static fn (): string => "<head>\n    {$baseTag}{$inject}",
+        $html,
+        1
+    ) ?? $html;
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    echo $html;
+    exit;
 }
 
 header('Content-Type: text/html; charset=utf-8');
