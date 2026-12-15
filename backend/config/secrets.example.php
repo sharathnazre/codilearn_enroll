@@ -2,8 +2,8 @@
 /**
  * Example Protected Secrets File (copy to config/secrets.php on Hostinger).
  *
- * Deployment path on Hostinger:
- *   public_html/enroll/config/secrets.php
+ * Deployment path on Hostinger (subdomain document root):
+ *   backend/config/secrets.php
  *
  * Security requirements:
  *  - Set file permissions to 0600 or 0640.

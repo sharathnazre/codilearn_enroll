@@ -18,6 +18,7 @@ const PROTECTED_SHORT_PREFIXES = [
   '/enquiries',
   '/followups',
   '/courses',
+  '/counsellors',
   '/reports',
   '/settings',
   '/diagnostics',
@@ -44,25 +45,25 @@ const RouterView: React.FC = () => {
   useEffect(() => {
     if (authLoading) return;
 
-    // Redirect already-authenticated users away from login to /enroll/dashboard/
+    // Redirect already-authenticated users away from login to /dashboard/
     if (isLoginRoute && user) {
       navigate(dashboardPath, { replace: true });
       return;
     }
 
-    // Normalize legacy /admin/login URL to canonical /enroll/login/
+    // Normalize legacy /admin/login URL to canonical /login/
     if (route === '/admin/login' && !user) {
       navigate(loginPath, { replace: true });
       return;
     }
 
-    // Redirect logged-out users attempting to open any protected page to /enroll/login/
+    // Redirect logged-out users attempting to open any protected page to /login/
     if (isAdminRoute && !user) {
       navigate(loginPath, { replace: true });
       return;
     }
 
-    // Normalize bare /admin to /enroll/dashboard/
+    // Normalize bare /admin to /dashboard/
     if (user && route === '/admin') {
       navigate(dashboardPath, { replace: true });
     }
@@ -99,6 +100,7 @@ const RouterView: React.FC = () => {
     if (route === '/admin/enquiries' || route === '/enquiries') return <EnquiriesPage />;
     if (route === '/admin/followups' || route === '/followups') return <FollowupsPage />;
     if (route === '/admin/courses' || route === '/courses') return <CoursesPage />;
+    if (route === '/admin/counsellors' || route === '/counsellors') return <SettingsPage initialTab="users" />;
     if (route === '/admin/reports' || route === '/reports') return <ReportsImportPage />;
     if (route === '/admin/settings' || route === '/settings') return <SettingsPage />;
     if (route === '/admin/diagnostics' || route === '/diagnostics') return <DiagnosticsPage />;

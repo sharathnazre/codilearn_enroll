@@ -484,7 +484,7 @@ export const PublicEnquiryPage: React.FC = () => {
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
             <span>
               <strong>Static Preview Mode:</strong> The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to{' '}
-              <code className="font-mono-tabular">public_html/enroll/</code>. No simulated writes are performed here.
+              <code className="font-mono-tabular">https://enroll.codilearn.com/</code>. No simulated writes are performed here.
             </span>
             <button
               type="button"
@@ -502,7 +502,7 @@ export const PublicEnquiryPage: React.FC = () => {
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
             <span>
               <strong>Hostinger Production API / Database Error:</strong>{' '}
-              {apiWarning || 'Unable to verify the live PHP REST API (/enroll/backend/api/health.php) or Hostinger MariaDB connection.'}
+              {apiWarning || 'Unable to verify the live PHP REST API (/backend/api/health.php) or Hostinger MariaDB connection.'}
             </span>
             <div className="flex items-center gap-3 shrink-0">
               <button

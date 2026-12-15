@@ -20,7 +20,7 @@ try {
 } catch (\Throwable $e) {
     Response::log('PUBLIC_SETTINGS_ERROR: ' . $e->getMessage());
     Response::error(
-        'CRM tables are not initialized yet. Run /enroll/install.php to complete non-destructive database setup.',
+        'CRM tables are not initialized yet. Run /install.php to complete non-destructive database setup.',
         503
     );
 }

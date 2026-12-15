@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 /**
- * Hostinger Subdirectory Entry Point (/enroll/index.php).
- * Serves the compiled React SPA shell with centralized subdirectory runtime configuration
- * and <base href="/enroll/" /> so every route, redirect, API call, and asset stays under /enroll/.
+ * Hostinger Subdomain Entry Point (https://enroll.codilearn.com/index.php).
+ * Serves the compiled React SPA shell with centralized subdomain runtime configuration
+ * and <base href="/" /> so every route, redirect, API call, and asset resolves cleanly at the subdomain root.
  */
 
 $backendRoot = is_dir(__DIR__ . '/app')
@@ -96,11 +96,11 @@ http_response_code(503);
     <div class="card">
         <h1>Student Enquiry CRM</h1>
         <?php if ($devHtmlUploaded): ?>
-            <p><strong>Uncompiled Vite development <code>index.html</code> detected.</strong> The uploaded <code>index.html</code> still references <code>/src/main.tsx</code> instead of compiled <code>/enroll/assets/*.js</code> and <code>/enroll/assets/*.css</code>.</p>
-            <p>Upload the compiled production <code>dist/index.html</code> and <code>dist/assets/</code> (from <code>frontend-dist-enroll.zip</code>) into <code>public_html/enroll/</code> without overwriting <code>api/</code>, <code>config/</code>, or <code>storage/</code>.</p>
+            <p><strong>Uncompiled Vite development <code>index.html</code> detected.</strong> The uploaded <code>index.html</code> still references <code>/src/main.tsx</code> instead of compiled <code>/assets/*.js</code> and <code>/assets/*.css</code>.</p>
+            <p>Upload the compiled production <code>index.html</code> and <code>assets/</code> (from <code>dist-hostinger/</code>) into the <code>enroll.codilearn.com</code> document root without overwriting <code>backend/</code> or <code>backend/config/secrets.php</code>.</p>
         <?php else: ?>
-            <p>The PHP backend is active at <code><?= Security::e($appUrl) ?></code>, but the compiled frontend bundle (<code>index.html</code> &amp; <code>assets/</code>) has not been deployed into this folder yet.</p>
-            <p>Extract the compiled production frontend (<code>frontend-dist-enroll.zip</code>) into <code>public_html/enroll/</code>. To initialize the database, open <a href="<?= Security::e(Security::appUrl('install.php')) ?>">install.php</a>.</p>
+            <p>The PHP backend is active at <code><?= Security::e($appUrl) ?></code>, but the compiled frontend bundle (<code>index.html</code> &amp; <code>assets/</code>) has not been deployed into the subdomain root yet.</p>
+            <p>Upload the compiled production <code>index.html</code> and <code>assets/</code> into the subdomain document root. To verify database setup, open <a href="<?= Security::e(Security::appUrl('install.php')) ?>">install.php</a>.</p>
         <?php endif; ?>
     </div>
 </body>

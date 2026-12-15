@@ -1,46 +1,44 @@
 {
-  "generated_at": "2026-12-15T20:33:22.383Z",
-  "vite_base": "/enroll/",
-  "production_url": "https://codilearn.com/enroll/",
-  "api_base": "https://codilearn.com/enroll/backend/api",
-  "target_hostinger_directory": "public_html/enroll/",
+  "generated_at": "2026-12-15T20:58:00.064Z",
+  "vite_base": "/",
+  "production_url": "https://enroll.codilearn.com/",
+  "app_url": "https://enroll.codilearn.com",
+  "base_path": "/",
+  "api_base": "https://enroll.codilearn.com/backend/api",
+  "login_url": "https://enroll.codilearn.com/login/",
+  "dashboard_url": "https://enroll.codilearn.com/dashboard/",
   "src_main_tsx_absent": true,
-  "generated_js": "/enroll/assets/index-m5EwUglV.js",
-  "generated_css": "/enroll/assets/index-PN9NwHE-.css",
-  "files_to_upload": [
+  "legacy_enroll_path_absent": true,
+  "generated_js": "/assets/index-BmQoQycM.js",
+  "generated_css": "/assets/index-Dbp1EDh2.css",
+  "frontend_files": [
     {
-      "relative_path": "assets/index-m5EwUglV.js",
-      "hostinger_destination": "public_html/enroll/assets/index-m5EwUglV.js",
-      "bytes": 910813,
-      "sha256": "101e1d0c9f3ba2b1573feab97387887a86383b5b975ba31a6f332b0ce1acf154"
+      "relative_path": "assets/index-BmQoQycM.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-BmQoQycM.js",
+      "bytes": 910884,
+      "sha256": "1eb13dccc277779f6e21f95183d211908554ae031f08d27ad92fa8bbd1956f77"
     },
     {
-      "relative_path": "assets/index-PN9NwHE-.css",
-      "hostinger_destination": "public_html/enroll/assets/index-PN9NwHE-.css",
-      "bytes": 44534,
-      "sha256": "4f9d89772521313348a8dea46acdda78611139971a6b4bb040593372ac848264"
+      "relative_path": "assets/index-Dbp1EDh2.css",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-Dbp1EDh2.css",
+      "bytes": 44507,
+      "sha256": "1325926e38ceca49f09f0a55aef994e7a7b84572bac762d69f21665b6ef7f7d1"
     },
     {
       "relative_path": "index.html",
-      "hostinger_destination": "public_html/enroll/index.html",
-      "bytes": 1505,
-      "sha256": "a0bb679e48db83f05bbfd83a9e0d57b305e270eb5090757b3d8b03c00a4aaca6"
+      "hostinger_destination": "<enroll.codilearn.com document root>/index.html",
+      "bytes": 1491,
+      "sha256": "9741fc289f4df3e56b176718f5acccb28d88d0e3b26367e0d88049f205ffa389"
     }
   ],
   "preserve_existing_on_hostinger": [
-    "backend/",
-    "api/",
-    "app/",
-    "config/",
-    "config/secrets.php",
-    "storage/",
-    "vendor/",
-    "index.php",
-    "install.php",
-    "login.php",
-    ".htaccess"
+    "backend/config/secrets.php",
+    "backend/storage/install.lock",
+    "backend/storage/uploads/",
+    "Hostinger MariaDB u732498060_enroll (all 55 tables and existing records)"
   ],
   "do_not_modify": [
-    "public_html/ (WordPress root)"
+    "public_html/ (WordPress root)",
+    "public_html/.htaccess"
   ]
 }

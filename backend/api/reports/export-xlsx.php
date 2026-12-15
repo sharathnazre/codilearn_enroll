@@ -102,4 +102,4 @@ if (class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)) {
 }
 
 // Clear error if PhpSpreadsheet Composer package is not yet installed
-Response::error('PhpSpreadsheet is not installed yet. Run "composer install" inside public_html/enroll/ or use CSV export.', 501);
+Response::error('PhpSpreadsheet is not installed yet. Run "composer install" inside the backend/ directory or use CSV export.', 501);

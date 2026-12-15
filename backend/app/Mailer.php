@@ -150,7 +150,7 @@ final class Mailer
         }
 
         if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
-            $err = 'PHPMailer is not installed. Run "composer install" inside public_html/enroll/ to enable SMTP delivery.';
+            $err = 'PHPMailer is not installed. Run "composer install" inside the backend/ directory to enable SMTP delivery.';
             self::updateLog($pdo, $logId, 'Failed', $err);
             return ['sent' => false, 'error' => $err, 'log_id' => $logId];
         }

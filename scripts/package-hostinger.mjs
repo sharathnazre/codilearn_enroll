@@ -4,29 +4,30 @@ import path from 'path';
 import JSZip from 'jszip';
 
 const ROOT = process.cwd();
-const DIST_DIR = path.join(ROOT, 'dist');
-const BACKEND_DIR = path.join(ROOT, 'backend');
 const OUT_DIR = path.join(ROOT, 'dist-hostinger');
-const OUT_FULL_ZIP = path.join(OUT_DIR, 'student-enquiry-crm-hostinger.zip');
-const OUT_FRONTEND_ZIP = path.join(OUT_DIR, 'frontend-dist-enroll.zip');
+const BACKEND_DIR = path.join(ROOT, 'backend');
+const OUT_FRONTEND_ZIP = path.join(OUT_DIR, 'enroll-subdomain-frontend.zip');
+const OUT_FULL_ZIP = path.join(OUT_DIR, 'enroll-subdomain-full.zip');
 const OUT_MANIFEST = path.join(OUT_DIR, 'DEPLOYMENT_MANIFEST.json');
 
-if (!fs.existsSync(DIST_DIR)) {
-  console.error('Error: dist/ does not exist. Run "npm run build" first.');
+if (!fs.existsSync(OUT_DIR)) {
+  console.error('Error: dist-hostinger/ does not exist. Run "npm run build" first.');
   process.exit(1);
 }
 
-const distIndexPath = path.join(DIST_DIR, 'index.html');
-if (!fs.existsSync(distIndexPath)) {
-  console.error('Error: dist/index.html is missing.');
+const outIndexPath = path.join(OUT_DIR, 'index.html');
+if (!fs.existsSync(outIndexPath)) {
+  console.error('Error: dist-hostinger/index.html is missing.');
   process.exit(1);
 }
 
-// Strict production build verification before packaging
-const distHtml = fs.readFileSync(distIndexPath, 'utf8');
+// Strict subdomain production build verification before packaging
+const distHtml = fs.readFileSync(outIndexPath, 'utf8');
 const forbiddenPatterns = [
   '/src/main.tsx',
   '/enroll/src/main.tsx',
+  '/enroll/assets/',
+  'codilearn.com/enroll',
   '/src/App.tsx',
   'localhost',
   '.run.app',
@@ -35,51 +36,58 @@ const forbiddenPatterns = [
 ];
 for (const bad of forbiddenPatterns) {
   if (distHtml.includes(bad)) {
-    console.error(`Error: dist/index.html contains forbidden development reference "${bad}".`);
+    console.error(`Error: dist-hostinger/index.html contains forbidden reference "${bad}".`);
     process.exit(1);
   }
 }
 
-const jsMatch = distHtml.match(/src="\/enroll\/(assets\/[^"]+\.js)"/);
-const cssMatch = distHtml.match(/href="\/enroll\/(assets\/[^"]+\.css)"/);
+const jsMatch = distHtml.match(/src="\/(assets\/[^"]+\.js)"/);
+const cssMatch = distHtml.match(/href="\/(assets\/[^"]+\.css)"/);
 if (!jsMatch || !cssMatch) {
-  console.error('Error: dist/index.html does not reference compiled /enroll/assets/*.js and /enroll/assets/*.css.');
+  console.error('Error: dist-hostinger/index.html does not reference compiled /assets/*.js and /assets/*.css.');
   process.exit(1);
 }
 
 const referencedJsRel = jsMatch[1];
 const referencedCssRel = cssMatch[1];
-const referencedJsAbs = path.join(DIST_DIR, referencedJsRel);
-const referencedCssAbs = path.join(DIST_DIR, referencedCssRel);
+const referencedJsAbs = path.join(OUT_DIR, referencedJsRel);
+const referencedCssAbs = path.join(OUT_DIR, referencedCssRel);
 if (!fs.existsSync(referencedJsAbs) || !fs.existsSync(referencedCssAbs)) {
-  console.error('Error: Referenced compiled JS or CSS file is missing in dist/assets/.');
+  console.error('Error: Referenced compiled JS or CSS file is missing in dist-hostinger/assets/.');
   process.exit(1);
 }
 
-const distAssetsDir = path.join(DIST_DIR, 'assets');
-for (const assetFile of fs.readdirSync(distAssetsDir)) {
+const outAssetsDir = path.join(OUT_DIR, 'assets');
+for (const assetFile of fs.readdirSync(outAssetsDir)) {
   if (assetFile.endsWith('.js')) {
-    const jsContent = fs.readFileSync(path.join(distAssetsDir, assetFile), 'utf8');
+    const jsContent = fs.readFileSync(path.join(outAssetsDir, assetFile), 'utf8');
     if (jsContent.includes('/src/main.tsx') || jsContent.includes('jsxDEV')) {
-      console.error(`Error: dist/assets/${assetFile} contains development JSX or /src/main.tsx references. Ensure NODE_ENV=production.`);
+      console.error(`Error: dist-hostinger/assets/${assetFile} contains development JSX or /src/main.tsx references. Ensure NODE_ENV=production.`);
+      process.exit(1);
+    }
+    if (jsContent.includes('codilearn.com/enroll')) {
+      console.error(`Error: dist-hostinger/assets/${assetFile} still contains legacy codilearn.com/enroll reference.`);
       process.exit(1);
     }
   }
 }
 
-function collectFiles(dirPath, prefix = '') {
+function collectBuildFiles(dirPath, prefix = '') {
   const results = [];
   const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (entry.name.endsWith('.zip') || entry.name === 'DEPLOYMENT_MANIFEST.json') {
+      continue;
+    }
     const abs = path.join(dirPath, entry.name);
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      results.push(...collectFiles(abs, rel));
+      results.push(...collectBuildFiles(abs, rel));
     } else if (entry.isFile()) {
       const buf = fs.readFileSync(abs);
       results.push({
         relative_path: rel,
-        hostinger_destination: `public_html/enroll/${rel}`,
+        hostinger_destination: `<enroll.codilearn.com document root>/${rel}`,
         bytes: buf.length,
         sha256: crypto.createHash('sha256').update(buf).digest('hex'),
       });
@@ -88,64 +96,56 @@ function collectFiles(dirPath, prefix = '') {
   return results;
 }
 
-function addDirectoryToZip(zip, dirPath, zipPrefix = '') {
+function addDirectoryToZip(zip, dirPath, zipPrefix = '', skipPackagedArtifacts = false) {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
   for (const entry of entries) {
-    const abs = path.join(dirPath, entry.name);
-    const rel = zipPrefix ? `${zipPrefix}/${entry.name}` : entry.name;
-    // Never bundle local secret files or install locks (preserves existing Hostinger config/secrets.php on extract)
+    if (skipPackagedArtifacts && (entry.name.endsWith('.zip') || entry.name === 'DEPLOYMENT_MANIFEST.json')) {
+      continue;
+    }
+    // Never bundle local secret files or install locks (preserves existing Hostinger backend/config/secrets.php)
     if (entry.name === 'secrets.php' || entry.name === 'secrets.local.php' || entry.name === 'install.lock' || entry.name.endsWith('.log')) {
       continue;
     }
+    const abs = path.join(dirPath, entry.name);
+    const rel = zipPrefix ? `${zipPrefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      addDirectoryToZip(zip, abs, rel);
+      addDirectoryToZip(zip, abs, rel, skipPackagedArtifacts);
     } else if (entry.isFile()) {
       zip.file(rel, fs.readFileSync(abs));
     }
   }
 }
 
-fs.mkdirSync(OUT_DIR, { recursive: true });
-
-// Remove stale generated frontend files in dist-hostinger/ and write fresh compiled dist/ directly into dist-hostinger/
-fs.rmSync(path.join(OUT_DIR, 'assets'), { recursive: true, force: true });
-fs.rmSync(path.join(OUT_DIR, 'deploy-to-public_html-enroll'), { recursive: true, force: true });
-fs.rmSync(path.join(OUT_DIR, 'index.html'), { force: true });
-fs.cpSync(DIST_DIR, OUT_DIR, { recursive: true, force: true });
-
-const distFiles = collectFiles(DIST_DIR);
+const buildFiles = collectBuildFiles(OUT_DIR);
 const manifest = {
   generated_at: new Date().toISOString(),
-  vite_base: '/enroll/',
-  production_url: 'https://codilearn.com/enroll/',
-  api_base: 'https://codilearn.com/enroll/backend/api',
-  target_hostinger_directory: 'public_html/enroll/',
-  src_main_tsx_absent: !distHtml.includes('/src/main.tsx') && !distHtml.includes('/enroll/src/main.tsx'),
-  generated_js: `/enroll/${referencedJsRel}`,
-  generated_css: `/enroll/${referencedCssRel}`,
-  files_to_upload: distFiles,
+  vite_base: '/',
+  production_url: 'https://enroll.codilearn.com/',
+  app_url: 'https://enroll.codilearn.com',
+  base_path: '/',
+  api_base: 'https://enroll.codilearn.com/backend/api',
+  login_url: 'https://enroll.codilearn.com/login/',
+  dashboard_url: 'https://enroll.codilearn.com/dashboard/',
+  src_main_tsx_absent: !distHtml.includes('/src/main.tsx'),
+  legacy_enroll_path_absent: !distHtml.includes('/enroll/'),
+  generated_js: `/${referencedJsRel}`,
+  generated_css: `/${referencedCssRel}`,
+  frontend_files: buildFiles,
   preserve_existing_on_hostinger: [
-    'backend/',
-    'api/',
-    'app/',
-    'config/',
-    'config/secrets.php',
-    'storage/',
-    'vendor/',
-    'index.php',
-    'install.php',
-    'login.php',
-    '.htaccess',
+    'backend/config/secrets.php',
+    'backend/storage/install.lock',
+    'backend/storage/uploads/',
+    'Hostinger MariaDB u732498060_enroll (all 55 tables and existing records)',
   ],
-  do_not_modify: ['public_html/ (WordPress root)'],
+  do_not_modify: ['public_html/ (WordPress root)', 'public_html/.htaccess'],
 };
 
 const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
 fs.writeFileSync(OUT_MANIFEST, manifestJson, 'utf8');
 
-// Package 1: Frontend-ONLY compiled dist/ contents + DEPLOYMENT_MANIFEST.json (safe to extract into public_html/enroll/)
+// Package 1: Frontend-ONLY compiled build (index.html + assets/* + DEPLOYMENT_MANIFEST.json)
 const frontendZip = new JSZip();
-addDirectoryToZip(frontendZip, DIST_DIR, '');
+addDirectoryToZip(frontendZip, OUT_DIR, '', true);
 frontendZip.file('DEPLOYMENT_MANIFEST.json', manifestJson);
 const frontendBuf = await frontendZip.generateAsync({
   type: 'nodebuffer',
@@ -154,19 +154,24 @@ const frontendBuf = await frontendZip.generateAsync({
 });
 fs.writeFileSync(OUT_FRONTEND_ZIP, frontendBuf);
 
-// Package 2: Complete Full-Stack Hostinger package (dist/ + PHP backend, excluding config/secrets.php and install.lock)
+// Package 2: Complete Subdomain Document Root Package matching the exact Hostinger layout:
+//   index.html, assets/, index.php, login.php, install.php, .htaccess, backend/*
+//   (excludes secrets.php and install.lock so existing Hostinger credentials/locks are never overwritten)
 const fullZip = new JSZip();
-addDirectoryToZip(fullZip, DIST_DIR, '');
-addDirectoryToZip(fullZip, BACKEND_DIR, '');
-fullZip.file('DEPLOYMENT_MANIFEST.json', manifestJson);
-fullZip.file('storage/logs/.gitkeep', '');
-fullZip.file('storage/uploads/logos/.gitkeep', '');
-for (const doc of ['README.md', 'HOSTINGER_DEPLOYMENT.md', 'DATABASE_SETUP.md', 'API_DOCUMENTATION.md', 'TEST_REPORT.md']) {
-  const docPath = path.join(ROOT, doc);
-  if (fs.existsSync(docPath)) {
-    fullZip.file(doc, fs.readFileSync(docPath));
+addDirectoryToZip(fullZip, OUT_DIR, '', true);
+
+for (const rootEntry of ['index.php', 'login.php', 'install.php', '.htaccess']) {
+  const srcFile = path.join(BACKEND_DIR, rootEntry);
+  if (fs.existsSync(srcFile)) {
+    fullZip.file(rootEntry, fs.readFileSync(srcFile));
   }
 }
+
+addDirectoryToZip(fullZip, BACKEND_DIR, 'backend', false);
+fullZip.file('backend/storage/logs/.gitkeep', '');
+fullZip.file('backend/storage/uploads/logos/.gitkeep', '');
+fullZip.file('DEPLOYMENT_MANIFEST.json', manifestJson);
+
 const fullBuf = await fullZip.generateAsync({
   type: 'nodebuffer',
   compression: 'DEFLATE',
@@ -175,6 +180,5 @@ const fullBuf = await fullZip.generateAsync({
 fs.writeFileSync(OUT_FULL_ZIP, fullBuf);
 
 console.log(`Deployment manifest written -> ${OUT_MANIFEST}`);
-console.log(`Frontend-only dist/ package: ${Object.keys(frontendZip.files).length} entries -> ${OUT_FRONTEND_ZIP} (${(frontendBuf.length / 1024).toFixed(1)} KB)`);
-console.log(`Full Hostinger package: ${Object.keys(fullZip.files).length} entries -> ${OUT_FULL_ZIP} (${(fullBuf.length / 1024).toFixed(1)} KB)`);
-
+console.log(`Frontend-only subdomain ZIP: ${Object.keys(frontendZip.files).length} entries -> ${OUT_FRONTEND_ZIP} (${(frontendBuf.length / 1024).toFixed(1)} KB)`);
+console.log(`Full subdomain document-root ZIP: ${Object.keys(fullZip.files).length} entries -> ${OUT_FULL_ZIP} (${(fullBuf.length / 1024).toFixed(1)} KB)`);

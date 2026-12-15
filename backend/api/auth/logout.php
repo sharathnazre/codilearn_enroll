@@ -2,9 +2,9 @@
 declare(strict_types=1);
 
 /**
- * POST /enroll/api/auth/logout.php
- * Ends the active SECRM_SESSID session, expires session cookies on /enroll/,
- * rotates a fresh guest CSRF token, and returns centralized /enroll/login redirect metadata.
+ * POST /backend/api/auth/logout.php
+ * Ends the active SECRM_SESSID session, expires session cookies on /,
+ * rotates a fresh guest CSRF token, and returns centralized /login/ redirect metadata.
  */
 
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';

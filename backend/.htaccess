@@ -1,5 +1,5 @@
-# Student Enquiry CRM Subdirectory Rules (public_html/enroll/.htaccess)
-# Isolates /enroll/ from root WordPress (public_html/.htaccess) without modifying WordPress.
+# Student Enquiry CRM Subdomain Rules (https://enroll.codilearn.com/.htaccess)
+# Dedicated subdomain document root — completely independent from WordPress (public_html/.htaccess).
 
 DirectoryIndex index.php index.html
 Options -Indexes
@@ -26,9 +26,9 @@ ErrorDocument 404 default
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteBase /enroll/
+    RewriteBase /
 
-    # Enforce HTTPS while preserving the full /enroll/ subdirectory URI (no redirect loops behind proxy/CDN)
+    # Enforce HTTPS cleanly (no redirect loops behind proxy/CDN)
     RewriteCond %{HTTPS} !=on
     RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
     RewriteCond %{HTTP:CF-Visitor} !"https" [NC]
@@ -38,33 +38,30 @@ ErrorDocument 404 default
     RewriteRule ^(backend/)?(app|config|database|vendor|cron|storage/logs)/ - [F,L]
     RewriteRule ^(src|scripts)/ - [F,L]
 
-    # Always route index.html through index.php so <base href="/enroll/" /> and window.__CRM_CONFIG__ are injected
+    # Route index.html through index.php so <base href="/" /> and window.__CRM_CONFIG__ are injected
     RewriteRule ^index\.html$ index.php [L]
 
-    # Never rewrite missing /api/ or /backend/api/ routes to index.php/index.html or parent WordPress (return HTTP 404)
+    # Never rewrite missing /backend/api/ or /api/ requests to index.php/index.html (return HTTP 404)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^(backend/)?api/ - [R=404,L]
 
-    # Never rewrite missing compiled assets inside dist-hostinger/assets/ to index.php (return HTTP 404)
+    # Never rewrite missing compiled static assets to index.php (return HTTP 404)
     RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteRule ^dist-hostinger/assets/ - [R=404,L]
+    RewriteRule ^assets/ - [R=404,L]
 
-    # Serve existing physical files (backend/api/*.php, install.php, login.php, assets/*, dist-hostinger/assets/*, storage/uploads/*) directly
+    # Serve existing physical files (backend/api/*.php, install.php, login.php, assets/*, backend/storage/uploads/*) directly
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteRule ^ - [L]
 
-    # Fallback: if /enroll/assets/* is not copied into public_html/enroll/assets/, serve transparently from dist-hostinger/assets/
-    RewriteRule ^assets/(.+)$ dist-hostinger/assets/$1 [L]
-
-    # Serve subdirectory root (/enroll/) via public_html/enroll/index.php
+    # Serve subdomain root (/) via index.php
     RewriteRule ^$ index.php [L]
 
-    # Explicitly keep canonical CRM SPA routes inside /enroll/ (prevents WordPress or stale subdirs from intercepting)
-    RewriteRule ^(login|dashboard|enquiries|followups|courses|reports|settings|diagnostics)(/.*)?$ index.php [L]
+    # Route canonical CRM React SPA paths to index.php
+    RewriteRule ^(login|dashboard|enquiries|followups|courses|counsellors|reports|settings|diagnostics)(/.*)?$ index.php [L]
 
     # Exclude other existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
     RewriteCond %{REQUEST_FILENAME} !-d
 
-    # Route all remaining CRM React SPA paths (/admin/*) to public_html/enroll/index.php
+    # Route remaining CRM SPA paths (/admin/*) to index.php
     RewriteRule ^ index.php [L]
 </IfModule>

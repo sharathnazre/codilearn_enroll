@@ -55,9 +55,13 @@ const MEDIA_SLOTS = [
   { slot: 'favicon', label: 'Browser Favicon', hint: 'PNG or ICO (32x32 / 64x64)' },
 ];
 
-export const SettingsPage: React.FC = () => {
+export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initialTab = 'general' }) => {
   const { hasPermission, toast, refreshPublicBundle } = useApp();
-  const [activeTab, setActiveTab] = useState<SettingsTabId>('general');
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

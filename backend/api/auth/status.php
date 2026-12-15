@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 /**
- * GET /enroll/api/auth/status.php
- * Verifies current SECRM_SESSID administrator session against Hostinger MySQL via centralized PDO
+ * GET /backend/api/auth/status.php
+ * Verifies current SECRM_SESSID administrator session against Hostinger MariaDB via centralized PDO
  * and issues the session CSRF token. Never exposes database credentials.
  */
 
@@ -52,7 +52,7 @@ try {
         'csrf_token' => Security::getCsrfToken(),
         'installed' => false,
         'db_configured' => true,
-        'warning' => 'CRM database tables are not initialized yet. Run /enroll/install.php to complete setup.',
+        'warning' => 'CRM database tables are not initialized yet. Run /install.php to complete setup.',
     ]), 'Database connected; installation required.');
 }
 

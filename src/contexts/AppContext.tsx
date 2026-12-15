@@ -39,7 +39,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
   settings: {
     general: {
       institute_name: 'CodiLearn Institute',
-      website_url: 'https://codilearn.com/enroll',
+      website_url: 'https://enroll.codilearn.com',
       contact_email: 'admissions@codilearn.com',
       contact_phone: '+91 98765 43210',
       whatsapp_number: '919876543210',
@@ -114,7 +114,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
       is_active: true,
       links: [
         { id: 4, label: 'Submit Enquiry', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
-        { id: 5, label: 'Admin Portal', url: '/enroll/login/', open_new_tab: false, sort_order: 2, is_active: true },
+        { id: 5, label: 'Admin Portal', url: '/login/', open_new_tab: false, sort_order: 2, is_active: true },
       ],
     },
   ],
@@ -208,7 +208,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const isProtected =
         current === '/admin' ||
         current.startsWith('/admin/') ||
-        ['/dashboard', '/enquiries', '/followups', '/courses', '/reports', '/settings', '/diagnostics'].some(
+        ['/dashboard', '/enquiries', '/followups', '/courses', '/counsellors', '/reports', '/settings', '/diagnostics'].some(
           (p) => current === p || current.startsWith(`${p}/`)
         );
       if (isProtected) {

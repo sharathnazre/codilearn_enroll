@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "NODE_ENV=production VITE_BASE_PATH=/enroll/ VITE_API_BASE=https://codilearn.com/enroll/backend/api vite build",
-    "build:hostinger": "NODE_ENV=production VITE_BASE_PATH=/enroll/ VITE_API_BASE=https://codilearn.com/enroll/backend/api vite build && node scripts/package-hostinger.mjs",
+    "build": "NODE_ENV=production VITE_BASE_PATH=/ VITE_APP_BASE=https://enroll.codilearn.com VITE_API_BASE=https://enroll.codilearn.com/backend/api vite build",
+    "build:hostinger": "NODE_ENV=production VITE_BASE_PATH=/ VITE_APP_BASE=https://enroll.codilearn.com VITE_API_BASE=https://enroll.codilearn.com/backend/api vite build && node scripts/package-hostinger.mjs",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist dist-hostinger server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

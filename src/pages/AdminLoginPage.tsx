@@ -151,7 +151,7 @@ export const AdminLoginPage: React.FC = () => {
           {showPreviewBanner && (
             <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
               <strong>Static Preview Mode:</strong> This preview serves only the React frontend and does not run PHP 8.2+ or Hostinger MariaDB. Deploy to{' '}
-              <code className="font-mono-tabular">https://codilearn.com/enroll/</code> to sign in against the live PHP API.
+              <code className="font-mono-tabular">https://enroll.codilearn.com/</code> to sign in against the live PHP API.
             </div>
           )}
 

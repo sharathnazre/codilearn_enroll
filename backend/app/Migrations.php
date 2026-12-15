@@ -276,7 +276,7 @@ final class Migrations
         $report[] = self::runStep($pdo, '2026_01_01_0005_default_settings', 'Seed default settings, menu, footer, and theme if missing', static function (PDO $db): void {
             $defaults = [
                 ['general', 'institute_name', 'CodiLearn Institute', 'string'],
-                ['general', 'website_url', 'https://codilearn.com/enroll', 'string'],
+                ['general', 'website_url', 'https://enroll.codilearn.com', 'string'],
                 ['general', 'contact_email', 'admissions@codilearn.com', 'string'],
                 ['general', 'contact_phone', '+91 98765 43210', 'string'],
                 ['general', 'whatsapp_number', '919876543210', 'string'],
@@ -365,7 +365,7 @@ final class Migrations
                         $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Cloud & DevOps', ':url' => '#enquiry-form', ':ord' => 3]);
                     } else {
                         $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Submit Enquiry', ':url' => '#enquiry-form', ':ord' => 1]);
-                        $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Admin Portal', ':url' => '/enroll/login/', ':ord' => 2]);
+                        $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Admin Portal', ':url' => '/login/', ':ord' => 2]);
                     }
                 }
             }

@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Optional Hostinger Cron Job for Scheduled Follow-up Email Reminders.
  *
  * Hostinger hPanel Cron Command (every 15 minutes):
- *   /usr/bin/php /home/u732498060/domains/codilearn.com/public_html/enroll/cron/followup_reminders.php
+ *   /usr/bin/php /path/to/enroll.codilearn.com/backend/cron/followup_reminders.php
  */
 
 require_once dirname(__DIR__) . '/app/Response.php';

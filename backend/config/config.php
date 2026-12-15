@@ -116,21 +116,15 @@ if (!$hasValue($resolvedPassword)) {
     }
 }
 
-$rawAppUrl = rtrim($resolveParam('APP_URL', 'app_url', 'https://codilearn.com/enroll'), '/');
-$rawBasePath = '/' . trim($resolveParam('APP_BASE_PATH', 'app_base_path', '/enroll'), '/');
-if ($rawBasePath === '/') {
-    $rawBasePath = '/enroll';
-}
-$parsedAppPath = rtrim((string)(parse_url($rawAppUrl, PHP_URL_PATH) ?? ''), '/');
-if ($parsedAppPath === '') {
-    $rawAppUrl .= $rawBasePath;
-    $resolvedBasePath = $rawBasePath;
-} else {
-    $resolvedBasePath = $parsedAppPath;
-}
+$rawAppUrl = rtrim($resolveParam('APP_URL', 'app_url', 'https://enroll.codilearn.com'), '/');
+$rawBasePathInput = trim($resolveParam('APP_BASE_PATH', 'app_base_path', '/'), '/');
+$parsedAppPath = trim((string)(parse_url($rawAppUrl, PHP_URL_PATH) ?? ''), '/');
+$resolvedBasePrefix = $parsedAppPath !== '' ? $parsedAppPath : $rawBasePathInput;
+$resolvedBasePath = $resolvedBasePrefix === '' ? '/' : '/' . $resolvedBasePrefix;
+$pathPrefix = $resolvedBasePrefix === '' ? '' : '/' . $resolvedBasePrefix;
 $defaultApiUrl = preg_replace('#/(backend/)?api$#i', '', $rawAppUrl) . '/backend/api';
 $apiBaseUrl = rtrim($resolveParam('APP_API_URL', 'api_url', $defaultApiUrl), '/');
-$sessionCookiePath = rtrim($resolvedBasePath, '/') . '/';
+$sessionCookiePath = $resolvedBasePrefix === '' ? '/' : '/' . $resolvedBasePrefix . '/';
 
 return [
     'db' => [
@@ -150,8 +144,8 @@ return [
         'url' => $rawAppUrl,
         'base_path' => $resolvedBasePath,
         'api_url' => $apiBaseUrl,
-        'login_path' => $resolvedBasePath . '/login/',
-        'dashboard_path' => $resolvedBasePath . '/dashboard/',
+        'login_path' => $pathPrefix . '/login/',
+        'dashboard_path' => $pathPrefix . '/dashboard/',
         'timezone' => $resolveParam('APP_TIMEZONE', 'app_timezone', 'Asia/Kolkata'),
         'session_name' => $resolveParam('APP_SESSION_NAME', 'session_name', 'SECRM_SESSID'),
         'session_cookie_path' => $sessionCookiePath,

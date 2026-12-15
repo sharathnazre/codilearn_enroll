@@ -2,10 +2,9 @@
 declare(strict_types=1);
 
 /**
- * Hostinger Subdirectory Admin Directory Entry Point (/enroll/admin/index.php).
- * - Replaces any legacy admin/index.php that redirected to WordPress root (/).
+ * Hostinger Subdomain Admin Directory Entry Point (/backend/admin/index.php).
  * - Uses centralized config/config.php, PDO, and SECRM_SESSID session handling.
- * - Redirects unauthenticated visitors strictly to https://codilearn.com/enroll/login.php.
+ * - Redirects unauthenticated visitors strictly to https://enroll.codilearn.com/login/.
  * - Serves the compiled CRM React SPA shell for authenticated administrators.
  */
 

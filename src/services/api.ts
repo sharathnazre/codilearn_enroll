@@ -1,7 +1,7 @@
 /**
  * Real PHP REST API Client.
  * - Never simulates database writes or returns fake success responses.
- * - Automatically detects subdirectory base path (/enroll/api) on Hostinger.
+ * - Uses same-origin Hostinger PHP REST API (/backend/api) on https://enroll.codilearn.com.
  * - Manages CSRF token strictly in memory (never localStorage/sessionStorage).
  */
 
@@ -96,21 +96,11 @@ export function getBasePath(): string {
     const cfgAppPath = normalizeBasePathValue(window.__CRM_CONFIG__?.appUrl);
     if (cfgAppPath) return cfgAppPath;
 
-    const pathname = window.location.pathname || '';
-    if (/^\/enroll(\/|$)/i.test(pathname)) {
-      return '/enroll';
-    }
-
     if (typeof document !== 'undefined') {
       const baseEl = document.querySelector('base[href]');
       const baseHref = baseEl?.getAttribute('href');
       const parsedBase = normalizeBasePathValue(baseHref);
       if (parsedBase) return parsedBase;
-    }
-
-    const host = (window.location?.hostname || '').toLowerCase().replace(/^www\./, '');
-    if (host === 'codilearn.com') {
-      return '/enroll';
     }
   }
 
@@ -130,7 +120,11 @@ export function getAppUrl(): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin.replace(/\/+$/, '')}${getBasePath()}`;
   }
-  return getBasePath() || 'https://codilearn.com/enroll';
+  const envAppBase = (import.meta as any).env?.VITE_APP_BASE;
+  if (envAppBase && typeof envAppBase === 'string' && envAppBase.trim() !== '') {
+    return envAppBase.trim().replace(/\/+$/, '');
+  }
+  return PRODUCTION_APP_URL;
 }
 
 const CANONICAL_DIRECTORY_ROUTES = new Set([
@@ -139,6 +133,7 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/enquiries',
   '/followups',
   '/courses',
+  '/counsellors',
   '/reports',
   '/settings',
   '/diagnostics',
@@ -146,6 +141,7 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/admin/enquiries',
   '/admin/followups',
   '/admin/courses',
+  '/admin/counsellors',
   '/admin/reports',
   '/admin/settings',
   '/admin/diagnostics',
@@ -315,7 +311,7 @@ export function buildApiUrl(endpoint: string): string {
 }
 
 const PREVIEW_MODE_MESSAGE =
-  'Static Preview Mode: The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to public_html/enroll/. No simulated writes are performed here.';
+  'Static Preview Mode: The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to https://enroll.codilearn.com/. No simulated writes are performed here.';
 
 async function request<T>(
   endpoint: string,
@@ -376,7 +372,7 @@ async function request<T>(
   } catch {
     // In Hostinger production, never show Static Preview Mode—report the real API connection error
     throw new ApiError(
-      `Unable to connect to the Hostinger PHP REST API (${url}). Verify public_html/enroll/backend/api/ is deployed, HTTPS is active, and Apache/PHP is responding.`,
+      `Unable to connect to the Hostinger PHP REST API (${url}). Verify backend/api/ is deployed in the enroll.codilearn.com document root, HTTPS is active, and Apache/PHP is responding.`,
       0,
       undefined,
       true,
@@ -389,8 +385,8 @@ async function request<T>(
   if (!contentType.includes('application/json')) {
     const msg =
       res.status === 404
-        ? `Hostinger PHP API endpoint not found (HTTP 404 at ${url}). Verify public_html/enroll/backend/api/ files are uploaded and public_html/enroll/.htaccess does not rewrite /backend/api/ requests.`
-        : `Hostinger PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Inspect public_html/enroll/backend/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
+        ? `Hostinger PHP API endpoint not found (HTTP 404 at ${url}). Verify backend/api/ files are uploaded and .htaccess does not rewrite /backend/api/ requests.`
+        : `Hostinger PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Inspect backend/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
     throw new ApiError(msg, res.status, undefined, true, false, url);
   }
 

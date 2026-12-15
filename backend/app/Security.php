@@ -17,7 +17,7 @@ final class Security
         }
 
         $cfg = Database::getConfig()['app'];
-        $appUrl = (string)($cfg['url'] ?? 'https://codilearn.com/enroll');
+        $appUrl = (string)($cfg['url'] ?? 'https://enroll.codilearn.com');
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
             || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https')
             || (stripos((string)($_SERVER['HTTP_CF_VISITOR'] ?? ''), '"https"') !== false)
@@ -184,27 +184,28 @@ final class Security
     public static function basePath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $basePath = trim((string)($cfg['base_path'] ?? ''), '/');
-        if ($basePath === '') {
-            $parsed = trim((string)(parse_url((string)($cfg['url'] ?? 'https://codilearn.com/enroll'), PHP_URL_PATH) ?? ''), '/');
-            $basePath = $parsed !== '' ? $parsed : 'enroll';
+        $configured = trim((string)($cfg['base_path'] ?? ''), '/');
+        if ($configured !== '') {
+            return '/' . $configured;
         }
-        return '/' . $basePath;
+        $parsed = trim((string)(parse_url((string)($cfg['url'] ?? 'https://enroll.codilearn.com'), PHP_URL_PATH) ?? ''), '/');
+        return $parsed !== '' ? '/' . $parsed : '/';
     }
 
     public static function cookiePath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $raw = (string)($cfg['session_cookie_path'] ?? '');
+        $raw = trim((string)($cfg['session_cookie_path'] ?? ''), '/');
         if ($raw !== '') {
-            return '/' . trim($raw, '/') . '/';
+            return '/' . $raw . '/';
         }
-        return rtrim(self::basePath(), '/') . '/';
+        $base = trim(self::basePath(), '/');
+        return $base === '' ? '/' : '/' . $base . '/';
     }
 
     public static function appUrl(string $path = ''): string
     {
-        $base = rtrim((string)(Database::getConfig()['app']['url'] ?? 'https://codilearn.com/enroll'), '/');
+        $base = rtrim((string)(Database::getConfig()['app']['url'] ?? 'https://enroll.codilearn.com'), '/');
         if ($path === '') {
             return $base;
         }
@@ -240,8 +241,7 @@ final class Security
 
     private static function scopedPath(string $rawPath, string $defaultSegment): string
     {
-        $basePath = self::basePath();
-        $basePrefix = trim($basePath, '/');
+        $basePrefix = trim(self::basePath(), '/');
         $trimmed = trim($rawPath, '/');
         if ($trimmed === '') {
             $trimmed = trim($defaultSegment, '/');
@@ -256,19 +256,19 @@ final class Security
             $trimmed = trim($defaultSegment, '/');
         }
         $suffix = str_ends_with(strtolower($trimmed), '.php') ? '/' . $trimmed : '/' . $trimmed . '/';
-        return $basePath . $suffix;
+        return ($basePrefix !== '' ? '/' . $basePrefix : '') . $suffix;
     }
 
     public static function loginPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        return self::scopedPath((string)($cfg['login_path'] ?? '/enroll/login/'), 'login');
+        return self::scopedPath((string)($cfg['login_path'] ?? '/login/'), 'login');
     }
 
     public static function dashboardPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        return self::scopedPath((string)($cfg['dashboard_path'] ?? '/enroll/dashboard/'), 'dashboard');
+        return self::scopedPath((string)($cfg['dashboard_path'] ?? '/dashboard/'), 'dashboard');
     }
 
     public static function loginUrl(): string

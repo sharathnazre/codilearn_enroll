@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Hostinger Safe Installation & Live Database Verification Wizard (/enroll/install.php).
+ * Hostinger Safe Installation & Live Database Verification Wizard (/install.php).
  * - Resolves DB_PASSWORD via priority: getenv('DB_PASSWORD') -> $_ENV['DB_PASSWORD'] -> config/secrets.php.
  * - Never attempts MySQL authentication if DB_PASSWORD is missing or empty.
  * - Separates read-only database verification from the rollback-based diagnostic write test.
