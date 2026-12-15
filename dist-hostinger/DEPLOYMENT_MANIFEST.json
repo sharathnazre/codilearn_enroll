@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-15T21:08:28.237Z",
+  "generated_at": "2026-12-15T21:16:09.119Z",
   "vite_base": "/",
   "production_url": "https://enroll.codilearn.com/",
   "app_url": "https://enroll.codilearn.com",
@@ -9,14 +9,14 @@
   "dashboard_url": "https://enroll.codilearn.com/dashboard/",
   "src_main_tsx_absent": true,
   "legacy_enroll_path_absent": true,
-  "generated_js": "/assets/index-BmQoQycM.js",
+  "generated_js": "/assets/index-BY6uGmoz.js",
   "generated_css": "/assets/index-Dbp1EDh2.css",
   "frontend_files": [
     {
-      "relative_path": "assets/index-BmQoQycM.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-BmQoQycM.js",
-      "bytes": 910884,
-      "sha256": "1eb13dccc277779f6e21f95183d211908554ae031f08d27ad92fa8bbd1956f77"
+      "relative_path": "assets/index-BY6uGmoz.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-BY6uGmoz.js",
+      "bytes": 911084,
+      "sha256": "1cf3f6edbf28d2d212209f31072a6bf2b59a4be53772fcf75ab20a8d2d612b99"
     },
     {
       "relative_path": "assets/index-Dbp1EDh2.css",
@@ -28,7 +28,7 @@
       "relative_path": "index.html",
       "hostinger_destination": "<enroll.codilearn.com document root>/index.html",
       "bytes": 1491,
-      "sha256": "9741fc289f4df3e56b176718f5acccb28d88d0e3b26367e0d88049f205ffa389"
+      "sha256": "42832f067edb46b8e0f1a33971e3df1d1e88b55ff65473ef158881fa6a550bda"
     }
   ],
   "preserve_existing_on_hostinger": [

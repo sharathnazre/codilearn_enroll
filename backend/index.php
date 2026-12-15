@@ -11,23 +11,39 @@ $backendRoot = is_dir(__DIR__ . '/app')
     ? __DIR__
     : (is_dir(__DIR__ . '/backend/app') ? __DIR__ . '/backend' : __DIR__);
 
-require_once $backendRoot . '/app/Response.php';
-require_once $backendRoot . '/app/Database.php';
-require_once $backendRoot . '/app/Security.php';
+$appUrl = 'https://enroll.codilearn.com';
+$basePath = '/';
+$apiBase = 'https://enroll.codilearn.com/backend/api';
+$loginPath = '/login/';
+$dashboardPath = '/dashboard/';
+$loginUrl = 'https://enroll.codilearn.com/login/';
+$dashboardUrl = 'https://enroll.codilearn.com/dashboard/';
+$installed = false;
+$dbPasswordConfigured = false;
 
-use App\Database;
-use App\Security;
+try {
+    if (is_file($backendRoot . '/app/Response.php')) {
+        require_once $backendRoot . '/app/Response.php';
+        require_once $backendRoot . '/app/Database.php';
+        require_once $backendRoot . '/app/Security.php';
 
-$cfg = Database::getConfig();
-date_default_timezone_set((string)($cfg['app']['timezone'] ?? 'Asia/Kolkata'));
-\App\Response::initErrorHandling((bool)($cfg['app']['debug'] ?? false));
+        $cfg = \App\Database::getConfig();
+        date_default_timezone_set((string)($cfg['app']['timezone'] ?? 'Asia/Kolkata'));
+        \App\Response::initErrorHandling((bool)($cfg['app']['debug'] ?? false));
 
-$appUrl = Security::appUrl();
-$basePath = Security::basePath();
-$apiBase = Security::apiUrl();
-$loginPath = Security::loginPath();
-$dashboardPath = Security::dashboardPath();
-$installed = is_file((string)$cfg['paths']['install_lock']);
+        $appUrl = \App\Security::appUrl();
+        $basePath = \App\Security::basePath();
+        $apiBase = \App\Security::apiUrl();
+        $loginPath = \App\Security::loginPath();
+        $dashboardPath = \App\Security::dashboardPath();
+        $loginUrl = \App\Security::loginUrl();
+        $dashboardUrl = \App\Security::dashboardUrl();
+        $installed = is_file((string)$cfg['paths']['install_lock']);
+        $dbPasswordConfigured = \App\Database::isPasswordConfigured();
+    }
+} catch (\Throwable $e) {
+    // Never blank-screen the frontend shell if PHP config fails; React will surface real API diagnostics.
+}
 
 $runtimeConfig = [
     'appUrl' => $appUrl,
@@ -35,10 +51,10 @@ $runtimeConfig = [
     'apiBase' => $apiBase,
     'loginPath' => $loginPath,
     'dashboardPath' => $dashboardPath,
-    'loginUrl' => Security::loginUrl(),
-    'dashboardUrl' => Security::dashboardUrl(),
+    'loginUrl' => $loginUrl,
+    'dashboardUrl' => $dashboardUrl,
     'installed' => $installed,
-    'dbPasswordConfigured' => Database::isPasswordConfigured(),
+    'dbPasswordConfigured' => $dbPasswordConfigured,
 ];
 
 $htmlCandidates = [
@@ -99,8 +115,8 @@ http_response_code(503);
             <p><strong>Uncompiled Vite development <code>index.html</code> detected.</strong> The uploaded <code>index.html</code> still references <code>/src/main.tsx</code> instead of compiled <code>/assets/*.js</code> and <code>/assets/*.css</code>.</p>
             <p>Upload the compiled production <code>index.html</code> and <code>assets/</code> (from <code>dist-hostinger/</code>) into the <code>enroll.codilearn.com</code> document root without overwriting <code>backend/</code> or <code>backend/config/secrets.php</code>.</p>
         <?php else: ?>
-            <p>The PHP backend is active at <code><?= Security::e($appUrl) ?></code>, but the compiled frontend bundle (<code>index.html</code> &amp; <code>assets/</code>) has not been deployed into the subdomain root yet.</p>
-            <p>Upload the compiled production <code>index.html</code> and <code>assets/</code> into the subdomain document root. To verify database setup, open <a href="<?= Security::e(Security::appUrl('install.php')) ?>">install.php</a>.</p>
+            <p>The PHP backend is active at <code><?= htmlspecialchars($appUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></code>, but the compiled frontend bundle (<code>index.html</code> &amp; <code>assets/</code>) has not been deployed into the subdomain root yet.</p>
+            <p>Upload the compiled production <code>index.html</code> and <code>assets/</code> into the subdomain document root. To verify database setup, open <a href="<?= htmlspecialchars(rtrim($appUrl, '/') . '/install.php', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>">install.php</a>.</p>
         <?php endif; ?>
     </div>
 </body>

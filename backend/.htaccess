@@ -1,7 +1,7 @@
 # Student Enquiry CRM Subdomain Rules (https://enroll.codilearn.com/.htaccess)
 # Dedicated subdomain document root — completely independent from WordPress (public_html/.htaccess).
 
-DirectoryIndex index.php index.html
+DirectoryIndex index.html index.php
 Options -Indexes
 ErrorDocument 403 default
 ErrorDocument 404 default
@@ -38,30 +38,27 @@ ErrorDocument 404 default
     RewriteRule ^(backend/)?(app|config|database|vendor|cron|storage/logs)/ - [F,L]
     RewriteRule ^(src|scripts)/ - [F,L]
 
-    # Route index.html through index.php so <base href="/" /> and window.__CRM_CONFIG__ are injected
-    RewriteRule ^index\.html$ index.php [L]
-
-    # Never rewrite missing /backend/api/ or /api/ requests to index.php/index.html (return HTTP 404)
+    # Never rewrite missing /backend/api/ or /api/ requests to index.html (return HTTP 404)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^(backend/)?api/ - [R=404,L]
 
-    # Never rewrite missing compiled static assets to index.php (return HTTP 404)
+    # Never rewrite missing compiled static assets to index.html (return HTTP 404)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^assets/ - [R=404,L]
 
-    # Serve existing physical files (backend/api/*.php, install.php, login.php, assets/*, backend/storage/uploads/*) directly
+    # Serve existing physical files (index.html, assets/*, backend/api/*.php, login.php, install.php, index.php, backend/storage/uploads/*) directly
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteRule ^ - [L]
 
-    # Serve subdomain root (/) via index.php
-    RewriteRule ^$ index.php [L]
+    # Serve subdomain root (/) via compiled production index.html
+    RewriteRule ^$ index.html [L]
 
-    # Route canonical CRM React SPA paths to index.php
-    RewriteRule ^(login|dashboard|enquiries|followups|courses|counsellors|reports|settings|diagnostics)(/.*)?$ index.php [L]
+    # Route canonical CRM React SPA paths directly to compiled index.html
+    RewriteRule ^(login|dashboard|enquiries|followups|courses|counsellors|reports|settings|diagnostics)(/.*)?$ index.html [L]
 
     # Exclude other existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
     RewriteCond %{REQUEST_FILENAME} !-d
 
-    # Route remaining CRM SPA paths (/admin/*) to index.php
-    RewriteRule ^ index.php [L]
+    # Route remaining CRM SPA paths (/admin/*) directly to compiled index.html
+    RewriteRule ^ index.html [L]
 </IfModule>

@@ -114,8 +114,9 @@ export const PublicEnquiryPage: React.FC = () => {
   const socialCfg = publicBundle.settings.social || {};
 
   const primaryMenuItems = useMemo(() => {
-    const primary = publicBundle.menus?.[0]?.items || [];
-    const active = primary.filter((item) => item.is_active !== false);
+    const firstMenu = Array.isArray(publicBundle.menus) ? publicBundle.menus[0] : null;
+    const primary = Array.isArray(firstMenu?.items) ? firstMenu.items : [];
+    const active = primary.filter((item) => item && item.is_active !== false);
     const roots = active.filter((i) => !i.parent_id);
     return roots.map((root) => ({
       ...root,
@@ -124,7 +125,9 @@ export const PublicEnquiryPage: React.FC = () => {
   }, [publicBundle.menus]);
 
   const availableCategories = useMemo(() => {
-    const list = publicBundle.categories || [];
+    const list = Array.isArray(publicBundle.categories)
+      ? publicBundle.categories.filter((c) => c && typeof c.name === 'string' && c.name.trim() !== '')
+      : [];
     const q = courseSearch.trim().toLowerCase();
     if (!q) return list;
     return list.filter((c) => c.name.toLowerCase().includes(q));
@@ -1333,14 +1336,14 @@ export const PublicEnquiryPage: React.FC = () => {
               </div>
             </div>
 
-            {(publicBundle.footer_sections || [])
-              .filter((s) => s.is_active !== false)
+            {(Array.isArray(publicBundle.footer_sections) ? publicBundle.footer_sections : [])
+              .filter((s) => s && s.is_active !== false)
               .map((sec, idx) => (
                 <div key={sec.id ?? idx}>
                   <h3 className="text-sm font-semibold text-white">{sec.title}</h3>
                   <ul className="mt-3 space-y-2 text-sm opacity-80">
-                    {(sec.links || [])
-                      .filter((l) => l.is_active !== false)
+                    {(Array.isArray(sec.links) ? sec.links : [])
+                      .filter((l) => l && l.is_active !== false)
                       .map((lnk, lIdx) => (
                         <li key={lnk.id ?? lIdx}>
                           <a
