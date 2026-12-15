@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { getDashboardPath, getLoginPath } from './services/api';
+import { getDashboardPath, getLoginPath, stripBasePath } from './services/api';
 import { PublicEnquiryPage } from './pages/PublicEnquiryPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { DashboardPage } from './pages/admin/DashboardPage';
@@ -31,9 +31,10 @@ const RouterView: React.FC = () => {
   const { route, navigate, user, authLoading } = useApp();
   const loginPath = getLoginPath();
   const dashboardPath = getDashboardPath();
+  const normalizedLoginRoute = stripBasePath(loginPath);
 
   const isLoginRoute =
-    route === loginPath ||
+    route === normalizedLoginRoute ||
     route === '/login' ||
     route === '/login.php' ||
     route === '/admin/login';
@@ -43,25 +44,25 @@ const RouterView: React.FC = () => {
   useEffect(() => {
     if (authLoading) return;
 
-    // Redirect already-authenticated users away from login to /enroll/admin/dashboard
+    // Redirect already-authenticated users away from login to /enroll/dashboard/
     if (isLoginRoute && user) {
       navigate(dashboardPath, { replace: true });
       return;
     }
 
-    // Normalize legacy /login or /admin/login URLs to configured /enroll/login.php
-    if ((route === '/admin/login' || (route === '/login' && loginPath !== '/login')) && !user) {
+    // Normalize legacy /admin/login URL to canonical /enroll/login/
+    if (route === '/admin/login' && !user) {
       navigate(loginPath, { replace: true });
       return;
     }
 
-    // Redirect logged-out users attempting to open any protected page to /enroll/login.php
+    // Redirect logged-out users attempting to open any protected page to /enroll/login/
     if (isAdminRoute && !user) {
       navigate(loginPath, { replace: true });
       return;
     }
 
-    // Normalize bare /admin to /enroll/admin/dashboard
+    // Normalize bare /admin to /enroll/dashboard/
     if (user && route === '/admin') {
       navigate(dashboardPath, { replace: true });
     }

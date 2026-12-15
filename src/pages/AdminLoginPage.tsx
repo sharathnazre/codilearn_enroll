@@ -11,7 +11,7 @@ import {
 } from '../services/api';
 
 export const AdminLoginPage: React.FC = () => {
-  const { navigate, setUser, apiAvailable, previewMode, apiWarning, refreshAuth, toast, publicBundle } = useApp();
+  const { navigate, setUser, apiAvailable, dbConnected, previewMode, apiWarning, refreshAuth, toast, publicBundle } = useApp();
   const [mode, setMode] = useState<'login' | 'reset-request' | 'reset-confirm'>('login');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -114,7 +114,7 @@ export const AdminLoginPage: React.FC = () => {
   // Show at most ONE status banner above the form (never duplicate warnings)
   const showPreviewBanner = previewMode;
   const showActionError = !showPreviewBanner && Boolean(error);
-  const showApiDiagnostic = !showPreviewBanner && !showActionError && (!apiAvailable || Boolean(apiWarning));
+  const showApiDiagnostic = !showPreviewBanner && !showActionError && (!apiAvailable || !dbConnected || Boolean(apiWarning));
 
   return (
     <div className="min-h-screen flex flex-col justify-center bg-slate-50 px-4 py-12 dark:bg-slate-950">
@@ -164,8 +164,8 @@ export const AdminLoginPage: React.FC = () => {
           {showApiDiagnostic && (
             <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 space-y-2">
               <div>
-                <strong>PHP API Connection Issue:</strong>{' '}
-                {apiWarning || `Unable to reach ${getApiBase()}/auth/status.php.`}
+                <strong>{!apiAvailable ? 'Hostinger PHP API Connection Error:' : 'Hostinger MariaDB Connection Issue:'}</strong>{' '}
+                {apiWarning || `Unable to verify ${getApiBase()}/health.php and ${getApiBase()}/auth/status.php.`}
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="font-mono-tabular text-[11px] opacity-80 truncate">

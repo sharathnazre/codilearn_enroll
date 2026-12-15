@@ -84,7 +84,7 @@ const INITIAL_FORM: EnquiryFormState = {
 };
 
 export const PublicEnquiryPage: React.FC = () => {
-  const { publicBundle, navigate, apiAvailable, previewMode, apiWarning, toast } = useApp();
+  const { publicBundle, navigate, authLoading, apiAvailable, dbConnected, previewMode, apiWarning, refreshAuth, toast } = useApp();
   const [step, setStep] = useState<number>(1);
   const [form, setForm] = useState<EnquiryFormState>(INITIAL_FORM);
   const [courseSearch, setCourseSearch] = useState('');
@@ -166,7 +166,7 @@ export const PublicEnquiryPage: React.FC = () => {
     async (snapshot: EnquiryFormState) => {
       if (submittedResult) return;
       if (autosaveCfg.autosave_enabled === false) return;
-      if (!apiAvailable) return;
+      if (previewMode || !apiAvailable || !dbConnected) return;
       if (snapshot.full_name.trim().length < 2 || !isValidIndianMobile(snapshot.mobile_number)) {
         return;
       }
@@ -190,7 +190,7 @@ export const PublicEnquiryPage: React.FC = () => {
         autosaveInFlightRef.current = false;
       }
     },
-    [apiAvailable, autosaveCfg.autosave_enabled, buildPayload, submittedResult]
+    [apiAvailable, autosaveCfg.autosave_enabled, buildPayload, dbConnected, previewMode, submittedResult]
   );
 
   // Debounced autosave (default 1000ms)
@@ -478,21 +478,13 @@ export const PublicEnquiryPage: React.FC = () => {
         </header>
       )}
 
-      {/* Honest Environment Notice (Static Preview vs Production API Warning) */}
-      {!apiAvailable && (
+      {/* Strict Environment Notice: Static Preview Mode ONLY in Preview; Genuine API/DB Error in Hostinger Production */}
+      {previewMode && (
         <div className="border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
             <span>
-              {previewMode ? (
-                <>
-                  <strong>Static Preview Mode:</strong> The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to{' '}
-                  <code className="font-mono-tabular">public_html/enroll/</code>. No simulated writes are performed here.
-                </>
-              ) : (
-                <>
-                  <strong>PHP API Connection Issue:</strong> {apiWarning || 'Unable to reach the Hostinger PHP API.'}
-                </>
-              )}
+              <strong>Static Preview Mode:</strong> The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to{' '}
+              <code className="font-mono-tabular">public_html/enroll/</code>. No simulated writes are performed here.
             </span>
             <button
               type="button"
@@ -501,6 +493,33 @@ export const PublicEnquiryPage: React.FC = () => {
             >
               Open Admin Portal
             </button>
+          </div>
+        </div>
+      )}
+
+      {!previewMode && !authLoading && (!apiAvailable || !dbConnected) && (
+        <div className="border-b border-red-200 bg-red-50 px-6 py-2.5 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+            <span>
+              <strong>Hostinger Production API / Database Error:</strong>{' '}
+              {apiWarning || 'Unable to verify the live PHP REST API (/enroll/api/health.php) or Hostinger MariaDB connection.'}
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => refreshAuth()}
+                className="font-semibold underline underline-offset-2 whitespace-nowrap"
+              >
+                Retry Connection
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate(getLoginPath())}
+                className="font-semibold underline underline-offset-2 whitespace-nowrap"
+              >
+                Admin Login
+              </button>
+            </div>
           </div>
         </div>
       )}

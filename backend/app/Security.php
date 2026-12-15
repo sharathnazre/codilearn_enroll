@@ -205,15 +205,22 @@ final class Security
     public static function appUrl(string $path = ''): string
     {
         $base = rtrim((string)(Database::getConfig()['app']['url'] ?? 'https://codilearn.com/enroll'), '/');
-        if ($path === '' || $path === '/') {
+        if ($path === '') {
             return $base;
         }
-        $clean = ltrim($path, '/');
+        if ($path === '/') {
+            return $base . '/';
+        }
+        $hadTrailingSlash = str_ends_with($path, '/');
+        $clean = trim($path, '/');
         $basePrefix = trim(self::basePath(), '/');
         if ($basePrefix !== '' && (strcasecmp($clean, $basePrefix) === 0 || str_starts_with(strtolower($clean), strtolower($basePrefix) . '/'))) {
             $clean = ltrim(substr($clean, strlen($basePrefix)), '/');
         }
-        return $clean === '' ? $base : $base . '/' . $clean;
+        if ($clean === '') {
+            return $base . '/';
+        }
+        return $base . '/' . $clean . ($hadTrailingSlash ? '/' : '');
     }
 
     public static function apiUrl(string $endpoint = ''): string
@@ -234,15 +241,21 @@ final class Security
     public static function loginPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $path = '/' . trim((string)($cfg['login_path'] ?? '/login.php'), '/');
-        return $path === '/' ? '/login.php' : $path;
+        $trimmed = trim((string)($cfg['login_path'] ?? '/login/'), '/');
+        if ($trimmed === '') {
+            return '/login/';
+        }
+        return str_ends_with(strtolower($trimmed), '.php') ? '/' . $trimmed : '/' . $trimmed . '/';
     }
 
     public static function dashboardPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $path = '/' . trim((string)($cfg['dashboard_path'] ?? '/admin/dashboard'), '/');
-        return $path === '/' ? '/admin/dashboard' : $path;
+        $trimmed = trim((string)($cfg['dashboard_path'] ?? '/dashboard/'), '/');
+        if ($trimmed === '') {
+            return '/dashboard/';
+        }
+        return str_ends_with(strtolower($trimmed), '.php') ? '/' . $trimmed : '/' . $trimmed . '/';
     }
 
     public static function loginUrl(): string

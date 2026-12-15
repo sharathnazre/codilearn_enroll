@@ -32,12 +32,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
 
   const navItems = [
     { path: dashboardPath, label: 'Dashboard', icon: BarChart3, show: true },
-    { path: '/admin/enquiries', label: 'Enquiries', icon: Inbox, show: true },
-    { path: '/admin/followups', label: 'Follow-ups', icon: CalendarClock, show: hasPermission('followups.manage') },
-    { path: '/admin/courses', label: 'Courses & Statuses', icon: BookOpen, show: hasPermission('courses.manage') || hasPermission('statuses.manage') },
-    { path: '/admin/reports', label: 'Reports & Import', icon: FileSpreadsheet, show: hasPermission('reports.export') || hasPermission('reports.import') },
-    { path: '/admin/settings', label: 'Settings', icon: Settings, show: hasPermission('settings.manage') || hasPermission('users.manage') },
-    { path: '/admin/diagnostics', label: 'Database Diagnostics', icon: Database, show: hasPermission('diagnostics.view') },
+    { path: '/enquiries/', label: 'Enquiries', icon: Inbox, show: true },
+    { path: '/followups/', label: 'Follow-ups', icon: CalendarClock, show: hasPermission('followups.manage') },
+    { path: '/courses/', label: 'Courses & Statuses', icon: BookOpen, show: hasPermission('courses.manage') || hasPermission('statuses.manage') },
+    { path: '/reports/', label: 'Reports & Import', icon: FileSpreadsheet, show: hasPermission('reports.export') || hasPermission('reports.import') },
+    { path: '/settings/', label: 'Settings', icon: Settings, show: hasPermission('settings.manage') || hasPermission('users.manage') },
+    { path: '/diagnostics/', label: 'Database Diagnostics', icon: Database, show: hasPermission('diagnostics.view') },
   ].filter((i) => i.show);
 
   const handleLogout = async () => {
@@ -58,9 +58,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   const adminLogo = publicBundle.media?.admin_logo;
 
   const isActive = (path: string) => {
-    if (path === dashboardPath) return route === dashboardPath || route === '/admin' || route === '/dashboard';
-    const shortPath = path.replace(/^\/admin/, '');
-    return route === path || route.startsWith(`${path}/`) || route === shortPath || route.startsWith(`${shortPath}/`);
+    const clean = path.replace(/\/+$/, '') || '/';
+    const dashClean = dashboardPath.replace(/\/+$/, '') || '/dashboard';
+    if (clean === dashClean) return route === dashClean || route === '/admin' || route === '/admin/dashboard' || route === '/dashboard';
+    const shortPath = clean.replace(/^\/admin/, '');
+    const adminPath = `/admin${shortPath}`;
+    return (
+      route === shortPath ||
+      route.startsWith(`${shortPath}/`) ||
+      route === adminPath ||
+      route.startsWith(`${adminPath}/`)
+    );
   };
 
   return (

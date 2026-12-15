@@ -44,16 +44,19 @@ ErrorDocument 404 default
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^api/ - [R=404,L]
 
-    # Serve existing physical files (api/*.php, install.php, assets/*, storage/uploads/*) directly
+    # Serve existing physical files (api/*.php, install.php, login.php, admin/index.php, assets/*, storage/uploads/*) directly
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteRule ^ - [L]
 
     # Serve subdirectory root (/enroll/) via public_html/enroll/index.php
     RewriteRule ^$ index.php [L]
 
-    # Exclude existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
+    # Explicitly keep canonical CRM SPA routes inside /enroll/ (prevents WordPress or stale subdirs from intercepting)
+    RewriteRule ^(login|dashboard|enquiries|followups|courses|reports|settings|diagnostics)(/.*)?$ index.php [L]
+
+    # Exclude other existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
     RewriteCond %{REQUEST_FILENAME} !-d
 
-    # Route all CRM React SPA paths (/login, /dashboard, /enquiries, /settings, /admin/*) to public_html/enroll/index.php
+    # Route all remaining CRM React SPA paths (/admin/*) to public_html/enroll/index.php
     RewriteRule ^ index.php [L]
 </IfModule>

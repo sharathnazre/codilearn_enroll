@@ -3,9 +3,12 @@ import {
   api,
   ApiError,
   buildAppPath,
+  detectRuntimeEnvironment,
   getLoginPath,
+  isStaticPreviewEnvironment,
   setUnauthorizedHandler,
   stripBasePath,
+  type RuntimeEnvironment,
 } from '../services/api';
 import type { AdminUser, PublicSiteBundle, ThemeSettings, ToastMessage } from '../types/crm';
 import { applyThemeVariables, DEFAULT_CATEGORIES } from '../utils/validation';
@@ -110,7 +113,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
       is_active: true,
       links: [
         { id: 4, label: 'Submit Enquiry', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
-        { id: 5, label: 'Admin Portal', url: '/login.php', open_new_tab: false, sort_order: 2, is_active: true },
+        { id: 5, label: 'Admin Portal', url: '/login/', open_new_tab: false, sort_order: 2, is_active: true },
       ],
     },
   ],
@@ -130,7 +133,9 @@ interface AppContextValue {
   navigate: (path: string, options?: { replace?: boolean }) => void;
   user: AdminUser | null;
   authLoading: boolean;
+  runtimeEnv: RuntimeEnvironment;
   apiAvailable: boolean;
+  dbConnected: boolean;
   previewMode: boolean;
   apiWarning: string | null;
   publicBundle: PublicSiteBundle;
@@ -151,11 +156,15 @@ function normalizeRouteFromLocation(): string {
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialEnv = detectRuntimeEnvironment();
+  const initialPreview = initialEnv === 'preview';
   const [route, setRoute] = useState<string>(() => normalizeRouteFromLocation());
   const [user, setUser] = useState<AdminUser | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [apiAvailable, setApiAvailable] = useState(true);
-  const [previewMode, setPreviewMode] = useState(false);
+  const [authLoading, setAuthLoading] = useState(!initialPreview);
+  const [runtimeEnv] = useState<RuntimeEnvironment>(initialEnv);
+  const [apiAvailable, setApiAvailable] = useState(false);
+  const [dbConnected, setDbConnected] = useState(false);
+  const [previewMode] = useState(initialPreview);
   const [apiWarning, setApiWarning] = useState<string | null>(null);
   const [publicBundle, setPublicBundle] = useState<PublicSiteBundle>(FALLBACK_PUBLIC_BUNDLE);
   const [darkMode, setDarkMode] = useState(false);
@@ -210,35 +219,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [navigate, toast]);
 
   const refreshAuth = useCallback(async () => {
+    if (isStaticPreviewEnvironment()) {
+      setApiAvailable(false);
+      setDbConnected(false);
+      setApiWarning(null);
+      setUser(null);
+      setAuthLoading(false);
+      return;
+    }
+
     setAuthLoading(true);
     try {
-      const res = await api.authStatus();
-      setApiAvailable(true);
-      setPreviewMode(false);
-      setApiWarning(res.data?.warning || null);
-      setUser(res.data?.authenticated ? res.data.user : null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        // 401 on auth status means API is reachable and user is simply unauthenticated
-        setApiAvailable(true);
-        setPreviewMode(false);
-        setApiWarning(null);
-      } else if (err instanceof ApiError) {
-        setApiAvailable(false);
-        setPreviewMode(err.isPreviewMode);
-        setApiWarning(err.message);
-      } else if (err instanceof Error) {
-        setApiAvailable(false);
-        setPreviewMode(false);
-        setApiWarning(err.message);
+      // Verify BOTH /api/health.php (PHP + centralized PDO MariaDB) and /api/auth/status.php (SECRM_SESSID)
+      const [healthOutcome, authOutcome] = await Promise.allSettled([
+        api.health(),
+        api.authStatus(),
+      ]);
+
+      let apiReachable = false;
+      let liveDbOk = false;
+      let warningMsg: string | null = null;
+
+      if (healthOutcome.status === 'fulfilled') {
+        apiReachable = Boolean(healthOutcome.value.data?.api_reachable ?? true);
+        liveDbOk = Boolean(healthOutcome.value.data?.database_connected);
+        if (!liveDbOk) {
+          warningMsg = healthOutcome.value.message || 'Hostinger MariaDB connection check failed.';
+        }
+      } else {
+        const err = healthOutcome.reason;
+        if (err instanceof ApiError) {
+          // HTTP 503 JSON from health.php means PHP API responded, but DB connection failed
+          apiReachable = err.status === 503 && !err.isBackendUnavailable;
+          liveDbOk = false;
+          warningMsg = err.message;
+        } else if (err instanceof Error) {
+          apiReachable = false;
+          liveDbOk = false;
+          warningMsg = err.message;
+        }
       }
-      setUser(null);
+
+      if (authOutcome.status === 'fulfilled') {
+        apiReachable = true;
+        setUser(authOutcome.value.data?.authenticated ? authOutcome.value.data.user : null);
+        if (!warningMsg && authOutcome.value.data?.warning) {
+          warningMsg = authOutcome.value.data.warning;
+        }
+      } else {
+        const err = authOutcome.reason;
+        setUser(null);
+        if (err instanceof ApiError && err.status === 401) {
+          // 401 on auth/status.php means API is reachable and user is simply signed out
+          apiReachable = true;
+        } else if (err instanceof ApiError) {
+          if (!warningMsg) warningMsg = err.message;
+        } else if (err instanceof Error) {
+          if (!warningMsg) warningMsg = err.message;
+        }
+      }
+
+      setApiAvailable(apiReachable);
+      setDbConnected(liveDbOk);
+      setApiWarning(warningMsg);
     } finally {
       setAuthLoading(false);
     }
   }, []);
 
   const refreshPublicBundle = useCallback(async () => {
+    if (isStaticPreviewEnvironment()) {
+      applyThemeVariables(DEFAULT_THEME, false);
+      return;
+    }
     try {
       const res = await api.getPublicSettings();
       if (res.data && typeof res.data === 'object') {
@@ -283,7 +336,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyThemeVariables(mergedTheme, mergedTheme.mode === 'dark');
       }
     } catch {
-      // Keep UI structural defaults so public homepage always renders even if backend is offline or uninitialized
+      // Keep structural UI defaults so public homepage renders, while apiAvailable/dbConnected surface real backend errors
       applyThemeVariables(DEFAULT_THEME, false);
     }
   }, []);
@@ -317,7 +370,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         navigate,
         user,
         authLoading,
+        runtimeEnv,
         apiAvailable,
+        dbConnected,
         previewMode,
         apiWarning,
         publicBundle,

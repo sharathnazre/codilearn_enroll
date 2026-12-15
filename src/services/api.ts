@@ -5,6 +5,24 @@
  * - Manages CSRF token strictly in memory (never localStorage/sessionStorage).
  */
 
+import {
+  detectRuntimeEnvironment,
+  isHostingerProductionEnvironment,
+  isStaticPreviewEnvironment,
+  PRODUCTION_API_URL,
+  PRODUCTION_APP_URL,
+  type RuntimeEnvironment,
+} from '../utils/environment';
+
+export {
+  detectRuntimeEnvironment,
+  isHostingerProductionEnvironment,
+  isStaticPreviewEnvironment,
+  PRODUCTION_API_URL,
+  PRODUCTION_APP_URL,
+  type RuntimeEnvironment,
+};
+
 export interface ApiEnvelope<T = any> {
   success: boolean;
   message: string;
@@ -35,20 +53,6 @@ export class ApiError extends Error {
     this.isPreviewMode = isPreviewMode;
     this.endpointUrl = endpointUrl;
   }
-}
-
-export function isStaticPreviewEnvironment(): boolean {
-  if (typeof window === 'undefined') return false;
-  if (window.__CRM_CONFIG__?.appUrl) return false;
-  const host = (window.location?.hostname || '').toLowerCase();
-  return (
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host.endsWith('.run.app') ||
-    host.endsWith('.aistudio.google.com') ||
-    host.endsWith('.googleusercontent.com') ||
-    host.endsWith('.web.app')
-  );
 }
 
 let csrfTokenMemory = '';
@@ -129,20 +133,50 @@ export function getAppUrl(): string {
   return getBasePath() || 'https://codilearn.com/enroll';
 }
 
+const CANONICAL_DIRECTORY_ROUTES = new Set([
+  '/login',
+  '/dashboard',
+  '/enquiries',
+  '/followups',
+  '/courses',
+  '/reports',
+  '/settings',
+  '/diagnostics',
+  '/admin/dashboard',
+  '/admin/enquiries',
+  '/admin/followups',
+  '/admin/courses',
+  '/admin/reports',
+  '/admin/settings',
+  '/admin/diagnostics',
+]);
+
+function formatCanonicalRoutePath(internalPath: string): string {
+  if (internalPath === '/') {
+    return '/';
+  }
+  if (CANONICAL_DIRECTORY_ROUTES.has(internalPath)) {
+    return `${internalPath}/`;
+  }
+  return internalPath;
+}
+
 export function getLoginPath(): string {
   const configured = typeof window !== 'undefined' ? window.__CRM_CONFIG__?.loginPath : undefined;
   if (configured && configured.trim() !== '') {
-    return '/' + configured.trim().replace(/^\/+|\/+$/g, '');
+    const clean = '/' + configured.trim().replace(/^\/+|\/+$/g, '');
+    return clean.endsWith('.php') ? clean : `${clean}/`;
   }
-  return '/login.php';
+  return '/login/';
 }
 
 export function getDashboardPath(): string {
   const configured = typeof window !== 'undefined' ? window.__CRM_CONFIG__?.dashboardPath : undefined;
   if (configured && configured.trim() !== '') {
-    return '/' + configured.trim().replace(/^\/+|\/+$/g, '');
+    const clean = '/' + configured.trim().replace(/^\/+|\/+$/g, '');
+    return clean.endsWith('.php') ? clean : `${clean}/`;
   }
-  return '/admin/dashboard';
+  return '/dashboard/';
 }
 
 export function stripBasePath(rawPath: string): string {
@@ -175,19 +209,21 @@ export function stripBasePath(rawPath: string): string {
 export function buildAppPath(routePath: string): string {
   const basePath = getBasePath();
   const internal = stripBasePath(routePath);
-  if (internal === '/') {
+  const formatted = formatCanonicalRoutePath(internal);
+  if (formatted === '/') {
     return basePath ? `${basePath}/` : '/';
   }
-  return `${basePath}${internal}`;
+  return `${basePath}${formatted}`;
 }
 
 export function buildAppUrl(routePath = '/'): string {
   const appUrl = getAppUrl().replace(/\/+$/, '');
   const internal = stripBasePath(routePath);
-  if (internal === '/') {
+  const formatted = formatCanonicalRoutePath(internal);
+  if (formatted === '/') {
     return `${appUrl}/`;
   }
-  return `${appUrl}${internal}`;
+  return `${appUrl}${formatted}`;
 }
 
 export function isInternalAppRoute(rawUrl: string): boolean {
@@ -255,7 +291,7 @@ export function buildApiUrl(endpoint: string): string {
 }
 
 const PREVIEW_MODE_MESSAGE =
-  'Preview mode: this static preview does not run PHP 8.2+ or Hostinger MariaDB. Deploy to https://codilearn.com/enroll/ to authenticate with the live Hostinger PHP API.';
+  'Static Preview Mode: The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to public_html/enroll/. No simulated writes are performed here.';
 
 async function request<T>(
   endpoint: string,
@@ -269,6 +305,11 @@ async function request<T>(
   const { method = 'GET', body, isFormData = false, query } = options;
   let url = buildApiUrl(endpoint);
   const cleanEp = endpoint.trim().replace(/^\/+/, '').replace(/^api\//i, '');
+
+  // Strict environment isolation: Google AI Studio Preview never simulates PHP or DB calls
+  if (isStaticPreviewEnvironment()) {
+    throw new ApiError(PREVIEW_MODE_MESSAGE, 0, undefined, true, true, url);
+  }
 
   if (query) {
     const sp = new URLSearchParams();
@@ -309,30 +350,24 @@ async function request<T>(
       body: fetchBody,
     });
   } catch {
-    const preview = isStaticPreviewEnvironment();
+    // In Hostinger production, never show Static Preview Mode—report the real API connection error
     throw new ApiError(
-      preview
-        ? PREVIEW_MODE_MESSAGE
-        : `Unable to reach PHP API endpoint (${url}). Verify public_html/enroll/api/ is deployed, HTTPS is active, and Apache/PHP is responding.`,
+      `Unable to connect to the Hostinger PHP REST API (${url}). Verify public_html/enroll/api/ is deployed, HTTPS is active, and Apache/PHP is responding.`,
       0,
       undefined,
       true,
-      preview,
+      false,
       url
     );
   }
 
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
-    const preview = isStaticPreviewEnvironment();
-    const isHtmlOrMissing = res.status === 404 || contentType.includes('text/html');
     const msg =
-      preview && isHtmlOrMissing
-        ? PREVIEW_MODE_MESSAGE
-        : res.status === 404
-        ? `API endpoint not found (HTTP 404 at ${url}). Confirm public_html/enroll/api/ files are uploaded and .htaccess routes /api/ properly.`
-        : `PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Check public_html/enroll/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
-    throw new ApiError(msg, res.status, undefined, true, preview && isHtmlOrMissing, url);
+      res.status === 404
+        ? `Hostinger PHP API endpoint not found (HTTP 404 at ${url}). Verify public_html/enroll/api/ files are uploaded and public_html/enroll/.htaccess does not rewrite /api/ requests.`
+        : `Hostinger PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Inspect public_html/enroll/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
+    throw new ApiError(msg, res.status, undefined, true, false, url);
   }
 
   let parsed: ApiEnvelope<T>;
@@ -375,6 +410,26 @@ async function request<T>(
 }
 
 export const api = {
+  // Live PHP API & Centralized PDO MariaDB Health Check
+  health: () => request<{
+    environment: string;
+    api_reachable: boolean;
+    database_connected: boolean;
+    db_configured: boolean;
+    php_version?: string;
+    server_version?: string;
+    active_database?: string;
+    charset?: string;
+    table_count?: number;
+    installed: boolean;
+    timezone?: string;
+    app_url?: string;
+    base_path?: string;
+    api_url?: string;
+    login_url?: string;
+    checked_at?: string;
+  }>('health.php'),
+
   // Auth
   authStatus: () => request<{
     authenticated: boolean;
