@@ -12,13 +12,28 @@ import { ReportsImportPage } from './pages/admin/ReportsImportPage';
 import { SettingsPage } from './pages/admin/SettingsPage';
 import { DiagnosticsPage } from './pages/admin/DiagnosticsPage';
 
+const PROTECTED_SHORT_PREFIXES = [
+  '/dashboard',
+  '/enquiries',
+  '/followups',
+  '/courses',
+  '/reports',
+  '/settings',
+  '/diagnostics',
+];
+
+function isProtectedShortRoute(route: string): boolean {
+  return PROTECTED_SHORT_PREFIXES.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
+}
+
 const RouterView: React.FC = () => {
   const { route, navigate, user, authLoading } = useApp();
   const loginPath = getLoginPath();
   const dashboardPath = getDashboardPath();
 
   const isLoginRoute = route === loginPath || route === '/login' || route === '/admin/login';
-  const isAdminRoute = !isLoginRoute && (route === '/admin' || route.startsWith('/admin/'));
+  const isAdminRoute =
+    !isLoginRoute && (route === '/admin' || route.startsWith('/admin/') || isProtectedShortRoute(route));
 
   useEffect(() => {
     if (authLoading) return;
@@ -35,7 +50,7 @@ const RouterView: React.FC = () => {
       return;
     }
 
-    // Redirect logged-out users attempting to open any admin page to /enroll/login
+    // Redirect logged-out users attempting to open any protected page to /enroll/login
     if (isAdminRoute && !user) {
       navigate(loginPath, { replace: true });
       return;
@@ -71,16 +86,16 @@ const RouterView: React.FC = () => {
       return <AdminLoginPage />;
     }
 
-    const detailMatch = route.match(/^\/admin\/enquiries\/(\d+)$/);
+    const detailMatch = route.match(/^\/(?:admin\/)?enquiries\/(\d+)$/);
     if (detailMatch) {
       return <EnquiryDetailPage enquiryId={Number(detailMatch[1])} />;
     }
-    if (route === '/admin/enquiries') return <EnquiriesPage />;
-    if (route === '/admin/followups') return <FollowupsPage />;
-    if (route === '/admin/courses') return <CoursesPage />;
-    if (route === '/admin/reports') return <ReportsImportPage />;
-    if (route === '/admin/settings') return <SettingsPage />;
-    if (route === '/admin/diagnostics') return <DiagnosticsPage />;
+    if (route === '/admin/enquiries' || route === '/enquiries') return <EnquiriesPage />;
+    if (route === '/admin/followups' || route === '/followups') return <FollowupsPage />;
+    if (route === '/admin/courses' || route === '/courses') return <CoursesPage />;
+    if (route === '/admin/reports' || route === '/reports') return <ReportsImportPage />;
+    if (route === '/admin/settings' || route === '/settings') return <SettingsPage />;
+    if (route === '/admin/diagnostics' || route === '/diagnostics') return <DiagnosticsPage />;
     return <DashboardPage />;
   }
 

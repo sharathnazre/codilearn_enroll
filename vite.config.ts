@@ -5,7 +5,8 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(({mode}) => {
-  const basePath = process.env.VITE_BASE_PATH || (mode === 'production' ? './' : '/');
+  const rawBase = process.env.VITE_BASE_PATH || (mode === 'production' ? '/enroll/' : '/');
+  const basePath = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   return {
     base: basePath,
     plugins: [

@@ -45,6 +45,9 @@ Options -Indexes
     # Serve subdirectory root (/enroll/) via index.php
     RewriteRule ^$ index.php [L]
 
-    # Route all frontend SPA paths (/login, /login/, /admin/dashboard, /admin/enquiries, etc.) to /enroll/index.php
+    # Exclude existing physical directories from SPA rewrite (Options -Indexes prevents listing)
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Route all frontend SPA paths (/login, /dashboard, /enquiries, /settings, /admin/*) to /enroll/index.php
     RewriteRule ^ index.php [L]
 </IfModule>

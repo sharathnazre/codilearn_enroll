@@ -84,7 +84,7 @@ const INITIAL_FORM: EnquiryFormState = {
 };
 
 export const PublicEnquiryPage: React.FC = () => {
-  const { publicBundle, navigate, apiAvailable, toast } = useApp();
+  const { publicBundle, navigate, apiAvailable, previewMode, apiWarning, toast } = useApp();
   const [step, setStep] = useState<number>(1);
   const [form, setForm] = useState<EnquiryFormState>(INITIAL_FORM);
   const [courseSearch, setCourseSearch] = useState('');
@@ -478,13 +478,21 @@ export const PublicEnquiryPage: React.FC = () => {
         </header>
       )}
 
-      {/* Honest Environment Banner when PHP Backend is not running in static preview */}
+      {/* Honest Environment Notice (Static Preview vs Production API Warning) */}
       {!apiAvailable && (
         <div className="border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
             <span>
-              <strong>Preview Environment Notice:</strong> The PHP 8.2+ REST API and Hostinger MySQL database activate once deployed to{' '}
-              <code className="font-mono-tabular">public_html/enroll/</code>. No simulated writes are performed in preview.
+              {previewMode ? (
+                <>
+                  <strong>Static Preview Mode:</strong> The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to{' '}
+                  <code className="font-mono-tabular">public_html/enroll/</code>. No simulated writes are performed here.
+                </>
+              ) : (
+                <>
+                  <strong>PHP API Connection Issue:</strong> {apiWarning || 'Unable to reach the Hostinger PHP API.'}
+                </>
+              )}
             </span>
             <button
               type="button"

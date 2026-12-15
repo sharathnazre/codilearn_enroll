@@ -38,16 +38,21 @@ $runtimeConfig = [
 ];
 
 $spaHtmlFile = __DIR__ . '/index.html';
+$devHtmlUploaded = false;
 if (is_file($spaHtmlFile) && is_readable($spaHtmlFile)) {
     $html = (string)file_get_contents($spaHtmlFile);
-    $inject = '<script>window.__CRM_CONFIG__=' . json_encode($runtimeConfig, JSON_UNESCAPED_SLASHES) . ';</script>';
-    $baseHref = rtrim($basePath, '/') . '/';
-    $baseTag = '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '" />';
-    $html = preg_replace('/<head>/i', "<head>\n    {$baseTag}\n    {$inject}", $html, 1) ?? $html;
-    header('Content-Type: text/html; charset=utf-8');
-    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-    echo $html;
-    exit;
+    if (stripos($html, '/src/main.tsx') !== false) {
+        $devHtmlUploaded = true;
+    } else {
+        $inject = '<script>window.__CRM_CONFIG__=' . json_encode($runtimeConfig, JSON_UNESCAPED_SLASHES) . ';</script>';
+        $baseHref = rtrim($basePath, '/') . '/';
+        $baseTag = '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '" />';
+        $html = preg_replace('/<head>/i', "<head>\n    {$baseTag}\n    {$inject}", $html, 1) ?? $html;
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        echo $html;
+        exit;
+    }
 }
 
 header('Content-Type: text/html; charset=utf-8');
@@ -69,8 +74,13 @@ http_response_code(503);
 <body>
     <div class="card">
         <h1>Student Enquiry CRM</h1>
-        <p>The PHP backend is active at <code><?= Security::e($appUrl) ?></code>, but the compiled frontend bundle (<code>index.html</code> &amp; <code>assets/</code>) has not been deployed into this folder yet.</p>
-        <p>Extract the Hostinger deployment package into <code>public_html/enroll/</code>. To initialize the database, open <a href="<?= Security::e(Security::appUrl('install.php')) ?>">install.php</a>.</p>
+        <?php if ($devHtmlUploaded): ?>
+            <p><strong>Uncompiled Vite development <code>index.html</code> detected.</strong> The uploaded <code>index.html</code> still references <code>/src/main.tsx</code> instead of compiled <code>/enroll/assets/*.js</code> and <code>/enroll/assets/*.css</code>.</p>
+            <p>Upload the compiled production <code>dist/index.html</code> and <code>dist/assets/</code> (from <code>frontend-dist-enroll.zip</code>) into <code>public_html/enroll/</code> without overwriting <code>api/</code>, <code>config/</code>, or <code>storage/</code>.</p>
+        <?php else: ?>
+            <p>The PHP backend is active at <code><?= Security::e($appUrl) ?></code>, but the compiled frontend bundle (<code>index.html</code> &amp; <code>assets/</code>) has not been deployed into this folder yet.</p>
+            <p>Extract the compiled production frontend (<code>frontend-dist-enroll.zip</code>) into <code>public_html/enroll/</code>. To initialize the database, open <a href="<?= Security::e(Security::appUrl('install.php')) ?>">install.php</a>.</p>
+        <?php endif; ?>
     </div>
 </body>
 </html>

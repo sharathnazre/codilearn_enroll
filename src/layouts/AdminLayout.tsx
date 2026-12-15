@@ -58,8 +58,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   const adminLogo = publicBundle.media?.admin_logo;
 
   const isActive = (path: string) => {
-    if (path === dashboardPath) return route === dashboardPath || route === '/admin';
-    return route === path || route.startsWith(`${path}/`);
+    if (path === dashboardPath) return route === dashboardPath || route === '/admin' || route === '/dashboard';
+    const shortPath = path.replace(/^\/admin/, '');
+    return route === path || route.startsWith(`${path}/`) || route === shortPath || route.startsWith(`${shortPath}/`);
   };
 
   return (

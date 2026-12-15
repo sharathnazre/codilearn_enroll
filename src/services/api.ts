@@ -16,14 +16,39 @@ export class ApiError extends Error {
   status: number;
   errors?: Record<string, string>;
   isBackendUnavailable: boolean;
+  isPreviewMode: boolean;
+  endpointUrl?: string;
 
-  constructor(message: string, status: number, errors?: Record<string, string>, isBackendUnavailable = false) {
+  constructor(
+    message: string,
+    status: number,
+    errors?: Record<string, string>,
+    isBackendUnavailable = false,
+    isPreviewMode = false,
+    endpointUrl?: string
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.errors = errors;
     this.isBackendUnavailable = isBackendUnavailable;
+    this.isPreviewMode = isPreviewMode;
+    this.endpointUrl = endpointUrl;
   }
+}
+
+export function isStaticPreviewEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.__CRM_CONFIG__?.appUrl) return false;
+  const host = (window.location?.hostname || '').toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.run.app') ||
+    host.endsWith('.aistudio.google.com') ||
+    host.endsWith('.googleusercontent.com') ||
+    host.endsWith('.web.app')
+  );
 }
 
 let csrfTokenMemory = '';
@@ -181,19 +206,36 @@ export function resolveInternalUrl(rawUrl: string): string {
 
 export function getApiBase(): string {
   let rawBase = '';
+  const envBase = (import.meta as any).env?.VITE_API_BASE;
+
   if (typeof window !== 'undefined' && window.__CRM_CONFIG__?.apiBase) {
     rawBase = window.__CRM_CONFIG__.apiBase;
+  } else if (envBase && typeof envBase === 'string' && envBase.trim() !== '') {
+    rawBase = envBase;
   } else {
-    const envBase = (import.meta as any).env?.VITE_API_BASE;
-    if (envBase && typeof envBase === 'string' && envBase.trim() !== '') {
-      rawBase = envBase;
-    } else {
-      const basePath = getBasePath();
-      rawBase = basePath ? `${basePath}/api` : '/api';
+    const basePath = getBasePath();
+    rawBase = basePath ? `${basePath}/api` : '/api';
+  }
+
+  let normalized = rawBase.trim().replace(/\/+$/, '').replace(/(\/api)+$/i, '/api');
+
+  // Keep requests first-party same-origin when apex vs www. host differs on the same domain
+  if (typeof window !== 'undefined' && window.location?.origin && /^https?:\/\//i.test(normalized)) {
+    try {
+      const apiUrl = new URL(normalized);
+      const currentHost = (window.location.hostname || '').toLowerCase();
+      const apiHost = apiUrl.hostname.toLowerCase();
+      const bareCurrent = currentHost.replace(/^www\./, '');
+      const bareApi = apiHost.replace(/^www\./, '');
+      if (bareCurrent !== '' && bareCurrent === bareApi && apiUrl.origin !== window.location.origin) {
+        normalized = `${window.location.origin.replace(/\/+$/, '')}${apiUrl.pathname.replace(/\/+$/, '')}`;
+      }
+    } catch {
+      // Keep normalized URL if parsing fails
     }
   }
-  // Normalize trailing slashes and prevent accidental /api/api duplicates
-  return rawBase.trim().replace(/\/+$/, '').replace(/(\/api)+$/i, '/api');
+
+  return normalized;
 }
 
 export function buildApiUrl(endpoint: string): string {
@@ -201,6 +243,9 @@ export function buildApiUrl(endpoint: string): string {
   const cleanEndpoint = endpoint.trim().replace(/^\/+/, '').replace(/^api\//i, '');
   return `${base}/${cleanEndpoint}`;
 }
+
+const PREVIEW_MODE_MESSAGE =
+  'Preview mode: this static preview does not run PHP 8.2+ or Hostinger MariaDB. Deploy to https://codilearn.com/enroll/ to authenticate with the live Hostinger PHP API.';
 
 async function request<T>(
   endpoint: string,
@@ -213,6 +258,7 @@ async function request<T>(
 ): Promise<ApiEnvelope<T>> {
   const { method = 'GET', body, isFormData = false, query } = options;
   let url = buildApiUrl(endpoint);
+  const cleanEp = endpoint.trim().replace(/^\/+/, '').replace(/^api\//i, '');
 
   if (query) {
     const sp = new URLSearchParams();
@@ -253,32 +299,44 @@ async function request<T>(
       body: fetchBody,
     });
   } catch {
+    const preview = isStaticPreviewEnvironment();
     throw new ApiError(
-      'Unable to reach the Hostinger PHP REST API. Verify the backend is deployed under public_html/enroll/api/.',
+      preview
+        ? PREVIEW_MODE_MESSAGE
+        : `Unable to reach PHP API endpoint (${url}). Verify public_html/enroll/api/ is deployed, HTTPS is active, and Apache/PHP is responding.`,
       0,
       undefined,
-      true
+      true,
+      preview,
+      url
     );
   }
 
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
-    const isPreviewStatic = res.status === 404 || contentType.includes('text/html');
-    throw new ApiError(
-      isPreviewStatic
-        ? 'PHP REST API is not active in this static frontend preview. Deploy the compiled package to Hostinger (https://codilearn.com/enroll/) to execute live MySQL operations.'
-        : `Unexpected server response (HTTP ${res.status}).`,
-      res.status,
-      undefined,
-      isPreviewStatic
-    );
+    const preview = isStaticPreviewEnvironment();
+    const isHtmlOrMissing = res.status === 404 || contentType.includes('text/html');
+    const msg =
+      preview && isHtmlOrMissing
+        ? PREVIEW_MODE_MESSAGE
+        : res.status === 404
+        ? `API endpoint not found (HTTP 404 at ${url}). Confirm public_html/enroll/api/ files are uploaded and .htaccess routes /api/ properly.`
+        : `PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Check public_html/enroll/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
+    throw new ApiError(msg, res.status, undefined, true, preview && isHtmlOrMissing, url);
   }
 
   let parsed: ApiEnvelope<T>;
   try {
     parsed = (await res.json()) as ApiEnvelope<T>;
   } catch {
-    throw new ApiError(`Invalid JSON returned by ${endpoint} (HTTP ${res.status}).`, res.status);
+    throw new ApiError(
+      `Invalid JSON returned by ${url} (HTTP ${res.status}). Check PHP error logs for unexpected output.`,
+      res.status,
+      undefined,
+      false,
+      false,
+      url
+    );
   }
 
   if (parsed?.data && typeof parsed.data === 'object' && 'csrf_token' in (parsed.data as any)) {
@@ -286,8 +344,7 @@ async function request<T>(
   }
 
   if (!res.ok || !parsed.success) {
-    const cleanEp = endpoint.replace(/^\/+/, '').replace(/^api\//i, '');
-    if (res.status === 401 && cleanEp !== 'auth/login.php' && unauthorizedHandler) {
+    if (res.status === 401 && cleanEp !== 'auth/login.php' && cleanEp !== 'auth/status.php' && unauthorizedHandler) {
       const serverRedirectPath =
         parsed?.data && typeof parsed.data === 'object' && 'redirect_path' in (parsed.data as any)
           ? String((parsed.data as any).redirect_path)
@@ -295,9 +352,12 @@ async function request<T>(
       unauthorizedHandler(serverRedirectPath);
     }
     throw new ApiError(
-      parsed?.message || `Request failed with HTTP ${res.status}.`,
+      parsed?.message || `Request failed with HTTP ${res.status} at ${url}.`,
       res.status,
-      parsed?.errors
+      parsed?.errors,
+      false,
+      false,
+      url
     );
   }
 

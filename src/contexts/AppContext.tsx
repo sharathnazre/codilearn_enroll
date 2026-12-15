@@ -131,6 +131,7 @@ interface AppContextValue {
   user: AdminUser | null;
   authLoading: boolean;
   apiAvailable: boolean;
+  previewMode: boolean;
   apiWarning: string | null;
   publicBundle: PublicSiteBundle;
   darkMode: boolean;
@@ -154,6 +155,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [user, setUser] = useState<AdminUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [apiAvailable, setApiAvailable] = useState(true);
+  const [previewMode, setPreviewMode] = useState(false);
   const [apiWarning, setApiWarning] = useState<string | null>(null);
   const [publicBundle, setPublicBundle] = useState<PublicSiteBundle>(FALLBACK_PUBLIC_BUNDLE);
   const [darkMode, setDarkMode] = useState(false);
@@ -193,25 +195,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUnauthorizedHandler((redirectPath) => {
       setUser(null);
       const current = normalizeRouteFromLocation();
-      if (current === '/admin' || current.startsWith('/admin/')) {
+      const isProtected =
+        current === '/admin' ||
+        current.startsWith('/admin/') ||
+        ['/dashboard', '/enquiries', '/followups', '/courses', '/reports', '/settings', '/diagnostics'].some(
+          (p) => current === p || current.startsWith(`${p}/`)
+        );
+      if (isProtected) {
+        toast('info', 'Session Expired', 'Please sign in again to continue.');
         navigate(redirectPath || getLoginPath(), { replace: true });
       }
     });
     return () => setUnauthorizedHandler(null);
-  }, [navigate]);
+  }, [navigate, toast]);
 
   const refreshAuth = useCallback(async () => {
     setAuthLoading(true);
     try {
       const res = await api.authStatus();
       setApiAvailable(true);
+      setPreviewMode(false);
       setApiWarning(res.data?.warning || null);
       setUser(res.data?.authenticated ? res.data.user : null);
     } catch (err) {
-      if (err instanceof ApiError && err.isBackendUnavailable) {
+      if (err instanceof ApiError && err.status === 401) {
+        // 401 on auth status means API is reachable and user is simply unauthenticated
+        setApiAvailable(true);
+        setPreviewMode(false);
+        setApiWarning(null);
+      } else if (err instanceof ApiError) {
         setApiAvailable(false);
+        setPreviewMode(err.isPreviewMode);
         setApiWarning(err.message);
       } else if (err instanceof Error) {
+        setApiAvailable(false);
+        setPreviewMode(false);
         setApiWarning(err.message);
       }
       setUser(null);
@@ -265,6 +283,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         user,
         authLoading,
         apiAvailable,
+        previewMode,
         apiWarning,
         publicBundle,
         darkMode,
