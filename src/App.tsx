@@ -1,21 +1,58 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { getDashboardPath, getLoginPath, stripBasePath } from './services/api';
 import { PublicEnquiryPage } from './pages/PublicEnquiryPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
-import { DashboardPage } from './pages/admin/DashboardPage';
-import { EnquiriesPage } from './pages/admin/EnquiriesPage';
-import { EnquiryDetailPage } from './pages/admin/EnquiryDetailPage';
-import { FollowupsPage } from './pages/admin/FollowupsPage';
-import { CalendarPage } from './pages/admin/CalendarPage';
-import { MeetingsPage } from './pages/admin/MeetingsPage';
-import { TasksPage } from './pages/admin/TasksPage';
-import { TemplatesPage } from './pages/admin/TemplatesPage';
-import { CoursesPage } from './pages/admin/CoursesPage';
-import { ReportsImportPage } from './pages/admin/ReportsImportPage';
-import { SettingsPage } from './pages/admin/SettingsPage';
-import { DiagnosticsPage } from './pages/admin/DiagnosticsPage';
+
+const DashboardPage = lazy(() =>
+  import('./pages/admin/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const EnquiriesPage = lazy(() =>
+  import('./pages/admin/EnquiriesPage').then((m) => ({ default: m.EnquiriesPage }))
+);
+const EnquiryDetailPage = lazy(() =>
+  import('./pages/admin/EnquiryDetailPage').then((m) => ({ default: m.EnquiryDetailPage }))
+);
+const FollowupsPage = lazy(() =>
+  import('./pages/admin/FollowupsPage').then((m) => ({ default: m.FollowupsPage }))
+);
+const CalendarPage = lazy(() =>
+  import('./pages/admin/CalendarPage').then((m) => ({ default: m.CalendarPage }))
+);
+const MeetingsPage = lazy(() =>
+  import('./pages/admin/MeetingsPage').then((m) => ({ default: m.MeetingsPage }))
+);
+const TasksPage = lazy(() =>
+  import('./pages/admin/TasksPage').then((m) => ({ default: m.TasksPage }))
+);
+const TemplatesPage = lazy(() =>
+  import('./pages/admin/TemplatesPage').then((m) => ({ default: m.TemplatesPage }))
+);
+const CoursesPage = lazy(() =>
+  import('./pages/admin/CoursesPage').then((m) => ({ default: m.CoursesPage }))
+);
+const ReportsImportPage = lazy(() =>
+  import('./pages/admin/ReportsImportPage').then((m) => ({ default: m.ReportsImportPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/admin/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const DiagnosticsPage = lazy(() =>
+  import('./pages/admin/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage }))
+);
+
+const RouteLoadingFallback: React.FC = () => (
+  <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
+    <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-medium text-slate-600 shadow-xs dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+      <span
+        aria-hidden="true"
+        className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-[var(--crm-primary)] dark:border-slate-700"
+      />
+      <span>Loading workspace module…</span>
+    </div>
+  </div>
+);
 
 const PROTECTED_SHORT_PREFIXES = [
   '/dashboard',
@@ -85,7 +122,13 @@ const RouterView: React.FC = () => {
         </div>
       );
     }
-    if (user) return <DashboardPage />;
+    if (user) {
+      return (
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <DashboardPage />
+        </Suspense>
+      );
+    }
     return <AdminLoginPage />;
   }
 
@@ -102,21 +145,34 @@ const RouterView: React.FC = () => {
     }
 
     const detailMatch = route.match(/^\/(?:admin\/)?enquiries\/(\d+)$/);
+    let content: React.ReactNode = <DashboardPage />;
     if (detailMatch) {
-      return <EnquiryDetailPage enquiryId={Number(detailMatch[1])} />;
+      content = <EnquiryDetailPage enquiryId={Number(detailMatch[1])} />;
+    } else if (route === '/admin/enquiries' || route === '/enquiries') {
+      content = <EnquiriesPage />;
+    } else if (route === '/admin/followups' || route === '/followups') {
+      content = <FollowupsPage />;
+    } else if (route === '/admin/calendar' || route === '/calendar') {
+      content = <CalendarPage />;
+    } else if (route === '/admin/meetings' || route === '/meetings') {
+      content = <MeetingsPage />;
+    } else if (route === '/admin/tasks' || route === '/tasks') {
+      content = <TasksPage />;
+    } else if (route === '/admin/templates' || route === '/templates') {
+      content = <TemplatesPage />;
+    } else if (route === '/admin/courses' || route === '/courses') {
+      content = <CoursesPage />;
+    } else if (route === '/admin/counsellors' || route === '/counsellors') {
+      content = <SettingsPage initialTab="users" />;
+    } else if (route === '/admin/reports' || route === '/reports') {
+      content = <ReportsImportPage />;
+    } else if (route === '/admin/settings' || route === '/settings') {
+      content = <SettingsPage />;
+    } else if (route === '/admin/diagnostics' || route === '/diagnostics') {
+      content = <DiagnosticsPage />;
     }
-    if (route === '/admin/enquiries' || route === '/enquiries') return <EnquiriesPage />;
-    if (route === '/admin/followups' || route === '/followups') return <FollowupsPage />;
-    if (route === '/admin/calendar' || route === '/calendar') return <CalendarPage />;
-    if (route === '/admin/meetings' || route === '/meetings') return <MeetingsPage />;
-    if (route === '/admin/tasks' || route === '/tasks') return <TasksPage />;
-    if (route === '/admin/templates' || route === '/templates') return <TemplatesPage />;
-    if (route === '/admin/courses' || route === '/courses') return <CoursesPage />;
-    if (route === '/admin/counsellors' || route === '/counsellors') return <SettingsPage initialTab="users" />;
-    if (route === '/admin/reports' || route === '/reports') return <ReportsImportPage />;
-    if (route === '/admin/settings' || route === '/settings') return <SettingsPage />;
-    if (route === '/admin/diagnostics' || route === '/diagnostics') return <DiagnosticsPage />;
-    return <DashboardPage />;
+
+    return <Suspense fallback={<RouteLoadingFallback />}>{content}</Suspense>;
   }
 
   return <PublicEnquiryPage />;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -33,6 +33,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const dashboardPath = getDashboardPath();
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpen]);
 
   const navItems = [
     { path: dashboardPath, label: 'Dashboard', icon: BarChart3, show: true },
@@ -80,10 +89,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200">
+    <div className="min-h-screen flex overflow-x-hidden bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
+          aria-hidden="true"
           className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
@@ -91,14 +101,18 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
 
       {/* Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
+        aria-label="Primary navigation"
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => navigate(dashboardPath)}
+            onClick={() => {
+              navigate(dashboardPath);
+              setSidebarOpen(false);
+            }}
             className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 dark:text-white truncate"
           >
             {adminLogo?.url ? (
@@ -111,7 +125,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation"
-            className="rounded p-1 text-slate-400 hover:text-slate-700 lg:hidden"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-5 w-5" />
           </button>
@@ -125,11 +139,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
               <button
                 key={item.path}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => {
                   navigate(item.path);
                   setSidebarOpen(false);
                 }}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                className={`flex min-h-[42px] w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   active
                     ? 'bg-blue-50 text-[var(--crm-primary)] dark:bg-blue-950/40 dark:text-blue-300'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -145,8 +160,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
         <div className="border-t border-slate-200 p-4 dark:border-slate-800 space-y-3">
           <button
             type="button"
-            onClick={() => navigate('/')}
-            className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+            onClick={() => {
+              navigate('/');
+              setSidebarOpen(false);
+            }}
+            className="flex min-h-[40px] w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <span>Public Enquiry Form</span>
             <ExternalLink className="h-3.5 w-3.5" />
@@ -163,7 +181,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
                 onClick={handleLogout}
                 title="Sign Out"
                 aria-label="Sign Out"
-                className="rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -174,13 +192,14 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open navigation"
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 lg:hidden dark:border-slate-700 dark:text-slate-300"
+              aria-expanded={sidebarOpen}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 lg:hidden dark:border-slate-700 dark:text-slate-300"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -192,20 +211,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {actions}
             <button
               type="button"
               onClick={toggleDarkMode}
               aria-label="Toggle light or dark theme"
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

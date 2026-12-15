@@ -60,6 +60,19 @@ final class SchemaInspector
         'crm_attachments',
     ];
 
+    public const RUNTIME_PRIVILEGES = [
+        'SELECT',
+        'INSERT',
+        'UPDATE',
+        'DELETE',
+    ];
+
+    public const MIGRATION_PRIVILEGES = [
+        'CREATE',
+        'ALTER',
+        'INDEX',
+    ];
+
     public const REQUIRED_PRIVILEGES = [
         'SELECT',
         'INSERT',
@@ -322,96 +335,653 @@ final class SchemaInspector
     }
 
     /**
-     * Inspect current database user's granted privileges without requesting global admin privileges.
+     * Match a MariaDB/MySQL GRANT schema pattern against the actual active database name.
+     *
+     * Handles all valid Hostinger & MariaDB grant formats:
+     * - Escaped underscores in database names: `u732498060\_enroll` -> matches `u732498060_enroll`
+     * - Literal database names: `u732498060_enroll` -> matches `u732498060_enroll`
+     * - Escaped percent signs: `db\%name` -> matches `db%name`
+     * - Wildcard database patterns: `u732498060\_%` -> matches `u732498060_enroll`
+     * - Global wildcard: `*`
+     */
+    public static function matchMariaDbSchemaPattern(string $pattern, string $activeDb): bool
+    {
+        $pattern = trim($pattern);
+        $activeDb = trim($activeDb);
+        if ($pattern === '*') {
+            return true;
+        }
+        if ($activeDb === '' || $pattern === '') {
+            return false;
+        }
+
+        // Convert MariaDB GRANT schema LIKE pattern into an anchored case-insensitive regex.
+        // Backslash escapes `_`, `%`, and `\` as literal characters; unescaped `%` and `_` are SQL wildcards.
+        $len = strlen($pattern);
+        $regex = '/^';
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $pattern[$i];
+            if ($ch === '\\' && $i + 1 < $len) {
+                $next = $pattern[$i + 1];
+                $regex .= preg_quote($next, '/');
+                $i++;
+            } elseif ($ch === '%') {
+                $regex .= '.*';
+            } elseif ($ch === '_') {
+                $regex .= '.';
+            } else {
+                $regex .= preg_quote($ch, '/');
+            }
+        }
+        $regex .= '$/i';
+
+        return preg_match($regex, $activeDb) === 1;
+    }
+
+    /**
+     * Unquote a MySQL/MariaDB identifier (backticks or double quotes) while preserving backslash escapes inside it.
+     */
+    private static function unquoteIdentifier(string $ident): string
+    {
+        $ident = trim($ident);
+        if (strlen($ident) >= 2) {
+            if ($ident[0] === '`' && $ident[strlen($ident) - 1] === '`') {
+                return str_replace('``', '`', substr($ident, 1, -1));
+            }
+            if ($ident[0] === '"' && $ident[strlen($ident) - 1] === '"') {
+                return str_replace('""', '"', substr($ident, 1, -1));
+            }
+        }
+        return $ident;
+    }
+
+    /**
+     * Redact any password hashes or auth strings from SHOW GRANTS lines before returning diagnostics JSON.
+     */
+    public static function sanitizeGrantLine(string $grantLine): string
+    {
+        $sanitized = preg_replace(
+            '/\bIDENTIFIED\s+BY\s+(?:PASSWORD\s+)?([\'"])(?:\\\\.|(?!\1).)*\1/i',
+            'IDENTIFIED BY [REDACTED]',
+            $grantLine
+        );
+        $sanitized = preg_replace(
+            '/\bIDENTIFIED\s+VIA\s+.+?(\s+WITH\b|\s+REQUIRE\b|$)/i',
+            'IDENTIFIED VIA [REDACTED]$1',
+            (string)$sanitized
+        );
+        return trim((string)$sanitized);
+    }
+
+    /**
+     * Parse a single MariaDB/MySQL SHOW GRANTS line and extract privileges that apply to $activeDb.
+     *
+     * @return array{matched:bool, scope:string, schema_pattern:string, object_pattern:string, privileges:string[], applies:bool}
+     */
+    public static function parseGrantLine(string $grantLine, string $activeDb): array
+    {
+        $line = trim($grantLine);
+        if (
+            !preg_match(
+                '/^GRANT\s+(.+?)\s+ON\s+(?:(?:FUNCTION|PROCEDURE)\s+)?(`(?:``|[^`])+`|"(?:""|[^"])+"|[^.\s]+)\.(`(?:``|[^`])+`|"(?:""|[^"])+"|[^\s]+)\s+TO\s+/i',
+                $line,
+                $m
+            )
+        ) {
+            return [
+                'matched' => false,
+                'scope' => 'other',
+                'schema_pattern' => '',
+                'object_pattern' => '',
+                'privileges' => [],
+                'applies' => false,
+            ];
+        }
+
+        $privListRaw = strtoupper(trim($m[1]));
+        $schemaPattern = self::unquoteIdentifier($m[2]);
+        $objectPattern = self::unquoteIdentifier($m[3]);
+
+        // Only database-wide (`db`.*) or global (*.*) grants cover all tables and migrations cleanly.
+        $isGlobal = ($schemaPattern === '*' && $objectPattern === '*');
+        $isDbScoped = ($objectPattern === '*') && self::matchMariaDbSchemaPattern($schemaPattern, $activeDb);
+        $applies = $isGlobal || $isDbScoped;
+        $scope = $isGlobal ? 'global' : ($isDbScoped ? 'database' : 'other');
+
+        $privileges = [];
+        if ($applies) {
+            // Split privilege list while ignoring commas inside optional column lists like UPDATE (col1, col2)
+            $parts = preg_split('/,(?![^(]*\))/', $privListRaw) ?: [];
+            foreach ($parts as $part) {
+                $clean = trim((string)preg_replace('/\s*\([^)]*\)/', '', $part));
+                $clean = (string)preg_replace('/\s+/', ' ', $clean);
+                if ($clean === '' || $clean === 'USAGE') {
+                    continue;
+                }
+                if ($clean === 'ALL PRIVILEGES' || $clean === 'ALL') {
+                    foreach (self::REQUIRED_PRIVILEGES as $req) {
+                        $privileges[$req] = true;
+                    }
+                    $privileges['ALL PRIVILEGES'] = true;
+                } else {
+                    $privileges[$clean] = true;
+                }
+            }
+        }
+
+        return [
+            'matched' => true,
+            'scope' => $scope,
+            'schema_pattern' => $schemaPattern,
+            'object_pattern' => $objectPattern,
+            'privileges' => array_keys($privileges),
+            'applies' => $applies,
+        ];
+    }
+
+    /**
+     * Safe, strictly non-destructive transactional probe for Runtime DML privileges (SELECT, INSERT, UPDATE, DELETE).
+     *
+     * - Operates ONLY on `crm_database_diagnostics` (or a session-scoped temporary table if not present).
+     * - Wraps INSERT -> SELECT -> UPDATE -> DELETE inside BEGIN ... ROLLBACK so zero rows are ever committed.
+     * - Never touches existing business, enquiry, admin, course, or payment tables.
+     * - Never executes GRANT or DDL mutations on real tables.
+     */
+    private static function runSafeRuntimePrivilegeProbe(PDO $pdo): array
+    {
+        $result = [
+            'executed' => false,
+            'target' => null,
+            'used_temporary_table' => false,
+            'privileges' => [
+                'SELECT' => false,
+                'INSERT' => false,
+                'UPDATE' => false,
+                'DELETE' => false,
+            ],
+            'errors' => [],
+            'rolled_back' => false,
+        ];
+
+        // 1. Safe SELECT probe (read-only)
+        try {
+            $one = (int)$pdo->query("SELECT 1")->fetchColumn();
+            $tblCount = (int)$pdo->query(
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
+            )->fetchColumn();
+            if ($one === 1 && $tblCount >= 0) {
+                $result['privileges']['SELECT'] = true;
+            }
+        } catch (Throwable $e) {
+            $result['errors']['SELECT'] = $e->getMessage();
+        }
+
+        // Determine safe diagnostic table (never a business table)
+        $diagTableUsable = false;
+        try {
+            $colStmt = $pdo->prepare(
+                "SELECT COUNT(*)
+                 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = :tbl
+                   AND COLUMN_NAME IN ('test_token', 'payload')"
+            );
+            $colStmt->execute([':tbl' => 'crm_database_diagnostics']);
+            $diagTableUsable = ((int)$colStmt->fetchColumn() === 2);
+        } catch (Throwable $e) {
+            $diagTableUsable = false;
+        }
+
+        $targetTable = 'crm_database_diagnostics';
+        $tmpTable = 'crm_priv_probe_tmp';
+
+        if (!$diagTableUsable) {
+            try {
+                $pdo->exec(
+                    "CREATE TEMPORARY TABLE `{$tmpTable}` (
+                        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                        test_token VARCHAR(120) NOT NULL UNIQUE,
+                        payload VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+                $targetTable = $tmpTable;
+                $result['used_temporary_table'] = true;
+            } catch (Throwable $e) {
+                $result['errors']['probe_setup'] = 'Diagnostic table crm_database_diagnostics not available and temporary table probe failed: ' . $e->getMessage();
+                return $result;
+            }
+        }
+
+        $result['target'] = $targetTable;
+        $result['executed'] = true;
+
+        $token = 'priv-' . date('YmdHis') . '-' . bin2hex(random_bytes(8));
+        $payloadInitial = 'PRIV_PROBE_INIT_' . bin2hex(random_bytes(4));
+        $payloadUpdated = 'PRIV_PROBE_UPD_' . bin2hex(random_bytes(4));
+
+        $inTx = false;
+        try {
+            $pdo->beginTransaction();
+            $inTx = true;
+
+            // INSERT probe
+            try {
+                $ins = $pdo->prepare(
+                    "INSERT INTO `{$targetTable}` (test_token, payload) VALUES (:token, :payload)"
+                );
+                $ins->execute([':token' => $token, ':payload' => $payloadInitial]);
+                $result['privileges']['INSERT'] = true;
+            } catch (Throwable $e) {
+                $result['errors']['INSERT'] = $e->getMessage();
+            }
+
+            // SELECT readback probe on the inserted diagnostic row
+            if ($result['privileges']['INSERT']) {
+                try {
+                    $sel = $pdo->prepare(
+                        "SELECT payload FROM `{$targetTable}` WHERE test_token = :token LIMIT 1"
+                    );
+                    $sel->execute([':token' => $token]);
+                    $stored = (string)$sel->fetchColumn();
+                    if (hash_equals($payloadInitial, $stored)) {
+                        $result['privileges']['SELECT'] = true;
+                    }
+                } catch (Throwable $e) {
+                    $result['errors']['SELECT'] = $e->getMessage();
+                }
+
+                // UPDATE probe
+                try {
+                    $upd = $pdo->prepare(
+                        "UPDATE `{$targetTable}` SET payload = :payload WHERE test_token = :token"
+                    );
+                    $upd->execute([':payload' => $payloadUpdated, ':token' => $token]);
+
+                    $selUpd = $pdo->prepare(
+                        "SELECT payload FROM `{$targetTable}` WHERE test_token = :token LIMIT 1"
+                    );
+                    $selUpd->execute([':token' => $token]);
+                    if (hash_equals($payloadUpdated, (string)$selUpd->fetchColumn())) {
+                        $result['privileges']['UPDATE'] = true;
+                    }
+                } catch (Throwable $e) {
+                    $result['errors']['UPDATE'] = $e->getMessage();
+                }
+
+                // DELETE probe
+                try {
+                    $del = $pdo->prepare(
+                        "DELETE FROM `{$targetTable}` WHERE test_token = :token"
+                    );
+                    $del->execute([':token' => $token]);
+                    $result['privileges']['DELETE'] = ($del->rowCount() >= 1);
+                } catch (Throwable $e) {
+                    $result['errors']['DELETE'] = $e->getMessage();
+                }
+            }
+        } finally {
+            if ($inTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+                $result['rolled_back'] = true;
+            }
+            if ($result['used_temporary_table']) {
+                try {
+                    $pdo->exec("DROP TEMPORARY TABLE IF EXISTS `{$tmpTable}`");
+                } catch (Throwable $ignored) {
+                    // Session cleanup automatically removes temporary tables
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Build Hostinger hPanel instructions for exact missing database-scoped privileges.
+     * Never executes GRANT statements and never recommends global privileges.
+     */
+    private static function buildHostingerInstructions(string $activeDb, string $currentUser, array $missingRuntime, array $missingMigration): array
+    {
+        $allMissing = array_values(array_unique(array_merge($missingRuntime, $missingMigration)));
+        if (empty($allMissing)) {
+            return [];
+        }
+        $dbLabel = $activeDb !== '' ? $activeDb : 'u732498060_enroll';
+        $userLabel = $currentUser !== '' ? $currentUser : 'configured CRM database user';
+
+        $steps = [
+            "1. Sign in to Hostinger hPanel → Databases → Management.",
+            "2. Locate database `{$dbLabel}` and assigned user `{$userLabel}`.",
+            "3. Open the user's actions menu (⋮) → Change Permissions.",
+        ];
+        if (!empty($missingRuntime)) {
+            $steps[] = "4. Under Data (Runtime) permissions for `{$dbLabel}`, enable: " . implode(', ', $missingRuntime) . ".";
+        }
+        if (!empty($missingMigration)) {
+            $stepNum = !empty($missingRuntime) ? 5 : 4;
+            $steps[] = "{$stepNum}. Under Structure (Migration) permissions for `{$dbLabel}`, enable: " . implode(', ', $missingMigration) . ".";
+        }
+        $steps[] = "Save changes and re-run diagnostics. Do NOT grant unnecessary global (*.*) privileges.";
+
+        return $steps;
+    }
+
+    /**
+     * Inspect current database user's granted privileges with full Hostinger/MariaDB support.
+     *
+     * - Retrieves actual DATABASE(), CURRENT_USER(), and USER().
+     * - Parses SHOW GRANTS FOR CURRENT_USER() accurately (handling MariaDB backslash-escaped underscores like `u732498060\_enroll`.*, wildcards, and active roles).
+     * - Cross-checks INFORMATION_SCHEMA.SCHEMA_PRIVILEGES & USER_PRIVILEGES.
+     * - Runs a safe, rollback-only runtime probe for SELECT, INSERT, UPDATE, DELETE on crm_database_diagnostics.
+     * - Separates Runtime permissions (SELECT, INSERT, UPDATE, DELETE) from Migration permissions (CREATE, ALTER, INDEX).
+     * - Never executes GRANT statements and never requests global privileges.
      */
     public static function inspectPrivileges(PDO $pdo): array
     {
-        $grantedSet = [];
-        $rawGrants = [];
         $activeDb = '';
+        $currentUser = '';
+        $sessionUser = '';
+        $activeRole = '';
+        $sanitizedGrants = [];
+        $parsedGrants = [];
+
+        $fromShowGrants = [];
+        $fromSchemaPrivs = [];
+        $grantErrors = [];
 
         try {
-            $activeDb = (string)$pdo->query("SELECT DATABASE()")->fetchColumn();
+            $ctx = $pdo->query(
+                "SELECT DATABASE() AS active_db, CURRENT_USER() AS current_account, USER() AS session_account"
+            )->fetch();
+            $activeDb = (string)($ctx['active_db'] ?? '');
+            $currentUser = (string)($ctx['current_account'] ?? '');
+            $sessionUser = (string)($ctx['session_account'] ?? '');
+        } catch (Throwable $e) {
+            $grantErrors[] = 'Context query failed: ' . $e->getMessage();
+        }
+
+        // Optional MariaDB active role check (safe on MySQL & MariaDB)
+        try {
+            $roleVal = $pdo->query("SELECT CURRENT_ROLE()")->fetchColumn();
+            if (is_string($roleVal) && $roleVal !== '' && strtoupper($roleVal) !== 'NONE') {
+                $activeRole = $roleVal;
+            }
+        } catch (Throwable $ignored) {
+            // Older MySQL versions without roles simply skip
+        }
+
+        // 1. Retrieve and parse SHOW GRANTS FOR CURRENT_USER()
+        try {
             $stmt = $pdo->query("SHOW GRANTS FOR CURRENT_USER()");
             $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
             foreach ($rows as $line) {
                 $grantLine = (string)$line;
-                $rawGrants[] = $grantLine;
-                if (preg_match('/^GRANT\s+(.+?)\s+ON\s+([^\s]+)\s+TO\s+/i', $grantLine, $m)) {
-                    $privList = strtoupper(trim($m[1]));
-                    $target = str_replace('`', '', trim($m[2]));
+                $sanitized = self::sanitizeGrantLine($grantLine);
+                $sanitizedGrants[] = $sanitized;
 
-                    // Only count grants that apply to *.* or this active database
-                    $applies = ($target === '*.*')
-                        || ($activeDb !== '' && strcasecmp($target, $activeDb . '.*') === 0);
-                    if (!$applies) {
-                        continue;
-                    }
+                $parsed = self::parseGrantLine($grantLine, $activeDb);
+                $parsedGrants[] = [
+                    'grant' => $sanitized,
+                    'scope' => $parsed['scope'],
+                    'schema_pattern' => $parsed['schema_pattern'],
+                    'applies' => $parsed['applies'],
+                    'privileges' => $parsed['privileges'],
+                ];
 
-                    if (str_contains($privList, 'ALL PRIVILEGES') || $privList === 'ALL') {
-                        foreach (self::REQUIRED_PRIVILEGES as $p) {
-                            $grantedSet[$p] = true;
-                        }
-                    } else {
-                        foreach (explode(',', $privList) as $part) {
-                            $clean = trim(preg_replace('/\s*\([^)]*\)/', '', $part) ?? '');
-                            if ($clean !== '') {
-                                $grantedSet[$clean] = true;
-                            }
-                        }
+                if ($parsed['applies']) {
+                    foreach ($parsed['privileges'] as $p) {
+                        $fromShowGrants[$p] = true;
                     }
                 }
             }
         } catch (Throwable $e) {
-            return [
-                'pass' => false,
-                'checked' => false,
-                'privileges' => [],
-                'missing' => self::REQUIRED_PRIVILEGES,
-                'detail' => 'Unable to inspect SHOW GRANTS FOR CURRENT_USER(): ' . $e->getMessage(),
-                'issues' => [[
-                    'table' => $activeDb !== '' ? $activeDb : '(database)',
-                    'missing' => 'SHOW GRANTS inspection',
-                    'expected' => implode(', ', self::REQUIRED_PRIVILEGES),
-                    'actual' => $e->getMessage(),
-                    'recommended_action' => 'Verify Hostinger database user assignment to ' . ($activeDb ?: 'the CRM database') . '.',
-                ]],
-            ];
+            $grantErrors[] = 'SHOW GRANTS FOR CURRENT_USER() failed: ' . $e->getMessage();
         }
 
-        $privStatus = [];
-        $missing = [];
-        $issues = [];
-        foreach (self::REQUIRED_PRIVILEGES as $priv) {
-            $has = !empty($grantedSet[$priv]);
-            $privStatus[$priv] = $has;
-            if (!$has) {
-                $missing[] = $priv;
-                $issues[] = [
+        // 2. Cross-check INFORMATION_SCHEMA.SCHEMA_PRIVILEGES (database-scoped)
+        try {
+            $spStmt = $pdo->query("SELECT TABLE_SCHEMA, PRIVILEGE_TYPE FROM information_schema.SCHEMA_PRIVILEGES");
+            $spRows = $spStmt ? $spStmt->fetchAll() : [];
+            foreach ($spRows as $row) {
+                $schemaPat = (string)($row['TABLE_SCHEMA'] ?? '');
+                $privType = strtoupper(trim((string)($row['PRIVILEGE_TYPE'] ?? '')));
+                if ($privType !== '' && self::matchMariaDbSchemaPattern($schemaPat, $activeDb)) {
+                    if ($privType === 'ALL PRIVILEGES' || $privType === 'ALL') {
+                        foreach (self::REQUIRED_PRIVILEGES as $req) {
+                            $fromSchemaPrivs[$req] = true;
+                        }
+                    } else {
+                        $fromSchemaPrivs[$privType] = true;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $grantErrors[] = 'INFORMATION_SCHEMA.SCHEMA_PRIVILEGES check skipped: ' . $e->getMessage();
+        }
+
+        // 3. Cross-check INFORMATION_SCHEMA.USER_PRIVILEGES (only if user happens to hold server-level privileges)
+        try {
+            $upStmt = $pdo->query("SELECT PRIVILEGE_TYPE FROM information_schema.USER_PRIVILEGES");
+            $upRows = $upStmt ? $upStmt->fetchAll(PDO::FETCH_COLUMN) : [];
+            foreach ($upRows as $rawPriv) {
+                $privType = strtoupper(trim((string)$rawPriv));
+                if ($privType === '' || $privType === 'USAGE') {
+                    continue;
+                }
+                if ($privType === 'ALL PRIVILEGES' || $privType === 'ALL') {
+                    foreach (self::REQUIRED_PRIVILEGES as $req) {
+                        $fromSchemaPrivs[$req] = true;
+                    }
+                } else {
+                    $fromSchemaPrivs[$privType] = true;
+                }
+            }
+        } catch (Throwable $ignored) {
+            // Optional fallback only
+        }
+
+        // 4. Safe, non-destructive rollback-only live verification of Runtime DML privileges
+        $runtimeProbe = self::runSafeRuntimePrivilegeProbe($pdo);
+
+        // Build per-privilege verification details separately for Runtime vs Migration
+        $privStatusFlat = [];
+        $runtimeDetails = [];
+        $missingRuntime = [];
+        $runtimeIssues = [];
+
+        foreach (self::RUNTIME_PRIVILEGES as $priv) {
+            $byGrant = !empty($fromShowGrants[$priv]);
+            $bySchemaInfo = !empty($fromSchemaPrivs[$priv]);
+            $byLiveProbe = !empty($runtimeProbe['privileges'][$priv]);
+            $probeError = $runtimeProbe['errors'][$priv] ?? null;
+
+            // If live rollback probe ran against a real table and explicitly failed with Access Denied (1142),
+            // never falsely claim PASS. Otherwise, pass if verified by grant/INFORMATION_SCHEMA OR live rollback probe.
+            $liveAccessDenied = is_string($probeError) && (
+                str_contains($probeError, '1142')
+                || stripos($probeError, 'command denied') !== false
+                || stripos($probeError, 'access denied') !== false
+            );
+
+            $verified = !$liveAccessDenied && ($byGrant || $bySchemaInfo || $byLiveProbe);
+
+            $methods = [];
+            if ($byGrant) {
+                $methods[] = 'SHOW GRANTS';
+            }
+            if ($bySchemaInfo) {
+                $methods[] = 'INFORMATION_SCHEMA';
+            }
+            if ($byLiveProbe) {
+                $methods[] = $runtimeProbe['used_temporary_table']
+                    ? 'Rollback Probe (Temp Table)'
+                    : 'Rollback Probe (crm_database_diagnostics)';
+            }
+
+            $privStatusFlat[$priv] = $verified;
+            $runtimeDetails[$priv] = [
+                'granted' => $verified,
+                'verified_by_grant' => $byGrant,
+                'verified_by_schema_privileges' => $bySchemaInfo,
+                'verified_by_live_test' => $byLiveProbe,
+                'verification_method' => !empty($methods) ? implode(' + ', $methods) : 'Unverified',
+                'probe_error' => $probeError,
+            ];
+
+            if (!$verified) {
+                $missingRuntime[] = $priv;
+                $runtimeIssues[] = [
                     'table' => $activeDb !== '' ? "{$activeDb}.*" : '(database)',
-                    'missing' => "Privilege: {$priv}",
-                    'expected' => "{$priv} granted on `{$activeDb}`.*",
-                    'actual' => 'Not found in SHOW GRANTS FOR CURRENT_USER()',
+                    'missing' => "Runtime Privilege: {$priv}",
+                    'expected' => "{$priv} granted on `{$activeDb}`.* for {$currentUser}",
+                    'actual' => $probeError
+                        ? "Denied during safe rollback probe: {$probeError}"
+                        : 'Not granted in SHOW GRANTS, INFORMATION_SCHEMA.SCHEMA_PRIVILEGES, or rollback probe',
                     'recommended_action' => sprintf(
-                        "Grant %s on `%s`.* in Hostinger hPanel → Databases → MySQL Databases (never grant unnecessary global privileges).",
-                        $priv,
-                        $activeDb !== '' ? $activeDb : 'u732498060_enroll'
+                        "Hostinger hPanel → Databases → Management → `%s` → user `%s` → Change Permissions → enable `%s` (database-scoped only).",
+                        $activeDb !== '' ? $activeDb : 'u732498060_enroll',
+                        $currentUser !== '' ? $currentUser : 'u732498060_enadmin',
+                        $priv
                     ),
                 ];
             }
         }
 
-        $pass = empty($missing);
+        $migrationDetails = [];
+        $missingMigration = [];
+        $migrationIssues = [];
+
+        foreach (self::MIGRATION_PRIVILEGES as $priv) {
+            $byGrant = !empty($fromShowGrants[$priv]);
+            $bySchemaInfo = !empty($fromSchemaPrivs[$priv]);
+            // Migration DDL privileges are verified strictly from SHOW GRANTS + INFORMATION_SCHEMA
+            // (we never execute CREATE/ALTER/INDEX mutations on live tables during diagnostics).
+            $verified = $byGrant || $bySchemaInfo;
+
+            $methods = [];
+            if ($byGrant) {
+                $methods[] = 'SHOW GRANTS';
+            }
+            if ($bySchemaInfo) {
+                $methods[] = 'INFORMATION_SCHEMA';
+            }
+
+            $privStatusFlat[$priv] = $verified;
+            $migrationDetails[$priv] = [
+                'granted' => $verified,
+                'verified_by_grant' => $byGrant,
+                'verified_by_schema_privileges' => $bySchemaInfo,
+                'verified_by_live_test' => false,
+                'verification_method' => !empty($methods) ? implode(' + ', $methods) : 'Not found in grants',
+            ];
+
+            if (!$verified) {
+                $missingMigration[] = $priv;
+                $migrationIssues[] = [
+                    'table' => $activeDb !== '' ? "{$activeDb}.*" : '(database)',
+                    'missing' => "Migration Privilege: {$priv}",
+                    'expected' => "{$priv} granted on `{$activeDb}`.* for {$currentUser}",
+                    'actual' => 'Not granted in SHOW GRANTS FOR CURRENT_USER() or INFORMATION_SCHEMA.SCHEMA_PRIVILEGES',
+                    'recommended_action' => sprintf(
+                        "Hostinger hPanel → Databases → Management → `%s` → user `%s` → Change Permissions → enable `%s` under Structure privileges (database-scoped only).",
+                        $activeDb !== '' ? $activeDb : 'u732498060_enroll',
+                        $currentUser !== '' ? $currentUser : 'u732498060_enadmin',
+                        $priv
+                    ),
+                ];
+            }
+        }
+
+        $runtimePass = empty($missingRuntime);
+        $migrationPass = empty($missingMigration);
+        $allMissing = array_merge($missingRuntime, $missingMigration);
+        $allPass = $runtimePass && $migrationPass;
+        $hpanelInstructions = self::buildHostingerInstructions($activeDb, $currentUser, $missingRuntime, $missingMigration);
+
+        $runtimeResult = [
+            'pass' => $runtimePass,
+            'status' => $runtimePass ? 'PASS' : 'FAIL',
+            'required' => self::RUNTIME_PRIVILEGES,
+            'granted' => array_values(array_diff(self::RUNTIME_PRIVILEGES, $missingRuntime)),
+            'missing' => $missingRuntime,
+            'privileges' => $runtimeDetails,
+            'live_probe' => [
+                'executed' => $runtimeProbe['executed'],
+                'target' => $runtimeProbe['target'],
+                'rolled_back' => $runtimeProbe['rolled_back'],
+                'used_temporary_table' => $runtimeProbe['used_temporary_table'],
+            ],
+            'detail' => $runtimePass
+                ? sprintf(
+                    'All 4 runtime privileges verified on `%s` for %s (%s). Safe rollback probe verified %d/4 DML operations with 0 committed rows.',
+                    $activeDb,
+                    $currentUser ?: 'current user',
+                    implode(', ', self::RUNTIME_PRIVILEGES),
+                    count(array_filter($runtimeProbe['privileges']))
+                )
+                : sprintf(
+                    'Missing runtime privilege(s) on `%s` for %s: %s',
+                    $activeDb,
+                    $currentUser ?: 'current user',
+                    implode(', ', $missingRuntime)
+                ),
+            'issues' => $runtimeIssues,
+        ];
+
+        $migrationResult = [
+            'pass' => $migrationPass,
+            'status' => $migrationPass ? 'PASS' : 'FAIL',
+            'required' => self::MIGRATION_PRIVILEGES,
+            'granted' => array_values(array_diff(self::MIGRATION_PRIVILEGES, $missingMigration)),
+            'missing' => $missingMigration,
+            'privileges' => $migrationDetails,
+            'detail' => $migrationPass
+                ? sprintf(
+                    'All 3 migration privileges verified on `%s` for %s (%s) via database-scoped grants.',
+                    $activeDb,
+                    $currentUser ?: 'current user',
+                    implode(', ', self::MIGRATION_PRIVILEGES)
+                )
+                : sprintf(
+                    'Missing migration privilege(s) on `%s` for %s: %s (CRM runtime can still operate if runtime privileges pass, but schema migrations require these).',
+                    $activeDb,
+                    $currentUser ?: 'current user',
+                    implode(', ', $missingMigration)
+                ),
+            'issues' => $migrationIssues,
+        ];
+
         return [
-            'pass' => $pass,
+            'pass' => $allPass,
             'checked' => true,
             'database' => $activeDb,
-            'privileges' => $privStatus,
-            'missing' => $missing,
-            'detail' => $pass
-                ? 'All 7 required database-scoped privileges verified (' . implode(', ', self::REQUIRED_PRIVILEGES) . ').'
-                : 'Missing required database privilege(s): ' . implode(', ', $missing),
-            'issues' => $issues,
+            'current_user' => $currentUser,
+            'session_user' => $sessionUser,
+            'active_role' => $activeRole !== '' ? $activeRole : null,
+            'privileges' => $privStatusFlat,
+            'missing' => $allMissing,
+            'runtime_permissions' => $runtimeResult,
+            'migration_permissions' => $migrationResult,
+            'raw_grants_sanitized' => $sanitizedGrants,
+            'parsed_grants' => $parsedGrants,
+            'grant_warnings' => $grantErrors,
+            'hpanel_instructions' => $hpanelInstructions,
+            'detail' => $allPass
+                ? sprintf(
+                    'Verified all 4 runtime (%s) and 3 migration (%s) database-scoped privileges on `%s` for %s.',
+                    implode(', ', self::RUNTIME_PRIVILEGES),
+                    implode(', ', self::MIGRATION_PRIVILEGES),
+                    $activeDb,
+                    $currentUser ?: 'current user'
+                )
+                : sprintf(
+                    'Runtime: %s | Migration: %s — Missing: %s',
+                    $runtimePass ? 'PASS' : 'FAIL',
+                    $migrationPass ? 'PASS' : 'FAIL',
+                    implode(', ', $allMissing)
+                ),
+            'issues' => array_merge($runtimeIssues, $migrationIssues),
         ];
     }
 

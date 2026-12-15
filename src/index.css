@@ -54,6 +54,19 @@
     font-variant-numeric: tabular-nums;
   }
 
+  body {
+    overflow-x: clip;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--crm-primary);
+    outline-offset: 2px;
+  }
+
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }

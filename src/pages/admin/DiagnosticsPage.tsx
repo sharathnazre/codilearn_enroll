@@ -132,8 +132,12 @@ export const DiagnosticsPanel: React.FC = () => {
     }
   };
 
-  const privilegesMap: Record<string, boolean> =
-    testReport?.privileges?.privileges || status?.privileges?.privileges || {};
+  const privilegesAudit = testReport?.privileges || status?.privileges || null;
+  const privilegesMap: Record<string, boolean> = privilegesAudit?.privileges || {};
+  const runtimePermissions = privilegesAudit?.runtime_permissions || null;
+  const migrationPermissions = privilegesAudit?.migration_permissions || null;
+  const hpanelInstructions: string[] = privilegesAudit?.hpanel_instructions || [];
+  const rawGrantsSanitized: string[] = privilegesAudit?.raw_grants_sanitized || [];
 
   const requiredTables: Array<{
     table: string;
@@ -155,7 +159,7 @@ export const DiagnosticsPanel: React.FC = () => {
             Hostinger Live MariaDB / MySQL Diagnostics &amp; Schema Auditor
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Runs 10 read-only schema/privilege/compatibility checks plus a rollback-only InnoDB write test on{' '}
+            Runs 11 read-only schema, runtime/migration privilege, and compatibility checks plus a rollback-only InnoDB write test on{' '}
             <code className="font-mono-tabular">crm_database_diagnostics</code>. Passwords are never exposed.
           </p>
         </div>
@@ -168,7 +172,7 @@ export const DiagnosticsPanel: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
-            Run All 10 Live Diagnostics
+            Run Live Diagnostics
           </button>
           <button
             type="button"
@@ -236,31 +240,145 @@ export const DiagnosticsPanel: React.FC = () => {
         </div>
       )}
 
-      {/* Scoped Database Privileges Matrix */}
-      {Object.keys(privilegesMap).length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-              <KeyRound className="h-4 w-4 text-[var(--crm-primary)]" />
-              Database User Privileges (Scoped to {status?.configuration?.database || 'CRM DB'})
-            </h3>
-            <span className="text-xs text-slate-500">No global privileges requested</span>
+      {/* Scoped Database Privileges Matrix (Separated: Runtime vs Migration) */}
+      {(runtimePermissions || migrationPermissions || Object.keys(privilegesMap).length > 0) && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <KeyRound className="h-4 w-4 text-[var(--crm-primary)]" />
+                Database User Permissions (Scoped to {privilegesAudit?.database || status?.configuration?.database || 'CRM DB'})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono-tabular">
+                CURRENT_USER(): {privilegesAudit?.current_user || status?.configuration?.username || '—'}
+                {privilegesAudit?.session_user && privilegesAudit.session_user !== privilegesAudit.current_user
+                  ? ` · Session USER(): ${privilegesAudit.session_user}`
+                  : ''}
+                {privilegesAudit?.active_role ? ` · Role: ${privilegesAudit.active_role}` : ''}
+              </p>
+            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Database-scoped only · No global privileges requested
+            </span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {Object.entries(privilegesMap).map(([priv, granted]) => (
-              <div
-                key={priv}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono-tabular text-xs font-semibold ${
-                  granted
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
-                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300'
-                }`}
-              >
-                {granted ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
-                {priv}: {granted ? 'OK' : 'MISSING'}
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Runtime Permissions */}
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                    Runtime Permissions (Live CRM Operations)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Verified via SHOW GRANTS, INFORMATION_SCHEMA &amp; rollback-only DML probe
+                  </p>
+                </div>
+                <span
+                  className={`font-mono-tabular text-xs font-bold shrink-0 ${
+                    runtimePermissions?.pass ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {runtimePermissions?.status || (runtimePermissions?.pass ? 'PASS' : 'FAIL')}
+                </span>
               </div>
-            ))}
+              <div className="space-y-2">
+                {(runtimePermissions?.required || ['SELECT', 'INSERT', 'UPDATE', 'DELETE']).map((priv: string) => {
+                  const info = runtimePermissions?.privileges?.[priv];
+                  const granted = info ? Boolean(info.granted) : Boolean(privilegesMap[priv]);
+                  return (
+                    <div
+                      key={priv}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                        granted
+                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
+                          : 'border-red-200 bg-red-50/70 text-red-900 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-mono-tabular font-semibold">
+                        {granted ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <ShieldAlert className="h-3.5 w-3.5 text-red-600" />}
+                        <span>{priv}</span>
+                      </div>
+                      <span className="text-[11px] opacity-85 truncate">
+                        {granted ? info?.verification_method || 'Verified' : 'MISSING'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Migration Permissions */}
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                    Migration Permissions (Additive Schema Updates)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Verified via MariaDB SHOW GRANTS &amp; INFORMATION_SCHEMA.SCHEMA_PRIVILEGES
+                  </p>
+                </div>
+                <span
+                  className={`font-mono-tabular text-xs font-bold shrink-0 ${
+                    migrationPermissions?.pass ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {migrationPermissions?.status || (migrationPermissions?.pass ? 'PASS' : 'FAIL')}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {(migrationPermissions?.required || ['CREATE', 'ALTER', 'INDEX']).map((priv: string) => {
+                  const info = migrationPermissions?.privileges?.[priv];
+                  const granted = info ? Boolean(info.granted) : Boolean(privilegesMap[priv]);
+                  return (
+                    <div
+                      key={priv}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                        granted
+                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
+                          : 'border-red-200 bg-red-50/70 text-red-900 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-mono-tabular font-semibold">
+                        {granted ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <ShieldAlert className="h-3.5 w-3.5 text-red-600" />}
+                        <span>{priv}</span>
+                      </div>
+                      <span className="text-[11px] opacity-85 truncate">
+                        {granted ? info?.verification_method || 'Verified' : 'MISSING'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
+
+          {/* Exact Missing Permissions & Hostinger hPanel Remediation Instructions */}
+          {hpanelInstructions.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="font-bold mb-1.5">
+                How to grant missing database-scoped privileges in Hostinger hPanel:
+              </div>
+              <ul className="space-y-1 list-none">
+                {hpanelInstructions.map((step, idx) => (
+                  <li key={idx}>{step}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Sanitized SHOW GRANTS Inspector */}
+          {rawGrantsSanitized.length > 0 && (
+            <details className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/40">
+              <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+                Inspect Sanitized MariaDB SHOW GRANTS ({rawGrantsSanitized.length} grant line{rawGrantsSanitized.length === 1 ? '' : 's'})
+              </summary>
+              <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all font-mono-tabular text-[11px] text-slate-700 dark:text-slate-300">
+                {rawGrantsSanitized.join('\n')}
+              </pre>
+            </details>
+          )}
         </div>
       )}
 

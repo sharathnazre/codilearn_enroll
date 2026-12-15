@@ -146,13 +146,32 @@ $checks[] = [
     ]],
 ];
 
-// 4. Database User Permissions
+// 4. Runtime Database User Permissions (SELECT, INSERT, UPDATE, DELETE)
+$runtimePerm = $privileges['runtime_permissions'] ?? [
+    'pass' => false,
+    'detail' => 'Runtime permission audit unavailable.',
+    'issues' => [],
+];
 $checks[] = [
-    'key' => 'database_permissions',
-    'name' => 'Database User Permissions (Scoped Privileges)',
-    'status' => $privileges['pass'] ? 'PASS' : 'FAIL',
-    'detail' => (string)$privileges['detail'],
-    'issues' => $privileges['issues'] ?? [],
+    'key' => 'runtime_permissions',
+    'name' => 'Runtime Database Permissions (SELECT, INSERT, UPDATE, DELETE)',
+    'status' => !empty($runtimePerm['pass']) ? 'PASS' : 'FAIL',
+    'detail' => (string)($runtimePerm['detail'] ?? ''),
+    'issues' => $runtimePerm['issues'] ?? [],
+];
+
+// 5. Migration Database User Permissions (CREATE, ALTER, INDEX)
+$migrationPerm = $privileges['migration_permissions'] ?? [
+    'pass' => false,
+    'detail' => 'Migration permission audit unavailable.',
+    'issues' => [],
+];
+$checks[] = [
+    'key' => 'migration_permissions',
+    'name' => 'Migration Database Permissions (CREATE, ALTER, INDEX)',
+    'status' => !empty($migrationPerm['pass']) ? 'PASS' : 'FAIL',
+    'detail' => (string)($migrationPerm['detail'] ?? ''),
+    'issues' => $migrationPerm['issues'] ?? [],
 ];
 
 // 5. Existing Table Validation
@@ -268,10 +287,12 @@ Response::ok([
     'read_only_test' => $readOnly,
     'version_compatibility' => $versionCompat,
     'privileges' => $privileges,
+    'runtime_permissions' => $runtimePerm,
+    'migration_permissions' => $migrationPerm,
     'existing_database_audit' => $audit,
     'rollback_write_test' => $rollback,
     'migration_plan' => $migrationPlan,
     'tested_at' => date('Y-m-d H:i:s'),
 ], $allPassed
-    ? 'All 10 live database diagnostic checks passed with zero committed changes.'
-    : sprintf('%d of %d diagnostic checks require attention. Review exact table/column/index findings below.', $failedCount, count($checks)));
+    ? sprintf('All %d live database diagnostic checks passed with zero committed changes.', count($checks))
+    : sprintf('%d of %d diagnostic checks require attention. Review exact runtime/migration permission and schema findings below.', $failedCount, count($checks)));

@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar as CalendarIcon,
   CalendarPlus,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -9,7 +11,9 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Save,
   Video,
+  X,
 } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { useApp } from '../../contexts/AppContext';
@@ -23,6 +27,21 @@ function addDays(iso: string, delta: number): string {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(y, m - 1, d + delta);
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function nowTimeHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+function isEventOverdue(ev: CalendarEvent): boolean {
+  if (ev.status === 'Completed' || ev.status === 'Cancelled') return false;
+  const today = todayIsoDate();
+  if (ev.date < today) return true;
+  if (ev.date === today && ev.time) {
+    return ev.time.slice(0, 5) < nowTimeHHMM();
+  }
+  return false;
 }
 
 function getDateRange(anchor: string, view: CalView): { from: string; to: string; days: string[] } {
@@ -69,6 +88,16 @@ export const CalendarPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
 
+  // Inline Event Edit / Reschedule state
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('11:00');
+  const [editDuration, setEditDuration] = useState(30);
+  const [editStatus, setEditStatus] = useState('Pending');
+  const [editMeetUrl, setEditMeetUrl] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   // Quick Create Modal ('meeting' | 'task' | null)
   const [quickMode, setQuickMode] = useState<'meeting' | 'task' | null>(null);
   const [quickEnquiryId, setQuickEnquiryId] = useState<string>('');
@@ -81,6 +110,29 @@ export const CalendarPage: React.FC = () => {
   const [savingQuick, setSavingQuick] = useState(false);
 
   const range = useMemo(() => getDateRange(anchorDate, view), [anchorDate, view]);
+
+  const openEventModal = (ev: CalendarEvent) => {
+    setSelectedEvent(ev);
+    setEditTitle(ev.title || '');
+    setEditDate(ev.date || todayIsoDate());
+    setEditTime(ev.time ? ev.time.slice(0, 5) : '11:00');
+    setEditDuration(ev.duration_minutes || 30);
+    setEditStatus(ev.status || 'Pending');
+    setEditMeetUrl(ev.meet_url || '');
+    setEditNotes(ev.notes || '');
+  };
+
+  useEffect(() => {
+    if (!selectedEvent && !quickMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedEvent(null);
+        setQuickMode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEvent, quickMode]);
 
   const loadCalendar = useCallback(async () => {
     setLoading(true);
@@ -191,6 +243,95 @@ export const CalendarPage: React.FC = () => {
     }
   };
 
+  const overdueCount = useMemo(() => events.filter((ev) => isEventOverdue(ev)).length, [events]);
+
+  const handleSaveEventEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEvent || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const dateChanged = editDate !== selectedEvent.date || editTime !== (selectedEvent.time || '').slice(0, 5);
+      if (selectedEvent.source_type === 'followup') {
+        const nextStatus = dateChanged && editStatus === 'Pending' ? 'Rescheduled' : editStatus;
+        await api.updateFollowup({
+          id: selectedEvent.source_id,
+          scheduled_date: editDate,
+          scheduled_time: editTime,
+          status: nextStatus,
+          notes: editNotes,
+        });
+      } else if (selectedEvent.source_type === 'meeting') {
+        const nextStatus = dateChanged && editStatus === 'Scheduled' ? 'Rescheduled' : editStatus;
+        await api.saveMeeting({
+          id: selectedEvent.source_id,
+          enquiry_id: selectedEvent.enquiry_id,
+          title: editTitle.trim() || selectedEvent.title,
+          meeting_date: editDate,
+          meeting_time: editTime,
+          duration_minutes: editDuration,
+          meet_url: editMeetUrl,
+          status: nextStatus,
+          notes: editNotes,
+        });
+      } else {
+        const nextStatus = dateChanged && editStatus === 'Pending' ? 'Rescheduled' : editStatus;
+        await api.saveTask({
+          id: selectedEvent.source_id,
+          enquiry_id: selectedEvent.enquiry_id || null,
+          title: editTitle.trim() || selectedEvent.title,
+          due_date: editDate,
+          due_time: editTime,
+          duration_minutes: editDuration,
+          priority: selectedEvent.priority || 'Medium',
+          status: nextStatus,
+          notes: editNotes,
+        });
+      }
+      toast('success', 'Schedule Updated', 'Calendar event has been updated.');
+      setSelectedEvent(null);
+      loadCalendar();
+    } catch (err: any) {
+      toast('error', 'Update Failed', err?.message || 'Unable to update calendar event.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleMarkEventCompleted = async () => {
+    if (!selectedEvent || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      if (selectedEvent.source_type === 'followup') {
+        await api.completeFollowup(selectedEvent.source_id, editNotes || 'Completed from calendar');
+      } else if (selectedEvent.source_type === 'meeting') {
+        await api.saveMeeting({
+          id: selectedEvent.source_id,
+          enquiry_id: selectedEvent.enquiry_id,
+          title: editTitle.trim() || selectedEvent.title,
+          meeting_date: editDate,
+          meeting_time: editTime,
+          duration_minutes: editDuration,
+          meet_url: editMeetUrl,
+          status: 'Completed',
+          notes: editNotes,
+        });
+      } else {
+        await api.saveTask({
+          id: selectedEvent.source_id,
+          action: 'complete',
+          notes: editNotes,
+        });
+      }
+      toast('success', 'Marked Completed', `${selectedEvent.title} is now completed.`);
+      setSelectedEvent(null);
+      loadCalendar();
+    } catch (err: any) {
+      toast('error', 'Action Failed', err?.message || 'Unable to mark event completed.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const icsUrl = api.buildCalendarIcsUrl({
     date_from: range.from,
     date_to: range.to,
@@ -199,9 +340,12 @@ export const CalendarPage: React.FC = () => {
     counsellor_id: counsellorFilter || undefined,
   });
 
-  const badgeStyle = (source: CalendarEvent['source_type']) => {
-    if (source === 'meeting') return 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-800';
-    if (source === 'task') return 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800';
+  const badgeStyle = (ev: CalendarEvent) => {
+    if (isEventOverdue(ev)) {
+      return 'bg-red-50 text-red-900 border-red-300 dark:bg-red-950/50 dark:text-red-200 dark:border-red-800';
+    }
+    if (ev.source_type === 'meeting') return 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-800';
+    if (ev.source_type === 'task') return 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800';
     return 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-200 dark:border-blue-800';
   };
 
@@ -270,9 +414,15 @@ export const CalendarPage: React.FC = () => {
             onChange={(e) => e.target.value && setAnchorDate(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
           />
-          <span className="hidden sm:inline text-xs text-slate-500">
+          <span className="hidden sm:inline font-mono-tabular text-xs text-slate-500">
             {range.from} to {range.to} (IST)
           </span>
+          {overdueCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span className="font-mono-tabular">{overdueCount}</span> Overdue
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -362,35 +512,63 @@ export const CalendarPage: React.FC = () => {
                 </button>
               </div>
               {(eventsByDate[anchorDate] || []).length === 0 ? (
-                <p className="py-10 text-center text-sm text-slate-500">
-                  No follow-ups, meetings, or tasks scheduled for {anchorDate}. Pick a free slot on the right to book quickly.
-                </p>
+                <div className="py-10 text-center">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    No follow-ups, meetings, or tasks scheduled for {anchorDate}.
+                  </p>
+                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openQuickCreate('meeting', anchorDate)}
+                      className="rounded-lg bg-[var(--crm-primary)] px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      + Schedule Meet
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openQuickCreate('task', anchorDate)}
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                    >
+                      + Add Task
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-2.5">
-                  {(eventsByDate[anchorDate] || []).map((ev) => (
-                    <div
-                      key={ev.uid}
-                      onClick={() => setSelectedEvent(ev)}
-                      className={`cursor-pointer rounded-lg border p-3 transition hover:shadow-sm ${badgeStyle(ev.source_type)}`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold">{ev.time?.slice(0, 5)}</span>
-                          <span className="text-sm font-semibold">{ev.title}</span>
-                          <span className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-white/60 dark:bg-black/20">
-                            {ev.source_type}
-                          </span>
+                  {(eventsByDate[anchorDate] || []).map((ev) => {
+                    const overdue = isEventOverdue(ev);
+                    return (
+                      <button
+                        key={ev.uid}
+                        type="button"
+                        onClick={() => openEventModal(ev)}
+                        className={`block w-full text-left cursor-pointer rounded-lg border p-3 transition hover:shadow-sm ${badgeStyle(ev)}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-tabular text-xs font-bold">{ev.time?.slice(0, 5)}</span>
+                            <span className="text-sm font-semibold">{ev.title}</span>
+                            <span className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-white/70 dark:bg-black/25">
+                              {ev.source_type}
+                            </span>
+                            {overdue && (
+                              <span className="inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                                <AlertTriangle className="h-2.5 w-2.5" />
+                                Overdue
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs font-medium">{ev.status} · {ev.duration_minutes}m</span>
                         </div>
-                        <span className="text-xs font-medium">{ev.status} · {ev.duration_minutes}m</span>
-                      </div>
-                      {(ev.learner_name || ev.counsellor_name) && (
-                        <div className="mt-1 text-xs opacity-85">
-                          {ev.learner_name ? `Learner: ${ev.learner_name}` : ''}{' '}
-                          {ev.counsellor_name ? `· Counsellor: ${ev.counsellor_name}` : ''}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                        {(ev.learner_name || ev.counsellor_name) && (
+                          <div className="mt-1 text-xs opacity-85">
+                            {ev.learner_name ? `Learner: ${ev.learner_name}` : ''}{' '}
+                            {ev.counsellor_name ? `· Counsellor: ${ev.counsellor_name}` : ''}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -437,17 +615,21 @@ export const CalendarPage: React.FC = () => {
                         </button>
                       </div>
                       <div className="space-y-1">
-                        {dayEvents.slice(0, 4).map((ev) => (
-                          <button
-                            key={ev.uid}
-                            type="button"
-                            onClick={() => setSelectedEvent(ev)}
-                            className={`block w-full truncate rounded border px-1.5 py-1 text-left text-[11px] font-medium ${badgeStyle(ev.source_type)}`}
-                            title={`${ev.time?.slice(0, 5)} ${ev.title}`}
-                          >
-                            <span className="font-mono">{ev.time?.slice(0, 5)}</span> {ev.title}
-                          </button>
-                        ))}
+                        {dayEvents.slice(0, 4).map((ev) => {
+                          const overdue = isEventOverdue(ev);
+                          return (
+                            <button
+                              key={ev.uid}
+                              type="button"
+                              onClick={() => openEventModal(ev)}
+                              className={`block w-full truncate rounded border px-1.5 py-1 text-left text-[11px] font-medium ${badgeStyle(ev)}`}
+                              title={`${overdue ? '[OVERDUE] ' : ''}${ev.time?.slice(0, 5)} ${ev.title}`}
+                            >
+                              {overdue && <span className="mr-1 font-bold text-red-700 dark:text-red-300">!</span>}
+                              <span className="font-mono-tabular">{ev.time?.slice(0, 5)}</span> {ev.title}
+                            </button>
+                          );
+                        })}
                         {dayEvents.length > 4 && (
                           <button
                             type="button"
@@ -512,93 +694,263 @@ export const CalendarPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="h-3 w-3 rounded bg-emerald-500" /> Tasks & Reminders
               </div>
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded bg-red-600" /> Overdue Event
+              </div>
             </div>
             <p className="mt-3 text-[11px] text-slate-500">
-              Use <strong>Export .ICS</strong> to import these events with reminder alarms into Google Calendar, Apple Calendar, or Outlook.
+              Click any calendar item to view details, reschedule date/time, or mark it completed directly.
             </p>
           </div>
         </div>
       </div>
 
-      {/* Event Details Modal */}
+      {/* Inline View / Edit / Reschedule Event Modal */}
       {selectedEvent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit calendar event"
+        >
+          <form
+            onSubmit={handleSaveEventEdit}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4"
+          >
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  {selectedEvent.source_type} · {selectedEvent.status}
-                </span>
-                <h3 className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">{selectedEvent.title}</h3>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    {selectedEvent.source_type} · {selectedEvent.status}
+                  </span>
+                  {isEventOverdue(selectedEvent) && (
+                    <span className="inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                      <AlertTriangle className="h-2.5 w-2.5" />
+                      Overdue
+                    </span>
+                  )}
+                </div>
+                <h3 className="mt-0.5 text-base font-bold text-slate-900 dark:text-white truncate">
+                  {selectedEvent.title}
+                </h3>
+                {(selectedEvent.learner_name || selectedEvent.counsellor_name) && (
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {selectedEvent.learner_name ? `${selectedEvent.learner_name}` : ''}
+                    {selectedEvent.enquiry_code ? ` (${selectedEvent.enquiry_code})` : ''}
+                    {selectedEvent.counsellor_name ? ` · ${selectedEvent.counsellor_name}` : ''}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedEvent(null)}
-                className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close event modal"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                Close
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-4 space-y-2 text-sm text-slate-700 dark:text-slate-300">
+
+            {selectedEvent.source_type !== 'followup' && (
               <div>
-                <strong>Date & Time:</strong> {selectedEvent.date} at {selectedEvent.time?.slice(0, 5)} ({selectedEvent.duration_minutes} mins)
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
               </div>
-              {selectedEvent.learner_name && (
-                <div>
-                  <strong>Learner:</strong> {selectedEvent.learner_name}{' '}
-                  {selectedEvent.enquiry_code ? `(${selectedEvent.enquiry_code})` : ''}
-                </div>
-              )}
-              {selectedEvent.counsellor_name && (
-                <div>
-                  <strong>Counsellor:</strong> {selectedEvent.counsellor_name}
-                </div>
-              )}
-              {selectedEvent.notes && (
-                <div className="rounded-lg bg-slate-50 p-2.5 text-xs dark:bg-slate-800">
-                  {selectedEvent.notes}
-                </div>
-              )}
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-mono-tabular dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Time *
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={editTime}
+                  onChange={(e) => setEditTime(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-mono-tabular dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Status
+                </label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  {selectedEvent.source_type === 'meeting' ? (
+                    <>
+                      <option value="Scheduled">Scheduled</option>
+                      <option value="Rescheduled">Rescheduled</option>
+                      <option value="Completed">Completed</option>
+                      <option value="No Show">No Show</option>
+                      <option value="Cancelled">Cancelled</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="Pending">Pending</option>
+                      {selectedEvent.source_type === 'task' && <option value="In Progress">In Progress</option>}
+                      <option value="Rescheduled">Rescheduled</option>
+                      <option value="Completed">Completed</option>
+                      <option value="Cancelled">Cancelled</option>
+                    </>
+                  )}
+                </select>
+              </div>
             </div>
-            <div className="mt-5 flex flex-wrap gap-2">
-              {selectedEvent.enquiry_id && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const eid = selectedEvent.enquiry_id;
-                    setSelectedEvent(null);
-                    navigate(`/enquiries/${eid}`);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-3 py-2 text-xs font-semibold text-white"
-                >
-                  Open Enquiry
-                </button>
-              )}
-              {selectedEvent.meet_url && isSafeHttpUrl(selectedEvent.meet_url) && (
-                <a
-                  href={selectedEvent.meet_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-semibold text-purple-800 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-200"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Join Google Meet
-                </a>
-              )}
-              {selectedEvent.source_type === 'meeting' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedEvent(null);
-                    navigate('/meetings/');
-                  }}
-                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                >
-                  Manage in Meets
-                </button>
-              )}
+
+            {/* Quick Reschedule Chips */}
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">Quick reschedule:</span>
+              <button
+                type="button"
+                onClick={() => setEditDate(addDays(todayIsoDate(), 1))}
+                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Tomorrow
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditDate(addDays(editDate || todayIsoDate(), 1))}
+                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                +1 Day
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditDate(addDays(editDate || todayIsoDate(), 3))}
+                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                +3 Days
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditDate(addDays(editDate || todayIsoDate(), 7))}
+                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                +1 Week
+              </button>
             </div>
-          </div>
+
+            {selectedEvent.source_type !== 'followup' && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Duration (mins)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={editDuration}
+                    onChange={(e) => setEditDuration(Number(e.target.value) || 30)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono-tabular dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                {selectedEvent.source_type === 'meeting' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Google Meet URL
+                    </label>
+                    <input
+                      type="url"
+                      value={editMeetUrl}
+                      onChange={(e) => setEditMeetUrl(e.target.value)}
+                      placeholder="https://meet.google.com/..."
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Notes / Outcome
+              </label>
+              <textarea
+                rows={2}
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="Add call notes, meeting agenda, or reschedule reason..."
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedEvent.enquiry_id && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const eid = selectedEvent.enquiry_id;
+                      setSelectedEvent(null);
+                      navigate(`/enquiries/${eid}`);
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Open Enquiry
+                  </button>
+                )}
+                {editMeetUrl && isSafeHttpUrl(editMeetUrl) && (
+                  <a
+                    href={editMeetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-xs font-semibold text-purple-800 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-200"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Join Meet
+                  </a>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedEvent.status !== 'Completed' && (
+                  <button
+                    type="button"
+                    disabled={savingEdit}
+                    onClick={handleMarkEventCompleted}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Mark Done
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingEdit ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
 
