@@ -151,14 +151,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$isLocked) {
         }
     } elseif ($postAction === 'install' && $allReqPassed && $dbConnected) {
         $pdo = Database::connection();
-        $migrationReport = Migrations::runAll($pdo);
+        $existingAudit = Database::runExistingDatabaseAudit();
 
-        $migrationFailed = false;
-        foreach ($migrationReport as $step) {
-            if ($step['status'] === 'FAIL') {
-                $migrationFailed = true;
+        // Connect-only preservation guard: if the existing Hostinger database already has all required tables
+        // and administrator accounts, NEVER execute schema migrations or default seed inserts.
+        if (empty($existingAudit['missing_tables']) && !empty($existingAudit['admin_accounts_exist'])) {
+            @file_put_contents($lockFile, "Connected to existing database at " . date('c') . "\n", LOCK_EX);
+            $isLocked = true;
+            $installSuccess = true;
+            $installMessage = sprintf(
+                'Connected to existing database (%d tables preserved untouched; zero migrations executed) and locked installer.',
+                (int)$existingAudit['total_tables']
+            );
+        } elseif (!empty($existingAudit['total_tables']) && (!empty($existingAudit['missing_tables']) || !empty($existingAudit['missing_columns']))) {
+            $dbError = 'Existing database tables detected (' . (int)$existingAudit['total_tables'] . ' tables), but expected items are missing: '
+                . implode(', ', array_merge($existingAudit['missing_tables'], $existingAudit['missing_columns']))
+                . '. Automatic schema modification is blocked to protect existing production data.';
+        } else {
+            $migrationReport = Migrations::runAll($pdo);
+
+            $migrationFailed = false;
+            foreach ($migrationReport as $step) {
+                if ($step['status'] === 'FAIL') {
+                    $migrationFailed = true;
+                }
             }
-        }
 
         if (!$migrationFailed) {
             $hasSuperAdmin = (int)$pdo->query(
@@ -208,6 +225,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$isLocked) {
             }
         } else {
             $dbError = 'One or more migration steps failed. Inspect the diagnostic table below.';
+        }
         }
     }
 }

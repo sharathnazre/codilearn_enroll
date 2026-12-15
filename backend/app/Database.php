@@ -244,6 +244,158 @@ final class Database
     }
 
     /**
+     * Strictly read-only audit of an existing Hostinger MariaDB database.
+     * - Connects via centralized PDO and lists all existing tables (preserving all tables/records).
+     * - Verifies expected CRM tables and core columns without altering schema.
+     * - Verifies administrator accounts, enquiries, courses, follow-ups, settings, and payment tables are readable.
+     * - Never creates, drops, truncates, renames, or inserts any records.
+     */
+    public static function runExistingDatabaseAudit(): array
+    {
+        if (!class_exists(Migrations::class) && is_file(__DIR__ . '/Migrations.php')) {
+            require_once __DIR__ . '/Migrations.php';
+        }
+        $readOnly = self::runReadOnlyTest();
+        if (!$readOnly['pass']) {
+            return [
+                'pass' => false,
+                'read_only_mode' => true,
+                'read_permission_verified' => false,
+                'total_tables' => 0,
+                'existing_tables' => [],
+                'missing_tables' => Migrations::REQUIRED_TABLES,
+                'missing_columns' => [],
+                'record_counts' => [],
+                'admin_accounts_exist' => false,
+                'enquiries_accessible' => false,
+                'error' => (string)($readOnly['error'] ?? 'Unable to connect to Hostinger MariaDB.'),
+            ];
+        }
+
+        try {
+            $pdo = self::connection();
+            $existingTables = is_array($readOnly['tables']) ? array_values($readOnly['tables']) : [];
+            sort($existingTables);
+            $tableLookup = array_flip($existingTables);
+
+            // 1. Verify expected CRM tables without creating any missing tables
+            $missingTables = [];
+            foreach (Migrations::REQUIRED_TABLES as $reqTable) {
+                if (!isset($tableLookup[$reqTable])) {
+                    $missingTables[] = $reqTable;
+                }
+            }
+
+            // 2. Verify core columns on key existing tables via parameterized INFORMATION_SCHEMA lookup
+            $expectedColumns = [
+                'crm_admins' => ['id', 'role_id', 'username', 'email', 'password_hash', 'is_active'],
+                'crm_roles' => ['id', 'slug', 'name'],
+                'crm_enquiries' => ['id', 'enquiry_code', 'full_name', 'mobile_number', 'status_name', 'created_at'],
+                'crm_courses' => ['id', 'title', 'is_active'],
+                'crm_followups' => ['id', 'enquiry_id', 'followup_date', 'status'],
+                'crm_admissions' => ['id', 'enquiry_id', 'course_id'],
+                'crm_settings' => ['setting_group', 'setting_key', 'setting_value'],
+            ];
+
+            $missingColumns = [];
+            $colStmt = $pdo->prepare(
+                "SELECT COLUMN_NAME
+                 FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl"
+            );
+            foreach ($expectedColumns as $tbl => $cols) {
+                if (!isset($tableLookup[$tbl])) {
+                    continue;
+                }
+                $colStmt->execute([':tbl' => $tbl]);
+                $presentCols = array_flip(array_map('strtolower', $colStmt->fetchAll(PDO::FETCH_COLUMN)));
+                foreach ($cols as $col) {
+                    if (!isset($presentCols[strtolower($col)])) {
+                        $missingColumns[] = $tbl . '.' . $col;
+                    }
+                }
+            }
+
+            // 3. Strictly read-only record accessibility checks (counts only; no PII exposed, zero writes)
+            $safeCount = static function (PDO $db, string $tableName) use ($tableLookup): ?int {
+                if (!isset($tableLookup[$tableName])) {
+                    return null;
+                }
+                if (!preg_match('/^[a-zA-Z0-9_]+$/', $tableName)) {
+                    return null;
+                }
+                return (int)$db->query("SELECT COUNT(*) FROM `{$tableName}`")->fetchColumn();
+            };
+
+            $adminsTotal = $safeCount($pdo, 'crm_admins');
+            $adminsActive = null;
+            if (isset($tableLookup['crm_admins']) && !in_array('crm_admins.is_active', $missingColumns, true)) {
+                $adminsActive = (int)$pdo->query("SELECT COUNT(*) FROM `crm_admins` WHERE is_active = 1 AND deleted_at IS NULL")->fetchColumn();
+            }
+
+            $recordCounts = [
+                'crm_admins' => $adminsTotal,
+                'crm_admins_active' => $adminsActive,
+                'crm_roles' => $safeCount($pdo, 'crm_roles'),
+                'crm_counsellors' => $safeCount($pdo, 'crm_counsellors'),
+                'crm_courses' => $safeCount($pdo, 'crm_courses'),
+                'crm_enquiries' => $safeCount($pdo, 'crm_enquiries'),
+                'crm_followups' => $safeCount($pdo, 'crm_followups'),
+                'crm_admissions' => $safeCount($pdo, 'crm_admissions'),
+                'crm_settings' => $safeCount($pdo, 'crm_settings'),
+            ];
+
+            // Also report read-only accessibility for any additional payment tables present in the existing DB
+            $paymentTables = [];
+            foreach ($existingTables as $tbl) {
+                if (stripos($tbl, 'payment') !== false) {
+                    $paymentTables[$tbl] = $safeCount($pdo, $tbl);
+                }
+            }
+
+            $adminAccountsExist = ($adminsActive !== null && $adminsActive > 0) || ($adminsTotal !== null && $adminsTotal > 0);
+            $enquiriesAccessible = $recordCounts['crm_enquiries'] !== null;
+            $schemaComplete = empty($missingTables) && empty($missingColumns);
+
+            return [
+                'pass' => $schemaComplete && $adminAccountsExist && $enquiriesAccessible,
+                'read_only_mode' => true,
+                'read_permission_verified' => true,
+                'active_database' => $readOnly['active_database'],
+                'server_version' => $readOnly['server_version'],
+                'connection_charset' => $readOnly['connection_charset'],
+                'total_tables' => count($existingTables),
+                'existing_tables' => $existingTables,
+                'required_crm_tables_count' => count(Migrations::REQUIRED_TABLES),
+                'missing_tables' => $missingTables,
+                'missing_columns' => $missingColumns,
+                'record_counts' => $recordCounts,
+                'payment_tables' => $paymentTables,
+                'admin_accounts_exist' => $adminAccountsExist,
+                'enquiries_accessible' => $enquiriesAccessible,
+                'error' => !$schemaComplete
+                    ? 'Missing required tables or columns detected; no automatic schema changes were performed.'
+                    : (!$adminAccountsExist ? 'No active administrator accounts found in crm_admins.' : null),
+            ];
+        } catch (Throwable $e) {
+            return [
+                'pass' => false,
+                'read_only_mode' => true,
+                'read_permission_verified' => false,
+                'total_tables' => count($readOnly['tables'] ?? []),
+                'existing_tables' => is_array($readOnly['tables'] ?? null) ? $readOnly['tables'] : [],
+                'missing_tables' => [],
+                'missing_columns' => [],
+                'record_counts' => [],
+                'payment_tables' => [],
+                'admin_accounts_exist' => false,
+                'enquiries_accessible' => false,
+                'error' => $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
      * Separate rollback-based diagnostic write test.
      * Never touches existing business/enquiry tables and leaves zero committed rows behind.
      * - If crm_database_diagnostics exists, tests transactional INSERT -> SELECT -> ROLLBACK on it.

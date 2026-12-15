@@ -15,6 +15,7 @@ Auth::requirePermission($pdo, 'diagnostics.view');
 
 $meta = Database::getSafeMeta();
 $readOnly = Database::runReadOnlyTest();
+$audit = Database::runExistingDatabaseAudit();
 $existingTables = is_array($readOnly['tables']) ? $readOnly['tables'] : Migrations::getExistingTables($pdo);
 $appliedMigrations = Migrations::getAppliedVersions($pdo);
 
@@ -32,6 +33,7 @@ $installed = is_file((string)Database::getConfig()['paths']['install_lock']);
 
 Response::ok([
     'configuration' => $meta,
+    'connect_only_mode' => true,
     'connection_status' => $readOnly['pass'] ? 'Connected' : 'Error',
     'server_version' => (string)($readOnly['server_version'] ?? ''),
     'latency_ms' => $readOnly['connect_ms'] ?? Database::getLastConnectMs(),
@@ -39,11 +41,18 @@ Response::ok([
     'charset' => (string)($readOnly['connection_charset'] ?? 'utf8mb4'),
     'database_charset' => (string)($readOnly['database_charset'] ?? 'utf8mb4'),
     'total_tables_in_database' => count($existingTables),
+    'existing_tables' => $audit['existing_tables'] ?? $existingTables,
     'required_tables_count' => count(Migrations::REQUIRED_TABLES),
     'missing_tables' => $missingTables,
+    'missing_columns' => $audit['missing_columns'] ?? [],
     'required_tables' => $tableStatus,
+    'record_counts' => $audit['record_counts'] ?? [],
+    'payment_tables' => $audit['payment_tables'] ?? [],
+    'admin_accounts_exist' => (bool)($audit['admin_accounts_exist'] ?? false),
+    'enquiries_accessible' => (bool)($audit['enquiries_accessible'] ?? false),
+    'read_permission_verified' => (bool)($audit['read_permission_verified'] ?? false),
     'migrations_applied' => $appliedMigrations,
     'install_locked' => $installed,
     'php_version' => PHP_VERSION,
     'server_time_ist' => date('Y-m-d H:i:s'),
-], 'Database status retrieved.');
+], 'Read-only database verification status retrieved.');

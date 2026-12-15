@@ -20,8 +20,16 @@ $body = Security::getJsonBody();
 $action = Validator::cleanString($body['action'] ?? 'run_diagnostics', 48);
 
 if ($action === 'run_migrations') {
+    Auth::requireRole($pdo, ['super_admin']);
+    $confirmed = !empty($body['confirm_schema_mutation']) && $body['confirm_schema_mutation'] === true;
+    if (!$confirmed) {
+        Response::error(
+            'Database connect-only preservation mode is active. Existing Hostinger tables are preserved untouched; schema migrations will not run automatically.',
+            403
+        );
+    }
     $report = Migrations::runAll($pdo);
-    Auth::logActivity($pdo, null, (int)$user['id'], 'migrations_executed', 'Executed idempotent migrations from diagnostics panel');
+    Auth::logActivity($pdo, null, (int)$user['id'], 'migrations_executed', 'Executed explicitly confirmed idempotent migrations from diagnostics panel');
     Response::ok(['migrations' => $report], 'Migration verification complete.');
 }
 
@@ -54,7 +62,7 @@ $checks[] = [
         : ($meta['config_error'] ?? 'Database configuration incomplete'),
 ];
 
-// 2. Read-only Hostinger MySQL test (MariaDB version, active DB, utf8mb4, table count)
+// 2. Read-only Hostinger MariaDB connectivity, version, charset, and table count
 $readOnly = Database::runReadOnlyTest();
 $checks[] = [
     'name' => 'Read-Only Database & MariaDB Version Test',
@@ -62,15 +70,30 @@ $checks[] = [
     'detail' => (string)$readOnly['detail'],
 ];
 
-// 3. Separate rollback-based diagnostic write test (preserves all existing tables and records)
+// 3. Strictly read-only existing schema & record accessibility audit (zero writes)
+$audit = Database::runExistingDatabaseAudit();
+$checks[] = [
+    'name' => 'Existing Tables, Columns & Record Accessibility (Read-Only)',
+    'status' => $audit['pass'] ? 'PASS' : 'FAIL',
+    'detail' => $audit['pass']
+        ? sprintf(
+            'Verified %d existing tables | Admins: %d | Enquiries: %d | Courses: %d | Follow-ups: %d | Missing tables: 0 | Missing columns: 0',
+            (int)$audit['total_tables'],
+            (int)($audit['record_counts']['crm_admins'] ?? 0),
+            (int)($audit['record_counts']['crm_enquiries'] ?? 0),
+            (int)($audit['record_counts']['crm_courses'] ?? 0),
+            (int)($audit['record_counts']['crm_followups'] ?? 0)
+        )
+        : (string)($audit['error'] ?? 'Existing database schema or record accessibility check reported issues.'),
+];
+
+// 4. Separate rollback-based diagnostic write test (leaves 0 committed rows)
 $rollback = Database::runRollbackWriteTest();
 $checks[] = [
-    'name' => 'Separate Rollback-Based Diagnostic Write Test',
+    'name' => 'Rollback-Only Write Permission Test (Zero Committed Rows)',
     'status' => $rollback['pass'] ? 'PASS' : 'FAIL',
     'detail' => (string)$rollback['detail'],
 ];
-
-Auth::logActivity($pdo, null, (int)$user['id'], 'database_diagnostic_run', 'Executed live read-only and rollback-based database diagnostics');
 
 $allPassed = true;
 foreach ($checks as $c) {
@@ -81,8 +104,10 @@ foreach ($checks as $c) {
 
 Response::ok([
     'overall_status' => $allPassed ? 'PASS' : 'FAIL',
+    'connect_only_mode' => true,
     'checks' => $checks,
     'read_only_test' => $readOnly,
+    'existing_database_audit' => $audit,
     'rollback_write_test' => $rollback,
     'tested_at' => date('Y-m-d H:i:s'),
-], $allPassed ? 'All live database diagnostic checks passed.' : 'One or more database checks failed.');
+], $allPassed ? 'All live database verification checks passed with zero committed changes.' : 'One or more database checks failed.');
