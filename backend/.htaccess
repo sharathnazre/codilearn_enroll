@@ -28,9 +28,10 @@ ErrorDocument 404 default
     RewriteEngine On
     RewriteBase /enroll/
 
-    # Enforce HTTPS while preserving the full /enroll/ subdirectory URI
+    # Enforce HTTPS while preserving the full /enroll/ subdirectory URI (no redirect loops behind proxy/CDN)
     RewriteCond %{HTTPS} !=on
     RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteCond %{HTTP:CF-Visitor} !"https" [NC]
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
     # Block direct web access to internal application folders

@@ -15,6 +15,14 @@ if (!Database::isPasswordConfigured()) {
 }
 
 $pdo = crm_db();
-$bundle = Settings::getPublicBundle($pdo);
+try {
+    $bundle = Settings::getPublicBundle($pdo);
+} catch (\Throwable $e) {
+    Response::log('PUBLIC_SETTINGS_ERROR: ' . $e->getMessage());
+    Response::error(
+        'CRM tables are not initialized yet. Run /enroll/install.php to complete non-destructive database setup.',
+        503
+    );
+}
 
 Response::ok($bundle);

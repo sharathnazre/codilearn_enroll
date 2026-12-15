@@ -171,18 +171,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$isLocked) {
                     $dbError = 'Please provide a valid Super Admin name, username, email, and a password of at least 8 characters.';
                 } else {
                     $roleId = (int)$pdo->query("SELECT id FROM crm_roles WHERE slug = 'super_admin' LIMIT 1")->fetchColumn();
-                    $stmt = $pdo->prepare(
-                        "INSERT INTO crm_admins (role_id, full_name, username, email, password_hash, is_active)
-                         VALUES (:rid, :fn, :un, :em, :pw, 1)"
-                    );
-                    $stmt->execute([
-                        ':rid' => $roleId,
-                        ':fn' => $fullName,
-                        ':un' => $username,
-                        ':em' => $email,
-                        ':pw' => password_hash($password, PASSWORD_BCRYPT),
-                    ]);
-                    $hasSuperAdmin = true;
+                    try {
+                        $stmt = $pdo->prepare(
+                            "INSERT INTO crm_admins (role_id, full_name, username, email, password_hash, is_active)
+                             VALUES (:rid, :fn, :un, :em, :pw, 1)"
+                        );
+                        $stmt->execute([
+                            ':rid' => $roleId,
+                            ':fn' => $fullName,
+                            ':un' => $username,
+                            ':em' => $email,
+                            ':pw' => password_hash($password, PASSWORD_BCRYPT),
+                        ]);
+                        $hasSuperAdmin = true;
+                    } catch (\PDOException $e) {
+                        $dbError = 'Unable to create Super Admin account: the username or email may already exist in crm_admins.';
+                    }
                 }
             }
 
@@ -261,7 +265,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
             <div class="alert alert-ok">
                 This installation is locked (<code>storage/install.lock</code> exists). Public reinstallation is disabled to protect existing CRM data.
             </div>
-            <p><a class="btn" href="<?= Security::e(Security::loginUrl()) ?>">Open Admin Login</a></p>
+            <p style="display:flex;gap:10px;flex-wrap:wrap">
+                <a class="btn" href="<?= Security::e(Security::loginUrl()) ?>">Open Admin Login</a>
+                <a class="btn" style="background:#1d4ed8" href="<?= Security::e(Security::appUrl() . '/') ?>">Open CRM Homepage</a>
+            </p>
         <?php endif; ?>
     </div>
 

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { getDashboardPath, getLoginPath } from './services/api';
 import { PublicEnquiryPage } from './pages/PublicEnquiryPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
@@ -31,7 +32,11 @@ const RouterView: React.FC = () => {
   const loginPath = getLoginPath();
   const dashboardPath = getDashboardPath();
 
-  const isLoginRoute = route === loginPath || route === '/login' || route === '/admin/login';
+  const isLoginRoute =
+    route === loginPath ||
+    route === '/login' ||
+    route === '/login.php' ||
+    route === '/admin/login';
   const isAdminRoute =
     !isLoginRoute && (route === '/admin' || route.startsWith('/admin/') || isProtectedShortRoute(route));
 
@@ -104,8 +109,10 @@ const RouterView: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <RouterView />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <RouterView />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

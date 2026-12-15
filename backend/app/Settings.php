@@ -198,7 +198,8 @@ final class Settings
         $publicGroups = ['general', 'header', 'footer', 'enquiry_form', 'autosave', 'social'];
         $safeSettings = [];
         foreach ($publicGroups as $grp) {
-            $safeSettings[$grp] = $all[$grp] ?? [];
+            $groupValues = $all[$grp] ?? [];
+            $safeSettings[$grp] = empty($groupValues) ? (object)[] : $groupValues;
         }
 
         $categories = $pdo->query(
@@ -214,12 +215,14 @@ final class Settings
              ORDER BY c.sort_order ASC, c.name ASC"
         )->fetchAll();
 
+        $media = self::getMedia($pdo);
+
         return [
             'settings' => $safeSettings,
             'theme' => self::getTheme($pdo),
             'menus' => self::getMenus($pdo),
             'footer_sections' => self::getFooter($pdo),
-            'media' => self::getMedia($pdo),
+            'media' => empty($media) ? (object)[] : $media,
             'categories' => $categories,
             'courses' => $courses,
             'csrf_token' => Security::getCsrfToken(),

@@ -103,10 +103,18 @@ export function getBasePath(): string {
       const parsedBase = normalizeBasePathValue(baseHref);
       if (parsedBase) return parsedBase;
     }
+
+    const host = (window.location?.hostname || '').toLowerCase().replace(/^www\./, '');
+    if (host === 'codilearn.com') {
+      return '/enroll';
+    }
   }
 
   const envBase = normalizeBasePathValue((import.meta as any).env?.VITE_BASE_PATH);
   if (envBase) return envBase;
+
+  const viteBase = normalizeBasePathValue((import.meta as any).env?.BASE_URL);
+  if (viteBase) return viteBase;
 
   return '';
 }
@@ -155,6 +163,8 @@ export function stripBasePath(rawPath: string): string {
   }
   if (path.endsWith('/index.php')) {
     path = path.slice(0, -10) || '/';
+  } else if (path.endsWith('/index.html')) {
+    path = path.slice(0, -11) || '/';
   }
   if (!path.startsWith('/')) {
     path = `/${path}`;

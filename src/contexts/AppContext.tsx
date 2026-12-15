@@ -241,14 +241,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshPublicBundle = useCallback(async () => {
     try {
       const res = await api.getPublicSettings();
-      if (res.data) {
-        setPublicBundle(res.data);
-        const theme = res.data.theme || DEFAULT_THEME;
-        setDarkMode(theme.mode === 'dark');
-        applyThemeVariables(theme, theme.mode === 'dark');
+      if (res.data && typeof res.data === 'object') {
+        const incoming = res.data as Partial<PublicSiteBundle>;
+        const asPlainObject = <T extends Record<string, any>>(val: unknown, fallback: T): T =>
+          val && typeof val === 'object' && !Array.isArray(val) ? { ...fallback, ...(val as T) } : fallback;
+
+        const rawSettings =
+          incoming.settings && typeof incoming.settings === 'object' && !Array.isArray(incoming.settings)
+            ? incoming.settings
+            : {};
+
+        const mergedTheme: ThemeSettings = asPlainObject(incoming.theme, DEFAULT_THEME);
+        const mergedBundle: PublicSiteBundle = {
+          settings: {
+            general: asPlainObject((rawSettings as any).general, FALLBACK_PUBLIC_BUNDLE.settings.general),
+            header: asPlainObject((rawSettings as any).header, FALLBACK_PUBLIC_BUNDLE.settings.header),
+            footer: asPlainObject((rawSettings as any).footer, FALLBACK_PUBLIC_BUNDLE.settings.footer),
+            enquiry_form: asPlainObject((rawSettings as any).enquiry_form, FALLBACK_PUBLIC_BUNDLE.settings.enquiry_form),
+            autosave: asPlainObject((rawSettings as any).autosave, FALLBACK_PUBLIC_BUNDLE.settings.autosave),
+            social: asPlainObject((rawSettings as any).social, FALLBACK_PUBLIC_BUNDLE.settings.social),
+          },
+          theme: mergedTheme,
+          menus:
+            Array.isArray(incoming.menus) && incoming.menus.length > 0
+              ? incoming.menus
+              : FALLBACK_PUBLIC_BUNDLE.menus,
+          footer_sections:
+            Array.isArray(incoming.footer_sections) && incoming.footer_sections.length > 0
+              ? incoming.footer_sections
+              : FALLBACK_PUBLIC_BUNDLE.footer_sections,
+          media: asPlainObject(incoming.media, {}),
+          categories:
+            Array.isArray(incoming.categories) && incoming.categories.length > 0
+              ? incoming.categories
+              : FALLBACK_PUBLIC_BUNDLE.categories,
+          courses: Array.isArray(incoming.courses) ? incoming.courses : [],
+        };
+
+        setPublicBundle(mergedBundle);
+        setDarkMode(mergedTheme.mode === 'dark');
+        applyThemeVariables(mergedTheme, mergedTheme.mode === 'dark');
       }
     } catch {
-      // Keep UI structural defaults when PHP backend is not running in static preview
+      // Keep UI structural defaults so public homepage always renders even if backend is offline or uninitialized
       applyThemeVariables(DEFAULT_THEME, false);
     }
   }, []);

@@ -1,0 +1,38 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Hostinger Subdirectory Administrator Login Entry Point (/enroll/login.php).
+ * - Uses centralized config/config.php, PDO, and SECRM_SESSID session handling.
+ * - Redirects already-authenticated admins strictly inside /enroll/ (never WordPress root /).
+ * - Otherwise renders the compiled React CRM SPA shell so /enroll/login.php opens Admin Login directly.
+ */
+
+require_once __DIR__ . '/app/Response.php';
+require_once __DIR__ . '/app/Database.php';
+require_once __DIR__ . '/app/Security.php';
+require_once __DIR__ . '/app/Auth.php';
+
+use App\Auth;
+use App\Database;
+use App\Security;
+
+$cfg = Database::getConfig();
+date_default_timezone_set((string)($cfg['app']['timezone'] ?? 'Asia/Kolkata'));
+\App\Response::initErrorHandling((bool)($cfg['app']['debug'] ?? false));
+Security::startSession();
+
+if (Database::isPasswordConfigured()) {
+    try {
+        $pdo = Database::connection();
+        $user = Auth::currentUser($pdo);
+        if ($user !== null) {
+            Security::redirectTo(Security::dashboardPath(), 302);
+        }
+    } catch (\Throwable $e) {
+        // Fall through to SPA login screen where API diagnostics are displayed cleanly
+        \App\Response::log('LOGIN_ENTRYPOINT_CHECK_WARNING: ' . $e->getMessage());
+    }
+}
+
+require __DIR__ . '/index.php';
