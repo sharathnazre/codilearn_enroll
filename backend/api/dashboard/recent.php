@@ -59,10 +59,64 @@ $actStmt = $pdo->prepare(
 );
 $actStmt->execute();
 
+$upcomingMeetings = [];
+if (\App\SchemaCompat::hasTable($pdo, 'crm_meetings')) {
+    $mScope = $canViewAll ? '1=1' : 'm.counsellor_admin_id = :muid';
+    $mStmt = $pdo->prepare(
+        "SELECT m.id, m.enquiry_id, m.title, m.learner_name, m.learner_phone, m.meeting_date, m.meeting_time,
+                m.duration_minutes, m.meet_url, m.status, m.confirmed_at, e.enquiry_code
+         FROM crm_meetings m
+         LEFT JOIN crm_enquiries e ON e.id = m.enquiry_id
+         WHERE m.status IN ('Scheduled','Rescheduled') AND m.meeting_date >= CURDATE() AND {$mScope}
+         ORDER BY m.meeting_date ASC, m.meeting_time ASC
+         LIMIT 6"
+    );
+    $mStmt->execute($canViewAll ? [] : [':muid' => (int)$user['id']]);
+    $upcomingMeetings = $mStmt->fetchAll();
+}
+
+$pendingTasks = [];
+if (\App\SchemaCompat::hasTable($pdo, 'crm_tasks')) {
+    $tScope = $canViewAll ? '1=1' : '(t.counsellor_admin_id = :tuid OR t.created_by_admin_id = :tuid2)';
+    $tStmt = $pdo->prepare(
+        "SELECT t.id, t.enquiry_id, t.task_type, t.title, t.due_date, t.due_time, t.priority, t.status,
+                e.enquiry_code, e.full_name AS learner_name
+         FROM crm_tasks t
+         LEFT JOIN crm_enquiries e ON e.id = t.enquiry_id
+         WHERE t.status IN ('Pending','In Progress','Rescheduled') AND {$tScope}
+         ORDER BY t.due_date ASC, COALESCE(t.due_time, '23:59:59') ASC
+         LIMIT 8"
+    );
+    $tStmt->execute($canViewAll ? [] : [':tuid' => (int)$user['id'], ':tuid2' => (int)$user['id']]);
+    $pendingTasks = $tStmt->fetchAll();
+}
+
+$retentionWatch = [];
+if (\App\SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'retention_keep_active')) {
+    $rScope = $canViewAll ? '1=1' : 'e.assigned_counsellor_id = :ruid';
+    $rStmt = $pdo->prepare(
+        "SELECT e.id, e.enquiry_code, e.full_name, e.mobile_number, e.status_name,
+                e.retention_keep_active, e.retention_off_at, e.updated_at,
+                DATEDIFF(CURDATE(), DATE(COALESCE(e.retention_off_at, e.updated_at))) AS days_elapsed
+         FROM crm_enquiries e
+         WHERE e.deleted_at IS NULL
+           AND e.status_name NOT IN ('Converted','Lost','Not Interested')
+           AND e.retention_keep_active = 0
+           AND {$rScope}
+         ORDER BY days_elapsed DESC
+         LIMIT 8"
+    );
+    $rStmt->execute($canViewAll ? [] : [':ruid' => (int)$user['id']]);
+    $retentionWatch = $rStmt->fetchAll();
+}
+
 Response::ok([
     'recent_enquiries' => $recentEnquiries,
     'followups_today' => $todayStmt->fetchAll(),
     'followups_overdue' => $overdueStmt->fetchAll(),
     'followups_upcoming' => $upcomingStmt->fetchAll(),
     'recent_activity' => $actStmt->fetchAll(),
+    'upcoming_meetings_list' => $upcomingMeetings,
+    'pending_tasks_list' => $pendingTasks,
+    'retention_watch_list' => $retentionWatch,
 ]);

@@ -14,6 +14,7 @@ export const DiagnosticsPanel: React.FC = () => {
   const [testReport, setTestReport] = useState<any>(null);
   const [migrationReport, setMigrationReport] = useState<any[]>([]);
   const [confirmTestLead, setConfirmTestLead] = useState(false);
+  const [confirmMigration, setConfirmMigration] = useState(false);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -53,9 +54,10 @@ export const DiagnosticsPanel: React.FC = () => {
   const handleRunMigrations = async () => {
     setRunningTest(true);
     try {
-      const res = await api.runDatabaseTest('run_migrations');
+      const res = await api.runDatabaseTest('run_migrations', true);
       setMigrationReport(res.data?.migrations || []);
-      toast('success', 'Migrations Checked', res.message);
+      setConfirmMigration(false);
+      toast('success', 'Additive Migrations Applied', res.message);
       loadStatus();
     } catch (err) {
       toast('error', 'Migration Error', err instanceof Error ? err.message : 'Unable to run migrations');
@@ -104,11 +106,11 @@ export const DiagnosticsPanel: React.FC = () => {
           <button
             type="button"
             disabled={runningTest}
-            onClick={handleRunMigrations}
+            onClick={() => setConfirmMigration(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <Wrench className="h-3.5 w-3.5" />
-            Verify Safe Migrations
+            Run Safe Additive Migrations
           </button>
           <button
             type="button"
@@ -255,6 +257,16 @@ export const DiagnosticsPanel: React.FC = () => {
         loading={runningTest}
         onConfirm={handleCreateTestEnquiry}
         onCancel={() => setConfirmTestLead(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmMigration}
+        title="Run Safe Additive Schema Migration?"
+        description="This executes idempotent CREATE TABLE IF NOT EXISTS and additive ALTER TABLE statements (including v2026_12_15_0006 for meetings, sessions, tasks, templates, communication logs, lost reasons, and course attachments). Existing tables, enquiries, courses, and admin credentials are NEVER dropped, truncated, or overwritten."
+        confirmLabel="Run Additive Migration"
+        loading={runningTest}
+        onConfirm={handleRunMigrations}
+        onCancel={() => setConfirmMigration(false)}
       />
     </div>
   );

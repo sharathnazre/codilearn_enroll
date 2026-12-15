@@ -54,16 +54,44 @@ $upd->execute([
     ':id' => $id,
 ]);
 
+if (\App\SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'lost_reason_id')) {
+    $isLostStage = in_array(strtolower((string)$targetStatus['name']), ['lost', 'not interested'], true);
+    $lostReasonId = isset($body['lost_reason_id']) && is_numeric($body['lost_reason_id']) && (int)$body['lost_reason_id'] > 0
+        ? (int)$body['lost_reason_id']
+        : null;
+    $lostReasonNote = Validator::cleanString($body['lost_reason_note'] ?? '', 255);
+
+    if ($isLostStage && ($lostReasonId !== null || $lostReasonNote !== '')) {
+        $pdo->prepare("UPDATE crm_enquiries SET lost_reason_id = :lrid, lost_reason_note = :lrn WHERE id = :id")
+            ->execute([
+                ':lrid' => $lostReasonId,
+                ':lrn' => $lostReasonNote !== '' ? $lostReasonNote : null,
+                ':id' => $id,
+            ]);
+    } elseif (!$isLostStage) {
+        $pdo->prepare("UPDATE crm_enquiries SET lost_reason_id = NULL, lost_reason_note = NULL WHERE id = :id")
+            ->execute([':id' => $id]);
+    }
+}
+
+$score = \App\SchemaCompat::computeLeadScore($pdo, $id);
+
 Auth::logActivity(
     $pdo,
     $id,
     (int)$user['id'],
     'status_changed',
-    "Status changed from '{$enquiry['status_name']}' to '{$targetStatus['name']}'"
+    "Status changed from '{$enquiry['status_name']}' to '{$targetStatus['name']}'",
+    [
+        'previous_status' => (string)$enquiry['status_name'],
+        'new_status' => (string)$targetStatus['name'],
+        'lost_reason_id' => $body['lost_reason_id'] ?? null,
+    ]
 );
 
 Response::ok([
     'id' => $id,
     'status_id' => (int)$targetStatus['id'],
     'status_name' => (string)$targetStatus['name'],
+    'lead_score' => $score,
 ], 'Enquiry status updated.');

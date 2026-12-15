@@ -1,0 +1,333 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
+
+use App\Auth;
+use App\Response;
+use App\SchemaCompat;
+use App\Security;
+use App\Validator;
+
+Security::requireMethod('GET');
+$pdo = crm_db();
+$user = Auth::requirePermission($pdo, 'reports.view');
+
+$canViewAll = ($user['role_slug'] === 'super_admin') || in_array('enquiries.view', $user['permissions'], true);
+$dateFrom = Validator::cleanString($_GET['date_from'] ?? '', 20);
+$dateTo = Validator::cleanString($_GET['date_to'] ?? '', 20);
+
+$where = ['e.deleted_at IS NULL'];
+$params = [];
+if (!$canViewAll) {
+    $where[] = 'e.assigned_counsellor_id = :uid';
+    $params[':uid'] = (int)$user['id'];
+}
+if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+    $where[] = 'DATE(e.created_at) >= :df';
+    $params[':df'] = $dateFrom;
+}
+if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+    $where[] = 'DATE(e.created_at) <= :dt';
+    $params[':dt'] = $dateTo;
+}
+$whereSql = implode(' AND ', $where);
+
+// 1. Pipeline & Conversion summary
+$pipeStmt = $pdo->prepare(
+    "SELECT e.status_name AS stage, COUNT(*) AS count
+     FROM crm_enquiries e
+     WHERE {$whereSql}
+     GROUP BY e.status_name
+     ORDER BY count DESC"
+);
+$pipeStmt->execute($params);
+$pipeline = $pipeStmt->fetchAll();
+
+// 2. Priority breakdown (if column exists)
+$priorityBreakdown = [];
+if (SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'priority')) {
+    $prioStmt = $pdo->prepare(
+        "SELECT COALESCE(e.priority, 'Medium') AS priority, COUNT(*) AS count
+         FROM crm_enquiries e
+         WHERE {$whereSql}
+         GROUP BY e.priority"
+    );
+    $prioStmt->execute($params);
+    $priorityBreakdown = $prioStmt->fetchAll();
+}
+
+// 3. Course-wise demand & conversion
+$courseStmt = $pdo->prepare(
+    "SELECT ei.interest_label AS course,
+            COUNT(DISTINCT e.id) AS total,
+            SUM(CASE WHEN e.status_name = 'Converted' THEN 1 ELSE 0 END) AS converted,
+            SUM(CASE WHEN e.status_name IN ('Lost','Not Interested') THEN 1 ELSE 0 END) AS lost
+     FROM crm_enquiry_interests ei
+     INNER JOIN crm_enquiries e ON e.id = ei.enquiry_id
+     WHERE {$whereSql}
+     GROUP BY ei.interest_label
+     ORDER BY total DESC
+     LIMIT 15"
+);
+$courseStmt->execute($params);
+$byCourse = $courseStmt->fetchAll();
+
+// 4. Source performance & conversion
+$srcStmt = $pdo->prepare(
+    "SELECT e.source_name AS source,
+            COUNT(*) AS total,
+            SUM(CASE WHEN e.status_name = 'Converted' THEN 1 ELSE 0 END) AS converted,
+            SUM(CASE WHEN e.status_name IN ('Lost','Not Interested') THEN 1 ELSE 0 END) AS lost
+     FROM crm_enquiries e
+     WHERE {$whereSql}
+     GROUP BY e.source_name
+     ORDER BY total DESC"
+);
+$srcStmt->execute($params);
+$bySource = $srcStmt->fetchAll();
+
+// 5. Counsellor performance & workload
+$cnsStmt = $pdo->prepare(
+    "SELECT COALESCE(a.id, 0) AS counsellor_id,
+            COALESCE(a.full_name, 'Unassigned') AS counsellor,
+            COUNT(e.id) AS total_assigned,
+            SUM(CASE WHEN e.status_name = 'Converted' THEN 1 ELSE 0 END) AS converted,
+            SUM(CASE WHEN e.status_name IN ('Lost','Not Interested') THEN 1 ELSE 0 END) AS lost,
+            SUM(CASE WHEN e.status_name NOT IN ('Converted','Lost','Not Interested') THEN 1 ELSE 0 END) AS active_pipeline
+     FROM crm_enquiries e
+     LEFT JOIN crm_admins a ON a.id = e.assigned_counsellor_id
+     WHERE {$whereSql}
+     GROUP BY a.id, a.full_name
+     ORDER BY total_assigned DESC"
+);
+$cnsStmt->execute($params);
+$byCounsellor = $cnsStmt->fetchAll();
+
+// 6. Lost reasons analysis
+$lostReasons = [];
+if (SchemaCompat::hasTable($pdo, 'crm_lost_reasons') && SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'lost_reason_id')) {
+    $lrStmt = $pdo->prepare(
+        "SELECT COALESCE(lr.name, 'Unspecified') AS reason, COUNT(*) AS count
+         FROM crm_enquiries e
+         LEFT JOIN crm_lost_reasons lr ON lr.id = e.lost_reason_id
+         WHERE {$whereSql} AND e.status_name IN ('Lost','Not Interested')
+         GROUP BY lr.name
+         ORDER BY count DESC"
+    );
+    $lrStmt->execute($params);
+    $lostReasons = $lrStmt->fetchAll();
+}
+
+// 7. Follow-up performance & overdue
+$fuWhere = ['e.deleted_at IS NULL'];
+$fuParams = [];
+if (!$canViewAll) {
+    $fuWhere[] = 'f.counsellor_admin_id = :fuid';
+    $fuParams[':fuid'] = (int)$user['id'];
+}
+if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+    $fuWhere[] = 'f.scheduled_date >= :fdf';
+    $fuParams[':fdf'] = $dateFrom;
+}
+if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+    $fuWhere[] = 'f.scheduled_date <= :fdt';
+    $fuParams[':fdt'] = $dateTo;
+}
+$fuSql = implode(' AND ', $fuWhere);
+$fuStmt = $pdo->prepare(
+    "SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN f.status = 'Completed' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN f.status = 'Pending' AND f.scheduled_date < CURDATE() THEN 1 ELSE 0 END) AS overdue,
+        SUM(CASE WHEN f.status = 'Pending' AND f.scheduled_date = CURDATE() THEN 1 ELSE 0 END) AS due_today,
+        SUM(CASE WHEN f.status = 'Pending' AND f.scheduled_date > CURDATE() THEN 1 ELSE 0 END) AS upcoming,
+        SUM(CASE WHEN f.status = 'Rescheduled' THEN 1 ELSE 0 END) AS rescheduled,
+        SUM(CASE WHEN f.status = 'Cancelled' THEN 1 ELSE 0 END) AS cancelled
+     FROM crm_followups f
+     INNER JOIN crm_enquiries e ON e.id = f.enquiry_id
+     WHERE {$fuSql}"
+);
+$fuStmt->execute($fuParams);
+$followupStats = $fuStmt->fetch() ?: [];
+
+// 8. Meetings & live session duration analytics
+$meetingsSummary = [
+    'total' => 0,
+    'scheduled' => 0,
+    'completed' => 0,
+    'cancelled' => 0,
+    'confirmed' => 0,
+];
+$sessionsSummary = [
+    'total_sessions' => 0,
+    'total_minutes' => 0,
+    'avg_minutes' => 0,
+    'by_counsellor' => [],
+];
+if (SchemaCompat::hasTable($pdo, 'crm_meetings')) {
+    $mWhere = ['1=1'];
+    $mParams = [];
+    if (!$canViewAll) {
+        $mWhere[] = 'counsellor_admin_id = :muid';
+        $mParams[':muid'] = (int)$user['id'];
+    }
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $mWhere[] = 'meeting_date >= :mdf';
+        $mParams[':mdf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $mWhere[] = 'meeting_date <= :mdt';
+        $mParams[':mdt'] = $dateTo;
+    }
+    $mStmt = $pdo->prepare(
+        "SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN status IN ('Scheduled','Rescheduled') THEN 1 ELSE 0 END) AS scheduled,
+            SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN status = 'Cancelled' THEN 1 ELSE 0 END) AS cancelled,
+            SUM(CASE WHEN confirmed_at IS NOT NULL THEN 1 ELSE 0 END) AS confirmed
+         FROM crm_meetings
+         WHERE " . implode(' AND ', $mWhere)
+    );
+    $mStmt->execute($mParams);
+    $mRow = $mStmt->fetch() ?: [];
+    foreach ($meetingsSummary as $k => $_) {
+        $meetingsSummary[$k] = (int)($mRow[$k] ?? 0);
+    }
+}
+if (SchemaCompat::hasTable($pdo, 'crm_sessions')) {
+    $sWhere = ["s.status = 'Completed'"];
+    $sParams = [];
+    if (!$canViewAll) {
+        $sWhere[] = 's.counsellor_admin_id = :suid';
+        $sParams[':suid'] = (int)$user['id'];
+    }
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $sWhere[] = 'DATE(s.started_at) >= :sdf';
+        $sParams[':sdf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $sWhere[] = 'DATE(s.started_at) <= :sdt';
+        $sParams[':sdt'] = $dateTo;
+    }
+    $sSql = implode(' AND ', $sWhere);
+    $sStmt = $pdo->prepare(
+        "SELECT COUNT(*) AS total_sessions, COALESCE(SUM(s.duration_minutes), 0) AS total_minutes, ROUND(COALESCE(AVG(s.duration_minutes), 0), 1) AS avg_minutes
+         FROM crm_sessions s WHERE {$sSql}"
+    );
+    $sStmt->execute($sParams);
+    $sRow = $sStmt->fetch() ?: [];
+    $sessionsSummary['total_sessions'] = (int)($sRow['total_sessions'] ?? 0);
+    $sessionsSummary['total_minutes'] = (int)($sRow['total_minutes'] ?? 0);
+    $sessionsSummary['avg_minutes'] = (float)($sRow['avg_minutes'] ?? 0);
+
+    $scStmt = $pdo->prepare(
+        "SELECT COALESCE(a.full_name, 'Unassigned') AS counsellor,
+                COUNT(*) AS session_count,
+                COALESCE(SUM(s.duration_minutes), 0) AS total_minutes,
+                ROUND(COALESCE(AVG(s.duration_minutes), 0), 1) AS avg_minutes
+         FROM crm_sessions s
+         LEFT JOIN crm_admins a ON a.id = s.counsellor_admin_id
+         WHERE {$sSql}
+         GROUP BY a.id, a.full_name
+         ORDER BY total_minutes DESC"
+    );
+    $scStmt->execute($sParams);
+    $sessionsSummary['by_counsellor'] = $scStmt->fetchAll();
+}
+
+// 9. Task completion report
+$taskSummary = ['total' => 0, 'pending' => 0, 'in_progress' => 0, 'completed' => 0, 'overdue' => 0];
+if (SchemaCompat::hasTable($pdo, 'crm_tasks')) {
+    $tWhere = ['1=1'];
+    $tParams = [];
+    if (!$canViewAll) {
+        $tWhere[] = '(counsellor_admin_id = :tuid OR created_by_admin_id = :tuid2)';
+        $tParams[':tuid'] = (int)$user['id'];
+        $tParams[':tuid2'] = (int)$user['id'];
+    }
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $tWhere[] = 'due_date >= :tdf';
+        $tParams[':tdf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $tWhere[] = 'due_date <= :tdt';
+        $tParams[':tdt'] = $dateTo;
+    }
+    $tStmt = $pdo->prepare(
+        "SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN status IN ('Pending','Rescheduled') THEN 1 ELSE 0 END) AS pending,
+            SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END) AS in_progress,
+            SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN status IN ('Pending','In Progress','Rescheduled') AND due_date < CURDATE() THEN 1 ELSE 0 END) AS overdue
+         FROM crm_tasks WHERE " . implode(' AND ', $tWhere)
+    );
+    $tStmt->execute($tParams);
+    $tRow = $tStmt->fetch() ?: [];
+    foreach ($taskSummary as $k => $_) {
+        $taskSummary[$k] = (int)($tRow[$k] ?? 0);
+    }
+}
+
+// 10. Admissions & Fee Quoted (from existing crm_admissions table)
+$admWhere = ['1=1'];
+$admParams = [];
+if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+    $admWhere[] = 'adm.admission_date >= :adf';
+    $admParams[':adf'] = $dateFrom;
+}
+if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+    $admWhere[] = 'adm.admission_date <= :adt';
+    $admParams[':adt'] = $dateTo;
+}
+if (!$canViewAll) {
+    $admWhere[] = 'e.assigned_counsellor_id = :auid';
+    $admParams[':auid'] = (int)$user['id'];
+}
+$admStmt = $pdo->prepare(
+    "SELECT COUNT(*) AS total_admissions, COALESCE(SUM(adm.fee_quoted), 0) AS total_fee_quoted
+     FROM crm_admissions adm
+     INNER JOIN crm_enquiries e ON e.id = adm.enquiry_id
+     WHERE " . implode(' AND ', $admWhere)
+);
+$admStmt->execute($admParams);
+$admRow = $admStmt->fetch() ?: [];
+
+// 11. Recent Import History
+$impStmt = $pdo->query(
+    "SELECT b.id, b.filename, b.duplicate_strategy, b.total_rows, b.imported_rows, b.skipped_rows, b.failed_rows, b.created_at,
+            a.full_name AS imported_by_name
+     FROM crm_import_batches b
+     LEFT JOIN crm_admins a ON a.id = b.imported_by_admin_id
+     ORDER BY b.created_at DESC
+     LIMIT 20"
+);
+$importHistory = $impStmt->fetchAll();
+
+Response::ok([
+    'pipeline' => $pipeline,
+    'priority_breakdown' => $priorityBreakdown,
+    'by_course' => $byCourse,
+    'by_source' => $bySource,
+    'by_counsellor' => $byCounsellor,
+    'lost_reasons' => $lostReasons,
+    'followups' => [
+        'total' => (int)($followupStats['total'] ?? 0),
+        'completed' => (int)($followupStats['completed'] ?? 0),
+        'overdue' => (int)($followupStats['overdue'] ?? 0),
+        'due_today' => (int)($followupStats['due_today'] ?? 0),
+        'upcoming' => (int)($followupStats['upcoming'] ?? 0),
+        'rescheduled' => (int)($followupStats['rescheduled'] ?? 0),
+        'cancelled' => (int)($followupStats['cancelled'] ?? 0),
+    ],
+    'meetings' => $meetingsSummary,
+    'sessions' => $sessionsSummary,
+    'tasks' => $taskSummary,
+    'admissions' => [
+        'total_admissions' => (int)($admRow['total_admissions'] ?? 0),
+        'total_fee_quoted' => (float)($admRow['total_fee_quoted'] ?? 0),
+    ],
+    'import_history' => $importHistory,
+]);

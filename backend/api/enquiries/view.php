@@ -5,6 +5,7 @@ require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
 use App\Response;
+use App\SchemaCompat;
 use App\Security;
 
 Security::requireMethod('GET');
@@ -80,5 +81,87 @@ $admStmt = $pdo->prepare(
 );
 $admStmt->execute([':id' => $id]);
 $enquiry['admission'] = $admStmt->fetch() ?: null;
+
+// Duplicate detection by matching mobile or non-empty email
+$dupWhere = ['id <> :id', 'deleted_at IS NULL'];
+$dupParams = [':id' => $id];
+if (!empty($enquiry['email'])) {
+    $dupWhere[] = '(mobile_number = :mob OR LOWER(email) = LOWER(:em))';
+    $dupParams[':mob'] = (string)$enquiry['mobile_number'];
+    $dupParams[':em'] = (string)$enquiry['email'];
+} else {
+    $dupWhere[] = 'mobile_number = :mob';
+    $dupParams[':mob'] = (string)$enquiry['mobile_number'];
+}
+$dupStmt = $pdo->prepare(
+    "SELECT id, enquiry_code, full_name, mobile_number, email, status_name, created_at
+     FROM crm_enquiries
+     WHERE " . implode(' AND ', $dupWhere) . "
+     ORDER BY created_at DESC LIMIT 10"
+);
+$dupStmt->execute($dupParams);
+$enquiry['duplicates'] = $dupStmt->fetchAll();
+
+// Related Meetings, Live Sessions, Tasks, Communications, Lost Reasons (migration-safe)
+$enquiry['meetings'] = [];
+if (SchemaCompat::hasTable($pdo, 'crm_meetings')) {
+    $mStmt = $pdo->prepare(
+        "SELECT m.*, a.full_name AS counsellor_name
+         FROM crm_meetings m
+         LEFT JOIN crm_admins a ON a.id = m.counsellor_admin_id
+         WHERE m.enquiry_id = :id
+         ORDER BY m.meeting_date DESC, m.meeting_time DESC LIMIT 50"
+    );
+    $mStmt->execute([':id' => $id]);
+    $enquiry['meetings'] = $mStmt->fetchAll();
+}
+
+$enquiry['sessions'] = [];
+if (SchemaCompat::hasTable($pdo, 'crm_sessions')) {
+    $sStmt = $pdo->prepare(
+        "SELECT s.*, a.full_name AS counsellor_name
+         FROM crm_sessions s
+         LEFT JOIN crm_admins a ON a.id = s.counsellor_admin_id
+         WHERE s.enquiry_id = :id
+         ORDER BY s.started_at DESC LIMIT 50"
+    );
+    $sStmt->execute([':id' => $id]);
+    $enquiry['sessions'] = $sStmt->fetchAll();
+}
+
+$enquiry['tasks'] = [];
+if (SchemaCompat::hasTable($pdo, 'crm_tasks')) {
+    $tStmt = $pdo->prepare(
+        "SELECT t.*, a.full_name AS counsellor_name
+         FROM crm_tasks t
+         LEFT JOIN crm_admins a ON a.id = t.counsellor_admin_id
+         WHERE t.enquiry_id = :id
+         ORDER BY t.due_date ASC, t.due_time ASC LIMIT 50"
+    );
+    $tStmt->execute([':id' => $id]);
+    $enquiry['tasks'] = $tStmt->fetchAll();
+}
+
+$enquiry['communications'] = [];
+if (SchemaCompat::hasTable($pdo, 'crm_communication_logs')) {
+    $cStmt = $pdo->prepare(
+        "SELECT cl.*, a.full_name AS admin_name, tpl.name AS template_name
+         FROM crm_communication_logs cl
+         LEFT JOIN crm_admins a ON a.id = cl.admin_id
+         LEFT JOIN crm_message_templates tpl ON tpl.id = cl.template_id
+         WHERE cl.enquiry_id = :id
+         ORDER BY cl.created_at DESC LIMIT 50"
+    );
+    $cStmt->execute([':id' => $id]);
+    $enquiry['communications'] = $cStmt->fetchAll();
+}
+
+$enquiry['lost_reasons'] = SchemaCompat::hasTable($pdo, 'crm_lost_reasons')
+    ? $pdo->query("SELECT * FROM crm_lost_reasons WHERE is_active = 1 ORDER BY sort_order ASC, id ASC")->fetchAll()
+    : [];
+
+if (!isset($enquiry['lead_score']) || (int)$enquiry['lead_score'] === 0) {
+    $enquiry['lead_score'] = SchemaCompat::computeLeadScore($pdo, $id);
+}
 
 Response::ok($enquiry);

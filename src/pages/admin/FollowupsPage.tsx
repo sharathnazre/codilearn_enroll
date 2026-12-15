@@ -8,7 +8,9 @@ import { formatDateOnly } from '../../utils/validation';
 
 export const FollowupsPage: React.FC = () => {
   const { navigate, toast } = useApp();
-  const [bucket, setBucket] = useState<'today' | 'overdue' | 'upcoming' | 'completed' | 'all'>('today');
+  const [bucket, setBucket] = useState<'today' | 'overdue' | 'missed' | 'upcoming' | 'completed' | 'all'>('today');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [items, setItems] = useState<FollowUpItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,14 +27,15 @@ export const FollowupsPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.listFollowups({ bucket });
+      const res = await api.listFollowups({ bucket, priority: priorityFilter || undefined });
       setItems(res.data.items || []);
+      if (res.data.counts) setCounts(res.data.counts);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load follow-ups.');
     } finally {
       setLoading(false);
     }
-  }, [bucket]);
+  }, [bucket, priorityFilter]);
 
   useEffect(() => {
     load();
@@ -80,8 +83,8 @@ export const FollowupsPage: React.FC = () => {
   return (
     <AdminLayout title="Follow-up Management" breadcrumb="Follow-ups">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
-          {(['today', 'overdue', 'upcoming', 'completed', 'all'] as const).map((tab) => (
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+          {(['today', 'overdue', 'missed', 'upcoming', 'completed', 'all'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -92,13 +95,36 @@ export const FollowupsPage: React.FC = () => {
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
               }`}
             >
-              {tab}
+              {tab} {counts[tab] !== undefined ? `(${counts[tab]})` : ''}
             </button>
           ))}
         </div>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Optional Hostinger Cron: <code className="font-mono-tabular">cron/followup_reminders.php</code>
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+          >
+            <option value="">All Priorities</option>
+            <option value="High">High</option>
+            <option value="Medium">Medium</option>
+            <option value="Low">Low</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => navigate('/templates/')}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            Retention Rules
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/calendar/')}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            Calendar View
+          </button>
+        </div>
       </div>
 
       {error && (

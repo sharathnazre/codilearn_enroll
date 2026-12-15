@@ -118,6 +118,37 @@ final class Mailer
         return self::deliver($pdo, $emailCfg, $recipientEmail, $recipientName, $subject, $html, 'followup_reminder', isset($followup['enquiry_id']) ? (int)$followup['enquiry_id'] : null);
     }
 
+    public static function sendCustomEmail(
+        PDO $pdo,
+        string $toEmail,
+        string $toName,
+        string $subject,
+        string $plainTextBody,
+        ?int $enquiryId = null,
+        string $emailType = 'crm_custom_email'
+    ): array {
+        $toEmail = trim($toEmail);
+        if ($toEmail === '' || !Validator::isValidEmail($toEmail)) {
+            return ['sent' => false, 'error' => 'Valid recipient email address is required.'];
+        }
+        $all = Settings::getAll($pdo, true);
+        $emailCfg = $all['email'] ?? [];
+        $general = $all['general'] ?? [];
+        $instituteName = Security::e((string)($general['institute_name'] ?? 'Student Enquiry CRM'));
+        $safeSubject = trim($subject) !== '' ? trim($subject) : "Message from {$instituteName}";
+        $escapedBody = nl2br(Security::e($plainTextBody));
+
+        $html = "
+        <div style=\"font-family:Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden\">
+            <div style=\"background:#0f172a;color:#ffffff;padding:18px 24px\">
+                <h2 style=\"margin:0;font-size:16px\">{$instituteName}</h2>
+            </div>
+            <div style=\"padding:24px;color:#1e293b;font-size:14px;line-height:1.65\">{$escapedBody}</div>
+        </div>";
+
+        return self::deliver($pdo, $emailCfg, $toEmail, $toName !== '' ? $toName : 'Learner', $safeSubject, $html, $emailType, $enquiryId);
+    }
+
     private static function deliver(
         PDO $pdo,
         array $smtp,

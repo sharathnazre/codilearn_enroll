@@ -132,6 +132,10 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/dashboard',
   '/enquiries',
   '/followups',
+  '/calendar',
+  '/meetings',
+  '/tasks',
+  '/templates',
   '/courses',
   '/counsellors',
   '/reports',
@@ -140,6 +144,10 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/admin/dashboard',
   '/admin/enquiries',
   '/admin/followups',
+  '/admin/calendar',
+  '/admin/meetings',
+  '/admin/tasks',
+  '/admin/templates',
   '/admin/courses',
   '/admin/counsellors',
   '/admin/reports',
@@ -507,17 +515,36 @@ export const api = {
       courses: string[];
     }>('enquiries/create.php', { method: 'POST', body: payload }),
   listEnquiries: (query: Record<string, any>) =>
-    request<{ items: any[]; pagination: { total: number; page: number; per_page: number; total_pages: number } }>(
-      'enquiries/list.php',
-      { query }
-    ),
+    request<{
+      items: any[];
+      counts?: Record<string, number>;
+      pagination: { total: number; page: number; per_page: number; total_pages: number };
+    }>('enquiries/list.php', { query }),
   viewEnquiry: (id: number) => request<any>('enquiries/view.php', { query: { id } }),
   updateEnquiry: (payload: Record<string, any>) =>
     request('enquiries/update.php', { method: 'POST', body: payload }),
   deleteEnquiry: (id: number) =>
     request('enquiries/delete.php', { method: 'POST', body: { id } }),
-  changeEnquiryStatus: (id: number, status_name: string, status_id?: number) =>
-    request('enquiries/status.php', { method: 'POST', body: { id, status_name, status_id } }),
+  changeEnquiryStatus: (
+    id: number,
+    status_name: string,
+    status_id?: number,
+    extra?: { lost_reason_id?: number | null; lost_reason_note?: string }
+  ) =>
+    request('enquiries/status.php', {
+      method: 'POST',
+      body: { id, status_name, status_id, ...extra },
+    }),
+  bulkEnquiries: (payload: {
+    action: 'status' | 'assign' | 'priority' | 'retention' | 'delete' | 'restore' | 'find_duplicates';
+    ids?: number[];
+    status_name?: string;
+    counsellor_id?: number;
+    priority?: 'High' | 'Medium' | 'Low';
+    retention_keep_active?: boolean;
+    lost_reason_id?: number | null;
+    lost_reason_note?: string;
+  }) => request<any>('enquiries/bulk.php', { method: 'POST', body: payload }),
   assignCounsellor: (enquiry_id: number, counsellor_id: number, remarks = '') =>
     request('enquiries/assign.php', { method: 'POST', body: { enquiry_id, counsellor_id, remarks } }),
   addEnquiryNote: (enquiry_id: number, interaction_type: string, note: string) =>
@@ -532,17 +559,65 @@ export const api = {
     request<any>('dashboard/charts.php', { query }),
   getDashboardRecent: () => request<any>('dashboard/recent.php'),
 
-  // Follow-ups
+  // Follow-ups & Retention Automation
   listFollowups: (query?: Record<string, any>) =>
-    request<{ items: any[] }>('followups/list.php', { query }),
+    request<{ items: any[]; counts?: Record<string, number> }>('followups/list.php', { query }),
   createFollowup: (payload: Record<string, any>) =>
     request('followups/create.php', { method: 'POST', body: payload }),
   updateFollowup: (payload: Record<string, any>) =>
     request('followups/update.php', { method: 'POST', body: payload }),
   completeFollowup: (id: number, outcome: string) =>
     request('followups/complete.php', { method: 'POST', body: { id, outcome } }),
+  getFollowupAutomation: () => request<any>('followups/automation.php'),
+  saveFollowupAutomation: (payload: Record<string, any>) =>
+    request<any>('followups/automation.php', { method: 'POST', body: payload }),
 
-  // Courses & Categories & Statuses
+  // Calendar & Free Slots & ICS Export
+  getCalendarEvents: (query?: Record<string, any>) =>
+    request<any>('calendar/events.php', { query }),
+  buildCalendarIcsUrl: (filters: Record<string, string | number | undefined>) => {
+    const sp = new URLSearchParams({ format: 'ics' });
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== '') sp.set(k, String(v));
+    });
+    return `${buildApiUrl('calendar/events.php')}?${sp.toString()}`;
+  },
+
+  // Google Meets & Live Sessions
+  listMeetings: (query?: Record<string, any>) => request<any>('meetings/list.php', { query }),
+  saveMeeting: (payload: Record<string, any>) =>
+    request<any>('meetings/save.php', { method: 'POST', body: payload }),
+  sessionAction: (payload: Record<string, any>) =>
+    request<any>('meetings/session.php', { method: 'POST', body: payload }),
+
+  // Tasks & Reminders
+  listTasks: (query?: Record<string, any>) =>
+    request<{ items: any[]; counts?: Record<string, number>; migration_required?: boolean }>('tasks/list.php', { query }),
+  saveTask: (payload: Record<string, any>) =>
+    request<any>('tasks/save.php', { method: 'POST', body: payload }),
+
+  // WhatsApp & Email Templates & Honest Communication Logs
+  listTemplates: (channel?: 'WhatsApp' | 'Email') =>
+    request<{ templates: any[]; communication_settings: Record<string, string>; migration_required?: boolean }>(
+      'communications/templates.php',
+      { query: channel ? { channel } : undefined }
+    ),
+  saveTemplate: (payload: Record<string, any>) =>
+    request<any>('communications/templates.php', { method: 'POST', body: payload }),
+  listCommunications: (enquiry_id: number) =>
+    request<{ items: any[]; migration_required?: boolean }>('communications/log.php', { query: { enquiry_id } }),
+  logCommunication: (payload: {
+    enquiry_id: number;
+    channel: 'WhatsApp' | 'Email' | 'Call' | 'SMS';
+    recipient?: string;
+    subject?: string;
+    message: string;
+    template_id?: number | null;
+    action_status?: 'Prepared' | 'Triggered';
+    send_via_smtp?: boolean;
+  }) => request<any>('communications/log.php', { method: 'POST', body: payload }),
+
+  // Courses & Attachments & Categories & Statuses
   listCourses: (includeInactive = false) =>
     request<{ categories: any[]; courses: any[] }>('courses/list.php', {
       query: { include_inactive: includeInactive ? 1 : 0 },
@@ -551,9 +626,27 @@ export const api = {
     request('courses/create.php', { method: 'POST', body: payload }),
   updateCourse: (payload: Record<string, any>) =>
     request('courses/update.php', { method: 'POST', body: payload }),
+  listCourseAttachments: (course_id?: number) =>
+    request<{ items: any[]; migration_required?: boolean }>('courses/attachments.php', {
+      query: course_id ? { course_id } : undefined,
+    }),
+  uploadCourseAttachment: (courseId: number, file: File, title = '') => {
+    const fd = new FormData();
+    fd.append('course_id', String(courseId));
+    fd.append('file', file);
+    if (title) fd.append('title', title);
+    return request<any>('courses/attachments.php', { method: 'POST', body: fd, isFormData: true });
+  },
+  addCourseLink: (course_id: number, title: string, external_url: string) =>
+    request<any>('courses/attachments.php', {
+      method: 'POST',
+      body: { action: 'add_link', course_id, title, external_url },
+    }),
+  deleteCourseAttachment: (id: number) =>
+    request<any>('courses/attachments.php', { method: 'POST', body: { action: 'delete', id } }),
   saveCategory: (payload: Record<string, any>) =>
     request('courses/categories.php', { method: 'POST', body: payload }),
-  listStatuses: () => request<{ statuses: any[]; sources: any[] }>('statuses/list.php'),
+  listStatuses: () => request<{ statuses: any[]; sources: any[]; lost_reasons?: any[] }>('statuses/list.php'),
   saveStatus: (payload: Record<string, any>) =>
     request('statuses/save.php', { method: 'POST', body: payload }),
 
@@ -591,7 +684,19 @@ export const api = {
     request('settings/test-email.php', { method: 'POST', body: { to_email } }),
   getEmailLogs: () => request<{ logs: any[] }>('settings/email-logs.php'),
 
-  // Reports & CSV Import
+  // Reports, Analytics & Excel/CSV Import
+  getAnalyticsReport: (query?: Record<string, any>) =>
+    request<any>('reports/analytics.php', { query }),
+  previewImportRows: (payload: { filename: string; rows: any[] }) =>
+    request<{
+      dry_run: boolean;
+      total: number;
+      valid_count: number;
+      duplicate_count: number;
+      invalid_count: number;
+      preview_rows: any[];
+      errors: Array<{ row: number; name?: string; mobile?: string; error: string }>;
+    }>('reports/import-csv.php', { method: 'POST', body: { ...payload, action: 'preview' } }),
   importCsvRows: (payload: { filename: string; duplicate_strategy: string; rows: any[] }) =>
     request<{
       batch_id: number;
@@ -600,7 +705,7 @@ export const api = {
       skipped: number;
       failed: number;
       errors: Array<{ row: number; error: string }>;
-    }>('reports/import-csv.php', { method: 'POST', body: payload }),
+    }>('reports/import-csv.php', { method: 'POST', body: { ...payload, action: 'import' } }),
   buildExportUrl: (format: 'csv' | 'pdf' | 'xlsx', filters: Record<string, string | undefined>) => {
     const sp = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => {
@@ -609,9 +714,25 @@ export const api = {
     const qs = sp.toString();
     return `${buildApiUrl(`reports/export-${format}.php`)}${qs ? '?' + qs : ''}`;
   },
+  buildEntityExportUrl: (
+    entity: 'followups' | 'meetings' | 'sessions' | 'tasks' | 'counsellors',
+    filters: Record<string, string | undefined> = {}
+  ) => {
+    const sp = new URLSearchParams({ entity });
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v) sp.set(k, v);
+    });
+    return `${buildApiUrl('reports/export-entity.php')}?${sp.toString()}`;
+  },
 
   // Diagnostics
   getDiagnosticsStatus: () => request<any>('diagnostics/status.php'),
-  runDatabaseTest: (action: 'run_diagnostics' | 'run_migrations' | 'create_test_enquiry' = 'run_diagnostics') =>
-    request<any>('diagnostics/database-test.php', { method: 'POST', body: { action } }),
+  runDatabaseTest: (
+    action: 'run_diagnostics' | 'run_migrations' | 'create_test_enquiry' = 'run_diagnostics',
+    confirmSchemaMutation = false
+  ) =>
+    request<any>('diagnostics/database-test.php', {
+      method: 'POST',
+      body: { action, confirm_schema_mutation: confirmSchemaMutation },
+    }),
 };

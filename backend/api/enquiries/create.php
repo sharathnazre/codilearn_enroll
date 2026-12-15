@@ -216,6 +216,33 @@ try {
     throw $e;
 }
 
+// Persist additive lead attributes if migration v2026_12_15_0006 is applied
+if (\App\SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'priority')) {
+    $prio = in_array($body['priority'] ?? 'Medium', ['High', 'Medium', 'Low'], true)
+        ? (string)$body['priority']
+        : 'Medium';
+    $retActive = array_key_exists('retention_keep_active', $body) ? (!empty($body['retention_keep_active']) ? 1 : 0) : 1;
+    $nfDate = Validator::cleanString($body['next_followup_date'] ?? '', 20);
+    $nfTime = Validator::cleanString($body['next_followup_time'] ?? '', 12);
+    $pdo->prepare(
+        "UPDATE crm_enquiries
+         SET priority = :prio,
+             retention_keep_active = :ret,
+             retention_off_at = CASE WHEN :ret2 = 0 THEN NOW() ELSE NULL END,
+             next_followup_date = :nfd,
+             next_followup_time = :nft
+         WHERE id = :id"
+    )->execute([
+        ':prio' => $prio,
+        ':ret' => $retActive,
+        ':ret2' => $retActive,
+        ':nfd' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $nfDate) ? $nfDate : null,
+        ':nft' => preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $nfTime) ? $nfTime : null,
+        ':id' => $enquiryId,
+    ]);
+}
+\App\SchemaCompat::computeLeadScore($pdo, $enquiryId);
+
 // Fetch persisted record and trigger emails ONCE (never fails the enquiry if SMTP fails)
 $recStmt = $pdo->prepare("SELECT * FROM crm_enquiries WHERE id = :id LIMIT 1");
 $recStmt->execute([':id' => $enquiryId]);

@@ -8,6 +8,10 @@ import { DashboardPage } from './pages/admin/DashboardPage';
 import { EnquiriesPage } from './pages/admin/EnquiriesPage';
 import { EnquiryDetailPage } from './pages/admin/EnquiryDetailPage';
 import { FollowupsPage } from './pages/admin/FollowupsPage';
+import { CalendarPage } from './pages/admin/CalendarPage';
+import { MeetingsPage } from './pages/admin/MeetingsPage';
+import { TasksPage } from './pages/admin/TasksPage';
+import { TemplatesPage } from './pages/admin/TemplatesPage';
 import { CoursesPage } from './pages/admin/CoursesPage';
 import { ReportsImportPage } from './pages/admin/ReportsImportPage';
 import { SettingsPage } from './pages/admin/SettingsPage';
@@ -17,6 +21,10 @@ const PROTECTED_SHORT_PREFIXES = [
   '/dashboard',
   '/enquiries',
   '/followups',
+  '/calendar',
+  '/meetings',
+  '/tasks',
+  '/templates',
   '/courses',
   '/counsellors',
   '/reports',
@@ -99,6 +107,10 @@ const RouterView: React.FC = () => {
     }
     if (route === '/admin/enquiries' || route === '/enquiries') return <EnquiriesPage />;
     if (route === '/admin/followups' || route === '/followups') return <FollowupsPage />;
+    if (route === '/admin/calendar' || route === '/calendar') return <CalendarPage />;
+    if (route === '/admin/meetings' || route === '/meetings') return <MeetingsPage />;
+    if (route === '/admin/tasks' || route === '/tasks') return <TasksPage />;
+    if (route === '/admin/templates' || route === '/templates') return <TemplatesPage />;
     if (route === '/admin/courses' || route === '/courses') return <CoursesPage />;
     if (route === '/admin/counsellors' || route === '/counsellors') return <SettingsPage initialTab="users" />;
     if (route === '/admin/reports' || route === '/reports') return <ReportsImportPage />;

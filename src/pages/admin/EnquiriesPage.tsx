@@ -1,17 +1,33 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Columns3, Download, Eye, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Columns3,
+  CopyCheck,
+  Download,
+  Eye,
+  MessageCircle,
+  Phone,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
 import type { EnquirySource, EnquiryStatus, EnquirySummary } from '../../types/crm';
 import { DEFAULT_CATEGORIES, formatDateTime, isValidIndianMobile } from '../../utils/validation';
+import { buildWhatsAppUrl, getPriorityBadgeClass } from '../../utils/crmHelpers';
 
 const ALL_COLUMNS = [
   { key: 'enquiry_code', label: 'Enquiry ID' },
   { key: 'full_name', label: 'Name' },
   { key: 'mobile_number', label: 'Mobile' },
   { key: 'email', label: 'Email' },
+  { key: 'priority', label: 'Priority' },
+  { key: 'lead_score', label: 'Score' },
+  { key: 'retention_keep_active', label: 'Retention' },
   { key: 'profile_type', label: 'Profile Type' },
   { key: 'course_interests', label: 'Course Interests' },
   { key: 'source_name', label: 'Source' },
@@ -32,12 +48,18 @@ export const EnquiriesPage: React.FC = () => {
   const [sources, setSources] = useState<EnquirySource[]>([]);
   const [counsellors, setCounsellors] = useState<any[]>([]);
 
-  // Filters
+  // Filters & Quick Stage Tabs
+  const [quickTab, setQuickTab] = useState<string>('all');
+  const [stageCounts, setStageCounts] = useState<Record<string, number>>({});
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [completionFilter, setCompletionFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [profileFilter, setProfileFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [retentionFilter, setRetentionFilter] = useState('');
+  const [followupBucketFilter, setFollowupBucketFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
   const [counsellorFilter, setCounsellorFilter] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -46,9 +68,29 @@ export const EnquiriesPage: React.FC = () => {
   const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
   const [page, setPage] = useState(1);
 
-  const [visibleCols, setVisibleCols] = useState<string[]>(ALL_COLUMNS.map((c) => c.key));
+  const [visibleCols, setVisibleCols] = useState<string[]>([
+    'enquiry_code',
+    'full_name',
+    'mobile_number',
+    'priority',
+    'lead_score',
+    'retention_keep_active',
+    'course_interests',
+    'source_name',
+    'created_at',
+    'counsellor_name',
+    'status_name',
+  ]);
   const [colMenuOpen, setColMenuOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkStatusVal, setBulkStatusVal] = useState('');
+  const [bulkCounsellorVal, setBulkCounsellorVal] = useState('');
+  const [bulkPriorityVal, setBulkPriorityVal] = useState('');
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [dupModalOpen, setDupModalOpen] = useState(false);
+  const [dupGroups, setDupGroups] = useState<any[]>([]);
+  const [dupLoading, setDupLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<EnquirySummary | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -60,6 +102,7 @@ export const EnquiriesPage: React.FC = () => {
     mobile_number: '',
     email: '',
     profile_type: 'Student' as 'Student' | 'Working Professional',
+    priority: 'Medium' as 'High' | 'Medium' | 'Low',
     source_name: 'Direct Walk-in',
     preferred_training_mode: 'Hybrid',
     preferred_location: '',
@@ -94,6 +137,10 @@ export const EnquiriesPage: React.FC = () => {
         completion: completionFilter || undefined,
         source: sourceFilter || undefined,
         profile_type: profileFilter || undefined,
+        priority: priorityFilter || undefined,
+        retention: retentionFilter || undefined,
+        followup_bucket: followupBucketFilter || undefined,
+        show_deleted: showDeleted ? 1 : undefined,
         counsellor_id: counsellorFilter || undefined,
         course: courseFilter.trim() || undefined,
         date_from: dateFrom || undefined,
@@ -102,17 +149,79 @@ export const EnquiriesPage: React.FC = () => {
         sort_dir: sortDir,
       });
       setItems(res.data.items || []);
+      if (res.data.counts) setStageCounts(res.data.counts);
       setPagination(res.data.pagination || { total: 0, page: 1, per_page: 20, total_pages: 1 });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load enquiries.');
     } finally {
       setLoading(false);
     }
-  }, [page, search, statusFilter, completionFilter, sourceFilter, profileFilter, counsellorFilter, courseFilter, dateFrom, dateTo, sortBy, sortDir]);
+  }, [page, search, statusFilter, completionFilter, sourceFilter, profileFilter, priorityFilter, retentionFilter, followupBucketFilter, showDeleted, counsellorFilter, courseFilter, dateFrom, dateTo, sortBy, sortDir]);
 
   useEffect(() => {
     loadEnquiries();
   }, [loadEnquiries]);
+
+  const applyQuickTab = (tabKey: string) => {
+    setQuickTab(tabKey);
+    setPage(1);
+    setSelectedIds([]);
+    setFollowupBucketFilter('');
+    setShowDeleted(false);
+    if (tabKey === 'all') setStatusFilter('');
+    else if (tabKey === 'overdue') {
+      setStatusFilter('');
+      setFollowupBucketFilter('overdue');
+    } else if (tabKey === 'archived') {
+      setStatusFilter('');
+      setShowDeleted(true);
+    } else {
+      setStatusFilter(tabKey);
+    }
+  };
+
+  const handleBulkAction = async (
+    action: 'status' | 'assign' | 'priority' | 'retention' | 'delete' | 'restore',
+    extra: Record<string, any> = {}
+  ) => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkEnquiries({ action, ids: selectedIds, ...extra });
+      toast('success', 'Bulk Action Completed', res.message || `Updated ${selectedIds.length} lead(s).`);
+      setSelectedIds([]);
+      setBulkDeleteConfirm(false);
+      loadEnquiries();
+    } catch (err: any) {
+      toast('error', 'Bulk Action Failed', err?.message || 'Unable to execute bulk action.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleToggleRetention = async (item: EnquirySummary) => {
+    const nextKeep = !(Number(item.retention_keep_active ?? 1) === 1);
+    try {
+      await api.bulkEnquiries({ action: 'retention', ids: [item.id], retention_keep_active: nextKeep });
+      toast('success', 'Retention Updated', `${item.full_name}: Retention ${nextKeep ? 'ON' : 'OFF (Countdown active)'}`);
+      loadEnquiries();
+    } catch (err: any) {
+      toast('error', 'Update Failed', err?.message || 'Unable to toggle retention.');
+    }
+  };
+
+  const handleFindDuplicates = async () => {
+    setDupModalOpen(true);
+    setDupLoading(true);
+    try {
+      const res = await api.bulkEnquiries({ action: 'find_duplicates' });
+      setDupGroups(res.data?.groups || []);
+    } catch (err: any) {
+      toast('error', 'Duplicate Scan Failed', err?.message || 'Unable to scan duplicates.');
+    } finally {
+      setDupLoading(false);
+    }
+  };
 
   const handleQuickStatus = async (id: number, statusName: string) => {
     try {
@@ -165,6 +274,7 @@ export const EnquiriesPage: React.FC = () => {
         mobile_number: '',
         email: '',
         profile_type: 'Student',
+        priority: 'Medium',
         source_name: 'Direct Walk-in',
         preferred_training_mode: 'Hybrid',
         preferred_location: '',
@@ -198,7 +308,15 @@ export const EnquiriesPage: React.FC = () => {
       title="Enquiry Management"
       breadcrumb="Enquiries"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleFindDuplicates}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+          >
+            <CopyCheck className="h-3.5 w-3.5" />
+            Duplicates
+          </button>
           {hasPermission('reports.export') && (
             <a
               href={exportUrl('csv')}
@@ -221,6 +339,33 @@ export const EnquiriesPage: React.FC = () => {
         </div>
       }
     >
+      {/* Quick Pipeline Stage Tabs */}
+      <div className="mb-4 flex flex-wrap gap-1.5">
+        {[
+          { key: 'all', label: 'All Active', count: stageCounts.all },
+          { key: 'Prospect', label: 'Prospects', count: stageCounts.prospect },
+          { key: 'Callback', label: 'Callback', count: stageCounts.callback },
+          { key: 'Interested', label: 'Interested', count: stageCounts.interested },
+          { key: 'Follow-up Required', label: 'Follow-up Req.', count: stageCounts.followup_required },
+          { key: 'overdue', label: 'Overdue Follow-ups', count: stageCounts.overdue },
+          { key: 'Converted', label: 'Converted', count: stageCounts.converted },
+          { key: 'Lost', label: 'Lost', count: stageCounts.lost },
+          ...(hasPermission('enquiries.delete') ? [{ key: 'archived', label: 'Archived', count: stageCounts.archived }] : []),
+        ].map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => applyQuickTab(t.key)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              quickTab === t.key
+                ? 'bg-[var(--crm-primary)] text-white'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            {t.label} {t.count !== undefined ? `(${t.count})` : ''}
+          </button>
+        ))}
+      </div>
       {/* Filters Toolbar */}
       <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:border-slate-800 dark:bg-slate-900">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
@@ -324,6 +469,31 @@ export const EnquiriesPage: React.FC = () => {
                 </option>
               ))}
             </select>
+            <select
+              value={priorityFilter}
+              onChange={(e) => {
+                setPriorityFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">All Priorities</option>
+              <option value="High">High Priority</option>
+              <option value="Medium">Medium Priority</option>
+              <option value="Low">Low Priority</option>
+            </select>
+            <select
+              value={retentionFilter}
+              onChange={(e) => {
+                setRetentionFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Retention: All</option>
+              <option value="on">Retention ON</option>
+              <option value="off">Retention OFF (Countdown)</option>
+            </select>
             <input
               type="date"
               value={dateFrom}
@@ -374,6 +544,113 @@ export const EnquiriesPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {selectedIds.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-3 text-xs dark:border-blue-900 dark:bg-blue-950/40">
+          <div className="font-bold text-blue-900 dark:text-blue-200">
+            {selectedIds.length} lead(s) selected
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!showDeleted ? (
+              <>
+                <select
+                  value={bulkStatusVal}
+                  onChange={(e) => setBulkStatusVal(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="">Set Status...</option>
+                  {statuses.map((st) => (
+                    <option key={st.id} value={st.name}>{st.name}</option>
+                  ))}
+                </select>
+                {bulkStatusVal && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkAction('status', { status_name: bulkStatusVal })}
+                    className="rounded-lg bg-[var(--crm-primary)] px-2.5 py-1 font-semibold text-white"
+                  >
+                    Apply
+                  </button>
+                )}
+
+                {hasPermission('enquiries.assign') && (
+                  <>
+                    <select
+                      value={bulkCounsellorVal}
+                      onChange={(e) => setBulkCounsellorVal(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      <option value="">Assign Counsellor...</option>
+                      {counsellors.map((c) => (
+                        <option key={c.id} value={c.id}>{c.full_name}</option>
+                      ))}
+                    </select>
+                    {bulkCounsellorVal && (
+                      <button
+                        type="button"
+                        disabled={bulkBusy}
+                        onClick={() => handleBulkAction('assign', { counsellor_id: Number(bulkCounsellorVal) })}
+                        className="rounded-lg bg-[var(--crm-primary)] px-2.5 py-1 font-semibold text-white"
+                      >
+                        Assign
+                      </button>
+                    )}
+                  </>
+                )}
+
+                <select
+                  value={bulkPriorityVal}
+                  onChange={(e) => setBulkPriorityVal(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="">Set Priority...</option>
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+                {bulkPriorityVal && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkAction('priority', { priority: bulkPriorityVal })}
+                    className="rounded-lg bg-[var(--crm-primary)] px-2.5 py-1 font-semibold text-white"
+                  >
+                    Apply
+                  </button>
+                )}
+
+                {hasPermission('enquiries.delete') && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => setBulkDeleteConfirm(true)}
+                    className="rounded-lg bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-700"
+                  >
+                    Archive ({selectedIds.length})
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => handleBulkAction('restore')}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Restore Selected ({selectedIds.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
@@ -451,7 +728,12 @@ export const EnquiriesPage: React.FC = () => {
                     )}
                     {visibleCols.includes('full_name') && (
                       <td className="px-3 py-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                        {item.full_name}
+                        <div>{item.full_name}</div>
+                        {Number(item.duplicate_count || 0) > 0 && (
+                          <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            {item.duplicate_count} dup
+                          </span>
+                        )}
                       </td>
                     )}
                     {visibleCols.includes('mobile_number') && (
@@ -459,6 +741,35 @@ export const EnquiriesPage: React.FC = () => {
                     )}
                     {visibleCols.includes('email') && (
                       <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-400">{item.email || '—'}</td>
+                    )}
+                    {visibleCols.includes('priority') && (
+                      <td className="px-3 py-3 text-xs whitespace-nowrap">
+                        <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${getPriorityBadgeClass(item.priority)}`}>
+                          {item.priority || 'Medium'}
+                        </span>
+                      </td>
+                    )}
+                    {visibleCols.includes('lead_score') && (
+                      <td className="px-3 py-3 font-mono-tabular text-xs font-bold whitespace-nowrap">
+                        <span className={Number(item.lead_score || 0) >= 60 ? 'text-emerald-600' : 'text-slate-600 dark:text-slate-300'}>
+                          {item.lead_score ?? 0}
+                        </span>
+                      </td>
+                    )}
+                    {visibleCols.includes('retention_keep_active') && (
+                      <td className="px-3 py-3 text-xs whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleRetention(item)}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            Number(item.retention_keep_active ?? 1) === 1
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}
+                        >
+                          {Number(item.retention_keep_active ?? 1) === 1 ? 'ON' : 'OFF'}
+                        </button>
+                      </td>
                     )}
                     {visibleCols.includes('profile_type') && (
                       <td className="px-3 py-3 text-xs whitespace-nowrap">{item.profile_type}</td>
@@ -528,6 +839,22 @@ export const EnquiriesPage: React.FC = () => {
                     )}
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
+                        <a
+                          href={buildWhatsAppUrl(item.whatsapp_number || item.mobile_number, `Hi ${item.full_name},`)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="WhatsApp Chat"
+                          className="rounded p-1.5 text-green-600 hover:bg-green-50 dark:hover:bg-green-950/40"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                        </a>
+                        <a
+                          href={`tel:+91${item.mobile_number}`}
+                          title="Call Learner"
+                          className="rounded p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                        >
+                          <Phone className="h-4 w-4" />
+                        </a>
                         <button
                           type="button"
                           onClick={() => navigate(`/admin/enquiries/${item.id}`)}
@@ -536,15 +863,26 @@ export const EnquiriesPage: React.FC = () => {
                         >
                           <Eye className="h-4 w-4" />
                         </button>
-                        {hasPermission('enquiries.delete') && (
+                        {showDeleted ? (
                           <button
                             type="button"
-                            onClick={() => setDeleteTarget(item)}
-                            title="Delete Enquiry"
-                            className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                            onClick={() => api.bulkEnquiries({ action: 'restore', ids: [item.id] }).then(() => { toast('success', 'Restored'); loadEnquiries(); })}
+                            title="Restore Enquiry"
+                            className="rounded p-1.5 text-emerald-600 hover:bg-emerald-50"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <RotateCcw className="h-4 w-4" />
                           </button>
+                        ) : (
+                          hasPermission('enquiries.delete') && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              title="Archive Enquiry"
+                              className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )
                         )}
                       </div>
                     </td>
@@ -702,7 +1040,7 @@ export const EnquiriesPage: React.FC = () => {
 
       <ConfirmDialog
         open={deleteTarget !== null}
-        title="Delete Enquiry"
+        title="Archive Enquiry"
         description={`Archive enquiry ${deleteTarget?.enquiry_code} (${deleteTarget?.full_name})? This soft-deletes the record from active views while preserving audit logs.`}
         confirmLabel="Archive Enquiry"
         danger
@@ -710,6 +1048,69 @@ export const EnquiriesPage: React.FC = () => {
         onConfirm={handleDeleteConfirm}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      <ConfirmDialog
+        open={bulkDeleteConfirm}
+        title="Archive Selected Enquiries"
+        description={`Soft-delete ${selectedIds.length} selected enquiry record(s)? They can be restored from the Archived tab at any time.`}
+        confirmLabel="Archive Selected"
+        danger
+        loading={bulkBusy}
+        onConfirm={() => handleBulkAction('delete')}
+        onCancel={() => setBulkDeleteConfirm(false)}
+      />
+
+      {/* Duplicate Leads Scanner Modal */}
+      {dupModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-2xl max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">Duplicate Leads Detection</h2>
+                <p className="text-xs text-slate-500">Groups sharing the same mobile number. Review before archiving duplicates.</p>
+              </div>
+              <button type="button" onClick={() => setDupModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {dupLoading ? (
+              <div className="py-8 text-center text-sm text-slate-500">Scanning database for duplicate phone numbers...</div>
+            ) : dupGroups.length === 0 ? (
+              <div className="py-8 text-center text-sm text-emerald-600 font-medium">No duplicate mobile numbers found!</div>
+            ) : (
+              <div className="space-y-3">
+                {dupGroups.map((g, idx) => (
+                  <div key={idx} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="mb-2 flex items-center justify-between text-xs font-bold">
+                      <span className="font-mono">{g.mobile_number}</span>
+                      <span className="text-amber-600">{g.duplicate_count} records</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {(g.records || []).map((rec: any) => (
+                        <div key={rec.id} className="flex items-center justify-between text-xs bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5 rounded">
+                          <div>
+                            <span className="font-semibold">{rec.full_name}</span> ({rec.enquiry_code}) · {rec.status_name}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDupModalOpen(false);
+                              navigate(`/enquiries/${rec.id}`);
+                            }}
+                            className="font-semibold text-[var(--crm-primary)] hover:underline"
+                          >
+                            Open
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 };

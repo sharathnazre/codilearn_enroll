@@ -96,6 +96,48 @@ try {
         EnquiryHelper::syncInterests($pdo, $id, $body['interests']);
     }
 
+    if (\App\SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'priority')) {
+        $advSets = [];
+        $advParams = [':id' => $id];
+
+        if (isset($body['priority']) && in_array($body['priority'], ['High', 'Medium', 'Low'], true)) {
+            $advSets[] = 'priority = :prio';
+            $advParams[':prio'] = (string)$body['priority'];
+        }
+        if (array_key_exists('retention_keep_active', $body)) {
+            $keep = !empty($body['retention_keep_active']) ? 1 : 0;
+            $advSets[] = 'retention_keep_active = :ret';
+            $advSets[] = 'retention_off_at = CASE WHEN :ret2 = 0 THEN COALESCE(retention_off_at, NOW()) ELSE NULL END';
+            $advParams[':ret'] = $keep;
+            $advParams[':ret2'] = $keep;
+        }
+        if (array_key_exists('lost_reason_id', $body)) {
+            $advSets[] = 'lost_reason_id = :lrid';
+            $advParams[':lrid'] = is_numeric($body['lost_reason_id']) && (int)$body['lost_reason_id'] > 0 ? (int)$body['lost_reason_id'] : null;
+        }
+        if (array_key_exists('lost_reason_note', $body)) {
+            $advSets[] = 'lost_reason_note = :lrn';
+            $advParams[':lrn'] = Validator::cleanString($body['lost_reason_note'] ?? '', 255) ?: null;
+        }
+        if (array_key_exists('next_followup_date', $body)) {
+            $nfd = Validator::cleanString($body['next_followup_date'] ?? '', 20);
+            $advSets[] = 'next_followup_date = :nfd';
+            $advParams[':nfd'] = preg_match('/^\d{4}-\d{2}-\d{2}$/', $nfd) ? $nfd : null;
+        }
+        if (array_key_exists('next_followup_time', $body)) {
+            $nft = Validator::cleanString($body['next_followup_time'] ?? '', 12);
+            $advSets[] = 'next_followup_time = :nft';
+            $advParams[':nft'] = preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $nft) ? $nft : null;
+        }
+        if (array_key_exists('custom_fields', $body) && is_array($body['custom_fields'])) {
+            $advSets[] = 'custom_fields_json = :cfj';
+            $advParams[':cfj'] = json_encode($body['custom_fields'], JSON_UNESCAPED_UNICODE);
+        }
+        if (!empty($advSets)) {
+            $pdo->prepare('UPDATE crm_enquiries SET ' . implode(', ', $advSets) . ' WHERE id = :id')->execute($advParams);
+        }
+    }
+
     Auth::logActivity($pdo, $id, (int)$user['id'], 'enquiry_updated', "Enquiry {$existing['enquiry_code']} updated");
     $pdo->commit();
 } catch (\Throwable $e) {
@@ -105,4 +147,5 @@ try {
     throw $e;
 }
 
-Response::ok(['id' => $id], 'Enquiry updated successfully.');
+$score = \App\SchemaCompat::computeLeadScore($pdo, $id);
+Response::ok(['id' => $id, 'lead_score' => $score], 'Enquiry updated successfully.');

@@ -13,17 +13,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, CheckSquare, ExternalLink, RefreshCw, Video } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
 import type { DashboardCharts, DashboardStats } from '../../types/crm';
 import { formatDateOnly, formatDateTime } from '../../utils/validation';
+import { formatDurationMinutes, isSafeHttpUrl, todayIsoDate } from '../../utils/crmHelpers';
 
 const CHART_COLORS = ['#1d4ed8', '#0284c7', '#0d9488', '#d97706', '#6366f1', '#dc2626'];
 
 export const DashboardPage: React.FC = () => {
-  const { navigate } = useApp();
+  const { navigate, toast } = useApp();
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [loading, setLoading] = useState(true);
@@ -36,8 +37,40 @@ export const DashboardPage: React.FC = () => {
     followups_overdue: any[];
     followups_upcoming: any[];
     recent_activity: any[];
+    upcoming_meetings_list?: any[];
+    pending_tasks_list?: any[];
+    retention_watch_list?: any[];
   } | null>(null);
   const [fuTab, setFuTab] = useState<'today' | 'overdue' | 'upcoming'>('today');
+
+  const applyDatePreset = (preset: 'today' | 'week' | 'month' | 'year' | 'all') => {
+    const today = todayIsoDate();
+    if (preset === 'all') {
+      setDateFrom('');
+      setDateTo('');
+      return;
+    }
+    if (preset === 'today') {
+      setDateFrom(today);
+      setDateTo(today);
+      return;
+    }
+    const now = new Date();
+    if (preset === 'week') {
+      const d = new Date(now);
+      d.setDate(now.getDate() - 6);
+      setDateFrom(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+      setDateTo(today);
+      return;
+    }
+    if (preset === 'month') {
+      setDateFrom(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`);
+      setDateTo(today);
+      return;
+    }
+    setDateFrom(`${now.getFullYear()}-01-01`);
+    setDateTo(today);
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -76,14 +109,26 @@ export const DashboardPage: React.FC = () => {
 
   const statusBreakdown = [
     { label: 'New', value: stats?.status_new ?? 0 },
+    { label: 'Prospect', value: stats?.status_prospect ?? 0 },
+    { label: 'Callback', value: stats?.status_callback ?? 0 },
     { label: 'Contacted', value: stats?.status_contacted ?? 0 },
     { label: 'Interested', value: stats?.status_interested ?? 0 },
-    { label: 'Follow-up Required', value: stats?.status_followup_required ?? 0 },
-    { label: 'Counselling Scheduled', value: stats?.status_counselling_scheduled ?? 0 },
+    { label: 'Follow-up Req.', value: stats?.status_followup_required ?? 0 },
+    { label: 'Counselling', value: stats?.status_counselling_scheduled ?? 0 },
     { label: 'Converted', value: stats?.status_converted ?? 0 },
     { label: 'Not Interested', value: stats?.status_not_interested ?? 0 },
     { label: 'Lost', value: stats?.status_lost ?? 0 },
   ];
+
+  const handleQuickConfirmMeeting = async (meetingId: number) => {
+    try {
+      await api.saveMeeting({ id: meetingId, action: 'confirm' });
+      toast('success', 'Meeting Confirmed');
+      loadAll();
+    } catch (err: any) {
+      toast('error', 'Confirm Failed', err?.message || 'Unable to confirm meeting.');
+    }
+  };
 
   const activeFollowups =
     fuTab === 'today'
@@ -108,9 +153,27 @@ export const DashboardPage: React.FC = () => {
         </button>
       }
     >
-      {/* Date Range Filter Bar */}
+      {/* Date Range Filter Bar + Presets */}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              { id: 'today', label: 'Today' },
+              { id: 'week', label: '7 Days' },
+              { id: 'month', label: 'This Month' },
+              { id: 'year', label: 'This Year' },
+              { id: 'all', label: 'All Time' },
+            ] as const).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyDatePreset(p.id)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">From Date</label>
             <input
@@ -129,18 +192,6 @@ export const DashboardPage: React.FC = () => {
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </div>
-          {(dateFrom || dateTo) && (
-            <button
-              type="button"
-              onClick={() => {
-                setDateFrom('');
-                setDateTo('');
-              }}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-            >
-              Clear Dates
-            </button>
-          )}
         </div>
 
         <button
@@ -174,15 +225,68 @@ export const DashboardPage: React.FC = () => {
         ))}
       </div>
 
+      {/* Operations KPI Strip (Meetings, Sessions, Tasks, Retention) */}
+      <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <button
+          type="button"
+          onClick={() => navigate('/meetings/')}
+          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left hover:border-purple-300 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="text-xs text-slate-500">Upcoming Meets</div>
+          <div className="mt-1 font-mono-tabular text-xl font-bold text-purple-600">{loading ? '—' : stats?.upcoming_meetings ?? 0}</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/meetings/')}
+          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="text-xs text-slate-500">Completed Meets</div>
+          <div className="mt-1 font-mono-tabular text-xl font-bold text-emerald-600">{loading ? '—' : stats?.completed_meetings ?? 0}</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/meetings/')}
+          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left hover:border-blue-300 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="text-xs text-slate-500">Live Sessions</div>
+          <div className="mt-1 font-mono-tabular text-xl font-bold text-blue-600">
+            {loading ? '—' : `${stats?.sessions_count ?? 0} (${formatDurationMinutes(stats?.sessions_total_minutes ?? 0)})`}
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/tasks/')}
+          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left hover:border-amber-300 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="text-xs text-slate-500">Pending Tasks</div>
+          <div className="mt-1 font-mono-tabular text-xl font-bold text-amber-600">
+            {loading ? '—' : stats?.pending_tasks ?? 0}
+            {(stats?.overdue_tasks ?? 0) > 0 && (
+              <span className="ml-1.5 text-xs font-semibold text-red-600">({stats?.overdue_tasks} overdue)</span>
+            )}
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/templates/')}
+          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left hover:border-red-300 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="text-xs text-slate-500">Retention Watch (OFF)</div>
+          <div className="mt-1 font-mono-tabular text-xl font-bold text-red-600">
+            {loading ? '—' : stats?.approaching_retention_count ?? 0}
+          </div>
+        </button>
+      </div>
+
       {/* Pipeline Status Strip */}
       <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
           Pipeline Breakdown by Status
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-10">
           {statusBreakdown.map((st) => (
-            <div key={st.label} className="border-r border-slate-100 pr-3 last:border-r-0 dark:border-slate-800">
-              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{st.label}</div>
+            <div key={st.label} className="border-r border-slate-100 pr-2 last:border-r-0 dark:border-slate-800">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{st.label}</div>
               <div className="mt-1 font-mono-tabular text-lg font-semibold text-slate-900 dark:text-white">
                 {loading ? '—' : st.value}
               </div>
@@ -462,6 +566,119 @@ export const DashboardPage: React.FC = () => {
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     {act.admin_name || 'Public Visitor'} · {formatDateTime(act.created_at)}
                   </p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Upcoming Meetings, Pending Tasks & Retention Watch */}
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Video className="h-4 w-4 text-purple-600" /> Upcoming Google Meets
+            </h2>
+            <button type="button" onClick={() => navigate('/meetings/')} className="text-xs font-medium text-[var(--crm-primary)] hover:underline">
+              View All
+            </button>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {(recent?.upcoming_meetings_list || []).length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">No upcoming meetings scheduled.</p>
+            ) : (
+              (recent?.upcoming_meetings_list || []).map((m) => (
+                <div key={m.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/enquiries/${m.enquiry_id}`)}
+                      className="font-semibold text-slate-900 hover:text-[var(--crm-primary)] dark:text-white truncate block"
+                    >
+                      {m.learner_name}
+                    </button>
+                    <p className="text-slate-500 truncate">{m.meeting_date} · {String(m.meeting_time || '').slice(0, 5)}</p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {m.meet_url && isSafeHttpUrl(m.meet_url) && (
+                      <a href={m.meet_url} target="_blank" rel="noopener noreferrer" className="rounded bg-purple-50 px-2 py-1 text-[11px] font-semibold text-purple-700">
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {!m.confirmed_at && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuickConfirmMeeting(m.id)}
+                        title="Confirm meeting"
+                        className="rounded p-1 text-emerald-600 hover:bg-emerald-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <CheckSquare className="h-4 w-4 text-emerald-600" /> Pending Tasks
+            </h2>
+            <button type="button" onClick={() => navigate('/tasks/')} className="text-xs font-medium text-[var(--crm-primary)] hover:underline">
+              View All
+            </button>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {(recent?.pending_tasks_list || []).length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">No pending tasks or reminders.</p>
+            ) : (
+              (recent?.pending_tasks_list || []).map((t) => (
+                <div key={t.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 dark:text-white truncate">{t.title}</div>
+                    <p className="text-slate-500 truncate">Due {t.due_date} · {t.priority} {t.learner_name ? `· ${t.learner_name}` : ''}</p>
+                  </div>
+                  <button type="button" onClick={() => navigate('/tasks/')} className="text-[11px] font-semibold text-[var(--crm-primary)] shrink-0">
+                    Open
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 text-amber-600" /> Retention Watch (OFF)
+            </h2>
+            <button type="button" onClick={() => navigate('/templates/')} className="text-xs font-medium text-[var(--crm-primary)] hover:underline">
+              Review Queue
+            </button>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {(recent?.retention_watch_list || []).length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">All active prospects have Retention ON.</p>
+            ) : (
+              (recent?.retention_watch_list || []).map((r) => (
+                <div key={r.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/enquiries/${r.id}`)}
+                      className="font-semibold text-slate-900 hover:text-[var(--crm-primary)] dark:text-white truncate block"
+                    >
+                      {r.full_name}
+                    </button>
+                    <p className="text-slate-500 truncate">{r.status_name} · {r.mobile_number}</p>
+                  </div>
+                  <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-700 shrink-0 dark:bg-amber-950/40 dark:text-amber-300">
+                    {r.days_elapsed ?? 0}d off
+                  </span>
                 </div>
               ))
             )}

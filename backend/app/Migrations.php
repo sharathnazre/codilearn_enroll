@@ -377,6 +377,114 @@ final class Migrations
             }
         });
 
+        // Step 6: Additive Advanced CRM Features (Meetings, Sessions, Tasks, Templates, Communications, Attachments, Lost Reasons, Priority & Retention)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_15_0006_advanced_crm_features',
+            'Add meetings, sessions, tasks, templates, communication logs, attachments, lost reasons, priority, retention, and lead scoring',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_15_advanced_crm_features.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_15_advanced_crm_features.sql is missing.');
+                }
+
+                // 1. Create new tables via CREATE TABLE IF NOT EXISTS statements
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        // Handle ALTER TABLE blocks via cross-compatible INFORMATION_SCHEMA checks below
+                        if (stripos($stmtSql, 'ALTER TABLE') === 0) {
+                            continue;
+                        }
+                        $db->exec($stmtSql);
+                    }
+                }
+
+                // 2. Additive columns with cross-compatible INFORMATION_SCHEMA existence checks (MariaDB & MySQL 8)
+                $addColumnIfMissing = static function (string $table, string $column, string $definition) use ($db): void {
+                    $chk = $db->prepare(
+                        "SELECT COUNT(*) FROM information_schema.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+                    );
+                    $chk->execute([':t' => $table, ':c' => $column]);
+                    if ((int)$chk->fetchColumn() === 0) {
+                        $db->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+                    }
+                };
+
+                $addColumnIfMissing('crm_enquiries', 'priority', "ENUM('High','Medium','Low') NOT NULL DEFAULT 'Medium' AFTER `status_name`");
+                $addColumnIfMissing('crm_enquiries', 'lead_score', "SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER `priority`");
+                $addColumnIfMissing('crm_enquiries', 'retention_keep_active', "TINYINT(1) NOT NULL DEFAULT 1 AFTER `lead_score`");
+                $addColumnIfMissing('crm_enquiries', 'retention_off_at', "DATETIME NULL AFTER `retention_keep_active`");
+                $addColumnIfMissing('crm_enquiries', 'lost_reason_id', "INT UNSIGNED NULL AFTER `retention_off_at`");
+                $addColumnIfMissing('crm_enquiries', 'lost_reason_note', "VARCHAR(255) NULL AFTER `lost_reason_id`");
+                $addColumnIfMissing('crm_enquiries', 'next_followup_date', "DATE NULL AFTER `lost_reason_note`");
+                $addColumnIfMissing('crm_enquiries', 'next_followup_time', "TIME NULL AFTER `next_followup_date`");
+                $addColumnIfMissing('crm_enquiries', 'custom_fields_json', "LONGTEXT NULL AFTER `additional_message`");
+
+                $addColumnIfMissing('crm_courses', 'curriculum', "LONGTEXT NULL AFTER `short_description`");
+                $addColumnIfMissing('crm_courses', 'batch_dates', "VARCHAR(255) NULL AFTER `duration`");
+                $addColumnIfMissing('crm_courses', 'whatsapp_template', "TEXT NULL AFTER `fee_amount`");
+                $addColumnIfMissing('crm_courses', 'email_template', "TEXT NULL AFTER `whatsapp_template`");
+                $addColumnIfMissing('crm_courses', 'extra_links_json', "TEXT NULL AFTER `email_template`");
+
+                $addColumnIfMissing('crm_followups', 'priority', "ENUM('High','Medium','Low') NOT NULL DEFAULT 'Medium' AFTER `followup_type`");
+                $addColumnIfMissing('crm_followups', 'reminder_minutes_before', "SMALLINT UNSIGNED NOT NULL DEFAULT 10 AFTER `status`");
+                $addColumnIfMissing('crm_followups', 'missed_at', "DATETIME NULL AFTER `completed_at`");
+
+                // 3. Grant new module permissions to existing roles cleanly (INSERT IGNORE)
+                $roleIds = $db->query("SELECT slug, id FROM crm_roles")->fetchAll(PDO::FETCH_KEY_PAIR);
+                $permIds = $db->query("SELECT slug, id FROM crm_permissions")->fetchAll(PDO::FETCH_KEY_PAIR);
+                $grants = [
+                    'super_admin' => ['calendar.manage', 'meetings.manage', 'tasks.manage', 'templates.manage'],
+                    'admin' => ['calendar.manage', 'meetings.manage', 'tasks.manage', 'templates.manage'],
+                    'counsellor' => ['calendar.manage', 'meetings.manage', 'tasks.manage'],
+                ];
+                $rpStmt = $db->prepare("INSERT IGNORE INTO crm_role_permissions (role_id, permission_id) VALUES (:rid, :pid)");
+                foreach ($grants as $rSlug => $pList) {
+                    if (!isset($roleIds[$rSlug])) {
+                        continue;
+                    }
+                    foreach ($pList as $pSlug) {
+                        if (isset($permIds[$pSlug])) {
+                            $rpStmt->execute([':rid' => (int)$roleIds[$rSlug], ':pid' => (int)$permIds[$pSlug]]);
+                        }
+                    }
+                }
+
+                // 4. Seed starter WhatsApp & Email message templates ONLY if table is empty
+                $tplCount = (int)$db->query("SELECT COUNT(*) FROM crm_message_templates")->fetchColumn();
+                if ($tplCount === 0) {
+                    $tplStmt = $db->prepare(
+                        "INSERT INTO crm_message_templates (channel, category, name, subject, body, is_active, sort_order)
+                         VALUES (:ch, :cat, :nm, :sub, :bd, 1, :ord)"
+                    );
+                    $seedTemplates = [
+                        ['WhatsApp', 'Course Info', 'Course Details & Fee Overview', null, "Hi {Learner Name},\n\nThank you for your interest in {Course Name}.\nDuration: {Duration}\nFee: {Course Fee}\nUpcoming Batch: {Batch Dates}\n\nLet us know a convenient time for a quick counselling call.", 1],
+                        ['WhatsApp', 'Follow-up', 'Friendly Follow-up Check-in', null, "Hi {Learner Name},\n\nFollowing up on your enquiry for {Course Name}. Do you have any questions about the curriculum, schedule, or fee options?", 2],
+                        ['WhatsApp', 'Meeting', 'Google Meet Counselling Link', null, "Hi {Learner Name},\n\nYour counselling session for {Course Name} is scheduled for {Date} at {Time}.\nJoin Google Meet: {Meeting Link}", 3],
+                        ['WhatsApp', 'Admission', 'Admission Confirmation', null, "Congratulations {Learner Name}! Your admission for {Course Name} is confirmed. Our team will share onboarding details shortly.", 4],
+                        ['WhatsApp', 'Payment', 'Fee Payment Reminder', null, "Hi {Learner Name},\n\nThis is a friendly reminder regarding the course fee for {Course Name} ({Course Fee}). Please reach out if you need payment assistance.", 5],
+                        ['Email', 'Course Info', 'Course Brochure & Fee Details', '{Course Name} — Course Curriculum, Batch Dates & Fee Details', "Dear {Learner Name},\n\nThank you for enquiring about {Course Name}.\n\nDuration: {Duration}\nTraining Mode: {Training Mode}\nCourse Fee: {Course Fee}\nUpcoming Batch: {Batch Dates}\n\nWarm regards,\nAdmissions Team", 6],
+                        ['Email', 'Meeting', 'Google Meet Counselling Invitation', 'Counselling Session Invitation — {Course Name}', "Dear {Learner Name},\n\nYour Google Meet counselling session for {Course Name} is confirmed for {Date} at {Time}.\n\nJoin Link: {Meeting Link}\n\nWarm regards,\nAdmissions Team", 7],
+                        ['Email', 'Admission', 'Admission Confirmation Email', 'Admission Confirmed — {Course Name}', "Dear {Learner Name},\n\nWelcome aboard! Your admission to {Course Name} has been confirmed.\n\nWarm regards,\nAdmissions Team", 8],
+                    ];
+                    foreach ($seedTemplates as [$ch, $cat, $nm, $sub, $bd, $ord]) {
+                        $tplStmt->execute([':ch' => $ch, ':cat' => $cat, ':nm' => $nm, ':sub' => $sub, ':bd' => $bd, ':ord' => $ord]);
+                    }
+                }
+            }
+        );
+
         return $report;
     }
 

@@ -32,10 +32,88 @@ if (count($rows) > 2000) {
 }
 
 $newStatus = EnquiryHelper::resolveStatusBySlug($pdo, 'new', 'New');
+$allStatuses = $pdo->query("SELECT id, name FROM crm_enquiry_statuses")->fetchAll();
+$statusMap = [];
+foreach ($allStatuses as $st) {
+    $statusMap[strtolower((string)$st['name'])] = ['status_id' => (int)$st['id'], 'status_name' => (string)$st['name']];
+}
+
+$dupCheck = $pdo->prepare("SELECT id, enquiry_code, full_name FROM crm_enquiries WHERE mobile_number = :mob AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");
+
+// Dry-run preview mode: validates every row & detects duplicates WITHOUT mutating the database
+if ($action === 'preview') {
+    $validCount = 0;
+    $duplicateCount = 0;
+    $invalidCount = 0;
+    $previewRows = [];
+    $errors = [];
+
+    foreach ($rows as $idx => $r) {
+        $rowNum = $idx + 2;
+        $fullName = Validator::cleanString($r['full_name'] ?? '', 150);
+        $mobile = Validator::normalizeIndianMobile(Validator::cleanString($r['mobile_number'] ?? '', 25));
+        $email = strtolower(Validator::cleanString($r['email'] ?? '', 160));
+        $rowErrors = [];
+        if (mb_strlen($fullName) < 2) {
+            $rowErrors[] = 'Full name required (min 2 chars)';
+        }
+        if (!Validator::isValidIndianMobile($mobile)) {
+            $rowErrors[] = 'Invalid 10-digit Indian mobile number';
+        }
+        if ($email !== '' && !Validator::isValidEmail($email)) {
+            $rowErrors[] = 'Invalid email format';
+        }
+
+        $dupMatch = null;
+        if (empty($rowErrors)) {
+            $dupCheck->execute([':mob' => $mobile]);
+            $dupMatch = $dupCheck->fetch() ?: null;
+        }
+
+        if (!empty($rowErrors)) {
+            $invalidCount++;
+            $errors[] = ['row' => $rowNum, 'name' => $fullName, 'mobile' => $mobile, 'error' => implode('; ', $rowErrors)];
+            $state = 'invalid';
+        } elseif ($dupMatch) {
+            $duplicateCount++;
+            $state = 'duplicate';
+        } else {
+            $validCount++;
+            $state = 'valid';
+        }
+
+        if (count($previewRows) < 25) {
+            $previewRows[] = [
+                'row' => $rowNum,
+                'full_name' => $fullName,
+                'mobile_number' => $mobile,
+                'email' => $email,
+                'status_name' => Validator::cleanString($r['status_name'] ?? 'New', 60),
+                'priority' => in_array($r['priority'] ?? 'Medium', ['High', 'Medium', 'Low'], true) ? (string)$r['priority'] : 'Medium',
+                'course_interests' => Validator::cleanString($r['course_interests'] ?? '', 200),
+                'state' => $state,
+                'existing_code' => $dupMatch ? (string)$dupMatch['enquiry_code'] : null,
+                'error' => !empty($rowErrors) ? implode('; ', $rowErrors) : null,
+            ];
+        }
+    }
+
+    Response::ok([
+        'dry_run' => true,
+        'total' => count($rows),
+        'valid_count' => $validCount,
+        'duplicate_count' => $duplicateCount,
+        'invalid_count' => $invalidCount,
+        'preview_rows' => $previewRows,
+        'errors' => $errors,
+    ]);
+}
+
 $imported = 0;
 $skipped = 0;
 $failed = 0;
 $errorDetails = [];
+$hasAdvCols = \App\SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'priority');
 
 $batchStmt = $pdo->prepare(
     "INSERT INTO crm_import_batches (filename, duplicate_strategy, total_rows, imported_by_admin_id)
@@ -54,8 +132,6 @@ $errStmt = $pdo->prepare(
      VALUES (:bid, :rn, :raw, :msg)"
 );
 
-$dupCheck = $pdo->prepare("SELECT id FROM crm_enquiries WHERE mobile_number = :mob AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");
-
 foreach ($rows as $idx => $r) {
     $rowNum = $idx + 2; // 1-indexed + header row
     $fullName = Validator::cleanString($r['full_name'] ?? '', 150);
@@ -65,6 +141,12 @@ foreach ($rows as $idx => $r) {
     $sourceName = Validator::cleanString($r['source_name'] ?? 'Other', 100) ?: 'Other';
     $coursesRaw = Validator::cleanString($r['course_interests'] ?? '', 500);
     $interests = array_values(array_filter(array_map('trim', explode(',', $coursesRaw))));
+    $priority = in_array($r['priority'] ?? 'Medium', ['High', 'Medium', 'Low'], true) ? (string)$r['priority'] : 'Medium';
+    $rowStatusKey = strtolower(Validator::cleanString($r['status_name'] ?? '', 80));
+    $resolvedStatus = $statusMap[$rowStatusKey] ?? $newStatus;
+    $followupDate = Validator::cleanString($r['followup_date'] ?? '', 20);
+    $followupTime = Validator::cleanString($r['followup_time'] ?? '', 12);
+    $noteText = Validator::cleanString($r['notes'] ?? '', 2000);
 
     if (mb_strlen($fullName) < 2) {
         $failed++;
@@ -89,14 +171,15 @@ foreach ($rows as $idx => $r) {
     }
 
     $dupCheck->execute([':mob' => $mobile]);
-    $existingId = $dupCheck->fetchColumn();
+    $dupRow = $dupCheck->fetch();
+    $existingId = $dupRow ? (int)$dupRow['id'] : 0;
 
-    if ($existingId && $duplicateStrategy === 'skip') {
+    if ($existingId > 0 && $duplicateStrategy === 'skip') {
         $skipped++;
         continue;
     }
 
-    if ($existingId && $duplicateStrategy === 'update') {
+    if ($existingId > 0 && $duplicateStrategy === 'update') {
         $upd = $pdo->prepare(
             "UPDATE crm_enquiries SET full_name = :fn, email = COALESCE(:em, email), profile_type = :pt WHERE id = :id"
         );
@@ -104,11 +187,20 @@ foreach ($rows as $idx => $r) {
             ':fn' => $fullName,
             ':em' => $email !== '' ? $email : null,
             ':pt' => $profileType,
-            ':id' => (int)$existingId,
+            ':id' => $existingId,
         ]);
-        if (!empty($interests)) {
-            EnquiryHelper::syncInterests($pdo, (int)$existingId, $interests);
+        if ($hasAdvCols) {
+            $pdo->prepare("UPDATE crm_enquiries SET priority = :prio WHERE id = :id")
+                ->execute([':prio' => $priority, ':id' => $existingId]);
         }
+        if (!empty($interests)) {
+            EnquiryHelper::syncInterests($pdo, $existingId, $interests);
+        }
+        if ($noteText !== '') {
+            $pdo->prepare("INSERT INTO crm_enquiry_notes (enquiry_id, admin_id, note) VALUES (:eid, :aid, :n)")
+                ->execute([':eid' => $existingId, ':aid' => (int)$user['id'], ':n' => $noteText]);
+        }
+        \App\SchemaCompat::computeLeadScore($pdo, $existingId);
         $imported++;
         continue;
     }
@@ -139,14 +231,43 @@ foreach ($rows as $idx => $r) {
         ':msg' => Validator::cleanString($r['additional_message'] ?? '', 1500) ?: null,
         ':sid' => $source['source_id'],
         ':sname' => $source['source_name'],
-        ':stid' => $newStatus['status_id'],
-        ':stname' => $newStatus['status_name'],
+        ':stid' => $resolvedStatus['status_id'],
+        ':stname' => $resolvedStatus['status_name'],
         ':aid' => (int)$user['id'],
     ]);
     $newEnqId = (int)$pdo->lastInsertId();
+
+    if ($hasAdvCols) {
+        $pdo->prepare(
+            "UPDATE crm_enquiries SET priority = :prio, next_followup_date = :nfd, next_followup_time = :nft WHERE id = :id"
+        )->execute([
+            ':prio' => $priority,
+            ':nfd' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $followupDate) ? $followupDate : null,
+            ':nft' => preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $followupTime) ? $followupTime : null,
+            ':id' => $newEnqId,
+        ]);
+    }
     if (!empty($interests)) {
         EnquiryHelper::syncInterests($pdo, $newEnqId, $interests);
     }
+    if ($noteText !== '') {
+        $pdo->prepare("INSERT INTO crm_enquiry_notes (enquiry_id, admin_id, note) VALUES (:eid, :aid, :n)")
+            ->execute([':eid' => $newEnqId, ':aid' => (int)$user['id'], ':n' => $noteText]);
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $followupDate)) {
+        $fuTimeNorm = preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $followupTime) ? $followupTime : '10:00:00';
+        $pdo->prepare(
+            "INSERT INTO crm_followups (enquiry_id, counsellor_admin_id, scheduled_date, scheduled_time, followup_type, notes, status)
+             VALUES (:eid, :cid, :sd, :st, 'Call', :n, 'Pending')"
+        )->execute([
+            ':eid' => $newEnqId,
+            ':cid' => (int)$user['id'],
+            ':sd' => $followupDate,
+            ':st' => $fuTimeNorm,
+            ':n' => $noteText !== '' ? $noteText : 'Imported follow-up',
+        ]);
+    }
+    \App\SchemaCompat::computeLeadScore($pdo, $newEnqId);
     $imported++;
 }
 
@@ -159,7 +280,7 @@ Auth::logActivity(
     null,
     (int)$user['id'],
     'csv_imported',
-    "Imported CSV ({$filename}): {$imported} imported, {$skipped} skipped, {$failed} failed"
+    "Imported file ({$filename}): {$imported} imported, {$skipped} skipped, {$failed} failed"
 );
 
 Response::ok([
@@ -169,4 +290,4 @@ Response::ok([
     'skipped' => $skipped,
     'failed' => $failed,
     'errors' => $errorDetails,
-], "CSV import finished: {$imported} imported, {$skipped} skipped, {$failed} failed.");
+], "Import finished: {$imported} imported, {$skipped} skipped, {$failed} failed.");

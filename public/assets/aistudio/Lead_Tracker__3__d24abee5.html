@@ -1,0 +1,641 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Lead Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f3f5f9;--card:#fff;--tx:#1b2233;--mu:#6c768b;--bd:#e4e8f0;--sh:0 1px 3px rgba(20,30,60,.06);--p:#4263eb;--c:#f08c00;--s:#2f9e44;--l:#e03131}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12151c;--card:#1b202a;--tx:#e9ecf3;--mu:#98a2b8;--bd:#2c3341;--sh:none;--p:#748ffc;--c:#ffc078;--s:#69db7c;--l:#ff8787}}
+:root[data-theme="dark"]{--bg:#12151c;--card:#1b202a;--tx:#e9ecf3;--mu:#98a2b8;--bd:#2c3341;--sh:none;--p:#748ffc;--c:#ffc078;--s:#69db7c;--l:#ff8787}
+html{scroll-padding-top:env(safe-area-inset-top,0px);background:var(--bg)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1050px;margin:0 auto;padding:16px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:21px;margin:0;font-weight:700}.tb{display:flex;gap:6px;flex-wrap:wrap}
+button,input,select,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 12px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--p)}button{cursor:pointer;transition:.15s}button:hover{border-color:var(--p)}
+button.pr{background:var(--p);color:#fff;border-color:var(--p);font-weight:600}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
+.tab{text-align:left;padding:12px 14px;border-radius:14px;box-shadow:var(--sh);border:2px solid transparent}.tab b{font-size:24px;display:block;line-height:1.1}.tab span{font-size:12px;color:var(--mu);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.tab[data-s=Prospect] b{color:var(--p)}.tab[data-s=Callback] b{color:var(--c)}.tab[data-s=Sold] b{color:var(--s)}.tab[data-s=Lost] b{color:var(--l)}
+.tab.on[data-s=Prospect]{border-color:var(--p)}.tab.on[data-s=Callback]{border-color:var(--c)}.tab.on[data-s=Sold]{border-color:var(--s)}.tab.on[data-s=Lost]{border-color:var(--l)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.bar input[type=search]{flex:1;min-width:200px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.chip{border-radius:20px;padding:4px 13px;font-size:13px}.chip.on{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--p);border-radius:14px;padding:12px 14px;margin-bottom:8px;box-shadow:var(--sh)}
+.row.Callback{border-left-color:var(--c)}.row.Sold{border-left-color:var(--s)}.row.Lost{border-left-color:var(--l)}
+.av{width:38px;height:38px;border-radius:50%;background:var(--bd);display:grid;place-items:center;font-weight:700;color:var(--mu)}
+.mn{flex:1 1 170px;min-width:0}.nm{cursor:pointer;font-size:15px}.nm:hover{color:var(--p)}.sub{color:var(--mu);font-size:13px}
+.fu{font-size:13px;font-weight:500;white-space:nowrap}.fu.od{color:var(--l);font-weight:700}
+.tag{padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600;border:1px solid currentColor;white-space:nowrap}.High{color:var(--s)}.Medium{color:var(--c)}.Low{color:var(--l)}
+.ln{flex:2 1 200px;color:var(--mu);font-size:13px;min-width:0}
+.act{display:flex;gap:5px;flex-wrap:wrap}.act button,.act a{padding:4px 10px;font-size:12.5px;text-decoration:none;color:var(--tx);border:1px solid var(--bd);border-radius:8px;background:var(--card)}
+.act .wa{background:#25d366;border-color:#25d366;color:#fff;font-weight:600}
+.empty{padding:36px;text-align:center;color:var(--mu);background:var(--card);border:1px dashed var(--bd);border-radius:14px}
+.ov{position:fixed;inset:0;background:rgba(10,15,30,.55);display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:max(20px,env(safe-area-inset-top,0px)) 10px 20px;z-index:9}.ov.on{display:flex}
+.md{background:var(--card);border-radius:16px;padding:18px;width:100%;max-width:560px}.md h3{margin:0 0 4px}
+.md label{display:block;font-size:12px;color:var(--mu);margin:10px 0 3px;font-weight:600}.md input,.md select,.md textarea{width:100%}.g2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.nb{background:var(--bg);border-radius:12px;padding:12px;margin-top:14px}.nb h4{margin:0 0 6px;font-size:13px}
+.note{display:flex;gap:6px;justify-content:space-between;border-left:3px solid var(--p);background:var(--card);border-radius:6px;padding:5px 8px;margin:6px 0;font-size:13px}.note small{color:var(--mu);display:block}.note button{padding:0 6px;border:0;background:none}
+.ft{display:flex;justify-content:space-between;gap:6px;margin-top:14px;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:9px 16px;border-radius:20px;display:none;z-index:20}
+.hint{font-size:12px;color:var(--mu);margin-top:12px;text-align:center}
+@media(max-width:700px){.tabs{grid-template-columns:repeat(3,1fr)}}
+.note.auto{border-left-color:var(--mu);background:transparent;color:var(--mu);font-style:italic}.fchip{display:inline-flex;gap:4px;align-items:center;background:var(--bg);border-radius:8px;padding:2px 8px;margin:0 6px 6px 0;font-size:12.5px}.fchip button{border:0;background:none;padding:0 2px}
+.rem{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:var(--card);border:1px solid var(--l);border-radius:12px;padding:10px 14px;margin-bottom:12px}
+.tab[data-s=Overdue] b{color:var(--l)}.tab.on[data-s=Overdue]{border-color:var(--l)}.tab.alert{background:rgba(224,49,49,.13)}.row.Over{border-left-color:var(--l)}
+.pg{padding:2px 9px;border-radius:12px;font-size:12px;font-weight:600;color:#fff;margin-left:6px;white-space:nowrap}
+
+/* ---- professional theme ---- */
+:root{--bg:#f5f6f8;--card:#fff;--tx:#1f2933;--mu:#667085;--bd:#e2e5ea;--sh:none;--p:#2f5bd0;--c:#a8661a;--s:#2f7d55;--l:#b83232;--o:#b45a1f;--hv:#f0f2f6}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171c;--card:#1b1f26;--tx:#e6e8ec;--mu:#9aa3b2;--bd:#2b313b;--p:#7c9cf0;--c:#e0a84a;--s:#5fc08a;--l:#f08a8a;--o:#f0a070;--hv:#232933}}
+:root[data-theme="dark"]{--bg:#14171c;--card:#1b1f26;--tx:#e6e8ec;--mu:#9aa3b2;--bd:#2b313b;--p:#7c9cf0;--c:#e0a84a;--s:#5fc08a;--l:#f08a8a;--o:#f0a070;--hv:#232933}
+body{background:var(--bg);font-size:14px}
+h1{background:none;-webkit-text-fill-color:currentColor;color:var(--tx);font-size:20px;font-weight:600;margin:0}
+h3{margin:0 0 8px;font-size:15px;font-weight:600}h3 small{color:var(--mu);font-weight:500;margin-left:6px}h4{margin:16px 0 6px;font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.04em}
+button,input,select,textarea{border-radius:8px;padding:7px 11px}
+button{font-weight:500;background:var(--card)}button:hover{background:var(--hv);border-color:var(--bd)}button:disabled{opacity:.45;cursor:default}
+button.pr{background:var(--p);color:#fff;border:1px solid var(--p)}button.pr:hover{background:var(--p);filter:brightness(1.1)}
+.app{display:flex;min-height:100vh}
+.side{width:224px;flex:none;background:var(--card);border-right:1px solid var(--bd);padding:18px 10px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{font-weight:700;font-size:15px;padding:4px 10px 16px;letter-spacing:.01em}
+#nav{display:flex;flex-direction:column;gap:2px}
+#nav button{display:flex;align-items:center;gap:10px;border:0;background:none;text-align:left;padding:9px 10px;border-radius:8px;color:var(--mu);width:100%}
+#nav button:hover{background:var(--hv);color:var(--tx)}#nav button.on{background:color-mix(in srgb,var(--p) 11%,transparent);color:var(--p);font-weight:600}
+#nav em{margin-left:auto;font-style:normal;background:var(--l);color:#fff;border-radius:10px;padding:0 7px;font-size:11px;font-weight:600}#nav em:empty{display:none}
+.main{flex:1;min-width:0;padding:20px 26px 40px;max-width:1240px}
+.top{margin-bottom:16px}
+.view{display:none}
+@media(max-width:820px){.app{display:block}.side{width:auto;height:auto;position:static;border-right:0;border-bottom:1px solid var(--bd);padding:8px}.brand{display:none}#nav{flex-direction:row;overflow-x:auto}#nav button{width:auto;white-space:nowrap;padding:8px 11px}.main{padding:14px 12px 40px}}
+.tabs{gap:8px}
+.tab{background:var(--card);border:1px solid var(--bd);box-shadow:none;border-radius:10px;padding:10px 12px}
+.tab b{font-size:21px;font-weight:600;color:var(--tx)!important}.tab span{font-weight:500}
+.tab.on[data-s]{border-color:var(--p);background:color-mix(in srgb,var(--p) 7%,var(--card))}.tab.alert{background:var(--card)}.tab.alert b{color:var(--l)!important}
+.row{border-radius:10px;box-shadow:none;border-left-width:3px}
+.av{color:#fff;box-shadow:none;font-size:15px}
+.pg{font-weight:500;border-radius:6px;font-size:11.5px}
+.tag{border-radius:6px;font-weight:500}
+.act .wa{background:var(--card);color:var(--s);border-color:var(--s);box-shadow:none}
+.act button,.act a{border-radius:7px}
+.act a:hover,.act button:hover{background:var(--hv)}
+.chip{border-radius:16px}.chip.on{background:var(--tx);color:var(--bg)}
+.rem{background:var(--card);border:1px solid var(--bd);border-left:3px solid var(--o);border-radius:10px}
+.rem.soon{border-left-color:var(--p)}.rem.run{border-left-color:var(--s)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.pad{padding:6px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stat{text-align:left;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px 14px;display:block}
+button.stat{cursor:pointer}button.stat:hover{border-color:var(--p);background:var(--card)}
+.stat b{display:block;font-size:24px;font-weight:600;line-height:1.15}.stat span{color:var(--mu);font-size:12.5px;font-weight:500}
+.stat.bad b{color:var(--l)}.stat.warn b{color:var(--o)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}@media(max-width:900px){.two{grid-template-columns:1fr}}
+.rr{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--bd)}.rr.near{background:color-mix(in srgb,var(--o) 8%,transparent);margin:0 -8px;padding:8px}
+.wide{width:100%;margin-top:8px}
+.sw{position:relative;display:inline-block;width:38px;height:22px;flex:none;cursor:pointer}.sw input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;background:#b8bfca;border-radius:12px;transition:background .15s}.sw i:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.sw input:checked+i{background:var(--s)}.sw input:checked+i:after{left:19px}
+.ret{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--mu);white-space:nowrap}.ret.near small{color:var(--o);font-weight:600}
+.st{display:inline-block;padding:1px 8px;border-radius:6px;font-size:11.5px;font-weight:600;background:var(--hv);color:var(--mu)}
+.st.bad{background:color-mix(in srgb,var(--l) 13%,transparent);color:var(--l)}.st.warn{background:color-mix(in srgb,var(--o) 14%,transparent);color:var(--o)}.st.ok{background:color-mix(in srgb,var(--s) 14%,transparent);color:var(--s)}.st.info{background:color-mix(in srgb,var(--p) 12%,transparent);color:var(--p)}
+.ev{display:block;width:100%;text-align:left;margin:0 0 6px;padding:7px 9px;border-radius:8px;border-left:3px solid var(--p);font-size:13px;line-height:1.35}
+.ev.meet{border-left-color:var(--s)}.ev.task{border-left-color:var(--c)}.ev small{display:block;color:var(--mu);font-size:11.5px;margin-top:2px}.ev.mini{padding:2px 6px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.cbar .sp{flex:1}.cbar h3{margin:0;min-width:180px;text-align:center}
+.cbar button.on{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}.wd{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px;min-height:140px}.wd.tod{border-color:var(--p)}.wh{font-weight:600;font-size:12.5px;margin-bottom:6px;cursor:pointer;color:var(--mu)}
+@media(max-width:900px){.wk{grid-template-columns:1fr}}
+.mo{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.mh{font-size:12px;color:var(--mu);font-weight:600;text-align:center;padding:4px}
+.mc{background:var(--card);border:1px solid var(--bd);border-radius:8px;min-height:96px;padding:4px;overflow:hidden}.mc.off{opacity:.5}.mc.tod{border-color:var(--p)}.mc .md{font-size:12px;font-weight:600;cursor:pointer;display:block;margin-bottom:3px}.mc small{color:var(--mu);cursor:pointer;font-size:11px}
+.mc .ev.mini{margin-bottom:2px}
+.tw{overflow-x:auto}.tb2{width:100%;border-collapse:collapse;font-size:13px}.tb2 th{text-align:left;color:var(--mu);font-size:12px;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--bd);white-space:nowrap}.tb2 td{padding:9px 10px;border-bottom:1px solid var(--bd);vertical-align:middle}.tb2 tbody tr[data-ev]{cursor:pointer}.tb2 tbody tr:hover{background:var(--hv)}
+.slots{display:flex;gap:6px;flex-wrap:wrap}.slot{background:color-mix(in srgb,var(--s) 11%,transparent);color:var(--s);border-radius:6px;padding:3px 10px;font-weight:600;font-size:12.5px}
+.trk .g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0 12px}.trk label{display:block;font-size:12px;color:var(--mu);margin:10px 0 3px;font-weight:600}.trk input,.trk select,.trk textarea{width:100%}
+.tp{display:flex;gap:4px}.tp select{flex:1;padding-left:6px;padding-right:2px}
+.big{font-size:16px;font-weight:600;padding:7px 0}
+details.card summary{cursor:pointer}.hl{padding:6px 0;border-top:1px solid var(--bd);margin-top:6px}
+.tpc{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin-top:8px;background:var(--card)}.tpc[draggable]:active{opacity:.6}
+.tph{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.tph .act{margin-left:auto}.grip{cursor:grab;color:var(--mu);font-size:16px}
+.tpc pre{white-space:pre-wrap;word-break:break-word;margin:8px 0 0;font:inherit;color:var(--mu);font-size:13px;max-height:140px;overflow:auto}
+.tl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.tl input{flex:1;min-width:220px}
+.bars{display:flex;gap:8px;align-items:flex-end;height:150px;padding-top:18px}.br{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;position:relative}.br i{display:block;width:70%;background:var(--p);border-radius:4px 4px 0 0;min-height:2px}.br b{font-size:12px;margin-bottom:2px}.br span{font-size:11px;color:var(--mu);margin-top:4px;white-space:nowrap}
+.r2{display:flex;gap:6px}.r2 input{flex:1}.acts2{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0}.chk input{width:auto}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mu);margin-right:6px}
+.md .chips{margin:6px 0}
+.toast{animation:none}
+#ov3{z-index:12}
+#pk{position:fixed;display:none;z-index:40;background:var(--card);border:1px solid var(--bd);border-radius:10px;max-height:240px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+#pk div{padding:10px 12px;cursor:pointer;display:flex;gap:8px;align-items:center}#pk div:hover{background:var(--hv)}#pk span{color:var(--mu);font-size:12px}#pk .none{color:var(--mu);cursor:default}
+.lb{display:block;font-size:12px;color:var(--mu);margin:10px 0 3px;font-weight:600}#v-set textarea,#v-set input[type=text],#v-set #mlnk{width:100%}
+
+.dd{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--mu);flex:none;vertical-align:middle}.dd.Prospect{background:#2f9e5a}.dd.Callback{background:#d63b3b}.dd.Sold{background:var(--p)}
+.lg{font-size:12px;color:var(--mu);font-weight:500;margin-left:8px;white-space:nowrap}.lg .dd{margin-left:6px;margin-right:4px}
+.sc{border-top:1px solid var(--bd);padding:10px 0}.sc:first-of-type{border-top:0}.sh{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.sh .sub{margin-left:auto}
+.hl{display:flex;align-items:center;gap:6px;padding:4px 0 4px 16px;border-top:0;margin:0;font-size:13px;color:var(--mu)}.hl b{color:var(--tx)}
+button.xs{padding:0 7px;font-size:12px;border-radius:6px;margin-left:auto}
+.xr{display:flex;gap:6px;align-items:flex-start;margin-top:6px}.xr textarea{flex:1}
+</style></head><body><div class="app">
+<aside class="side"><div class="brand">Lead Tracker</div><nav id="nav"></nav></aside>
+<main class="main">
+<header class="top"><h1 id="vt">Dashboard</h1><div class="tb"><button id="qm">Schedule meeting</button><button id="al">Alerts: OFF</button><button class="pr" id="add">+ New lead</button></div></header>
+<input type="file" id="fu" multiple hidden><input type="file" id="fi" accept=".xlsx,.xls,.csv" hidden>
+<datalist id="ldl"></datalist><datalist id="catdl"></datalist>
+<div id="soon"></div><div id="rem"></div>
+
+<section class="view" id="v-dash"></section>
+
+<section class="view" id="v-leads"><div class="tabs" id="tabs"></div>
+<div class="bar"><input type="search" id="q" placeholder="Search name, phone, notes (searches all sections)…"><input type="date" id="fd" title="Follow-up date"><button id="cd">✕ date</button>
+<select id="fc"><option value="">All courses</option></select><select id="fp"><option value="">All priority</option><option>High</option><option>Medium</option><option>Low</option></select></div>
+<div class="chips" id="chips"></div><div id="list"></div><div class="hint" id="sn"></div></section>
+
+<section class="view" id="v-cal"><div class="cbar"><button data-cn="-1">‹</button><button data-cn="0">Today</button><button data-cn="1">›</button><h3 id="caltitle"></h3><span class="sp"></span>
+<button data-cv="day">Day</button><button data-cv="week">Week</button><button data-cv="month">Month</button><button id="cmeet">Schedule meeting</button><button id="ctask">+ Task / reminder</button></div><div id="calbody"></div></section>
+
+<section class="view" id="v-meet"><div class="stats" id="mstats"></div><div id="trkrun"></div>
+<div class="card"><h3>Learners with sessions</h3><div class="tl"><input id="tl" type="search" placeholder="Search a learner"></div><div id="msess"></div></div>
+<h4>Scheduled Google Meets</h4><div class="card" id="mup"></div></section>
+
+<section class="view" id="v-rep"></section>
+
+<section class="view" id="v-set">
+<div class="card"><h3>Reminders</h3><label class="chk"><input type="checkbox" id="r10"> Remind me 15 minutes before Google Meets, and 10 minutes before follow-ups and tasks</label>
+<div class="sub">Browser notifications: <b id="bns"></b> <button id="bn">Enable</button></div>
+<p class="sub">Reminders and the 15-day auto-Lost check run while this page is open in a browser tab. For alerts when it is closed, export to your phone calendar: every item carries a 10-minute alarm.</p><button id="ics">Export to phone calendar (.ics)</button></div>
+<div class="card"><h3>Google Meet message</h3><p class="sub">Sent to the learner when you press “Confirm &amp; send link” on a meeting. Placeholders: {Learner Name}, {Meeting Link}, {Date}, {Time}, {Course Name}.</p><label class="lb">Message</label><textarea id="mmsg" rows="4"></textarea><label class="lb">Default Meet link — used for every new meeting</label><input id="mlnk" placeholder="https://meet.google.com/abc-defg-hij"><div class="acts2"><button class="pr" id="mmsv">Save</button><button id="mlnew">Create a Meet link</button></div><p class="sub">Create one link here and paste it above: every meeting will use it automatically, so you never copy links by hand. Anyone with the link can join, so use a fresh one for each batch if you prefer.</p></div>
+<div class="card"><h3>Google account</h3><p><span class="dot"></span><b>Not connected</b></p><p class="sub">Meetings are scheduled through Google Calendar and Google Meet in your own browser: the tracker opens a ready-filled event with the learner's email and you press Save there, which sends Google's official invite. Fully automatic invites and two-way calendar sync need the server version (planned next).</p></div>
+<div class="card"><h3>Data &amp; messages</h3><div class="tb"><button id="set">Course &amp; WhatsApp details</button><button id="imp">Import Excel</button><button id="exp">Export Excel</button><button id="runlost">Run auto-Lost check now</button></div>
+<p class="sub">Retention rules: a Prospect switched OFF moves to Lost after 15 days; a Call back lead with no update for 5 days moves to Lost. Dates use India time (Asia/Kolkata).</p></div></section>
+</main></div>
+<div class="ov" id="ov3"><div class="md" id="dg"></div></div>
+
+<div class="ov" id="ov"><div class="md"><h3 id="mt">Lead</h3><div class="sub" id="mi"></div>
+<label>Name</label><input id="n"><label>Email</label><input id="mail" type="email" placeholder="learner@email.com"><div class="g2"><div><label>Phone</label><input id="ph" inputmode="tel"></div><div><label>Course</label><select id="co"></select></div>
+<div><label>Follow-up date</label><input type="date" id="dt"></div><div><label>Time</label><div style="display:flex;gap:4px"><select id="tH"></select><select id="tM"></select><select id="tP"><option>AM</option><option>PM</option></select></div></div>
+<div><label>Priority</label><select id="pri"><option>High</option><option selected>Medium</option><option>Low</option></select></div>
+<div><label>Section</label><select id="st"><option value="Prospect">Prospect</option><option value="Callback">Call back</option><option value="Sold">Sold</option><option value="Lost">Lost</option></select></div></div>
+<button id="msh" style="width:100%;margin-top:12px;background:#25d366;border-color:#25d366;color:#fff;font-weight:600">📤 Share details through WhatsApp</button><button id="mml" style="width:100%;margin-top:6px;font-weight:600">✉ Share details through Email</button><div class="nb" id="msec"></div>
+<div class="nb"><h4>📝 Notes &amp; activity</h4><textarea id="nl" rows="2" placeholder="Write a note (dated automatically)…"></textarea>
+<div style="display:flex;gap:6px;margin-top:6px"><button id="na" class="pr">Add note</button><button id="nc" style="display:none">Cancel edit</button></div><div id="logs"></div></div>
+<div class="ft"><button id="del">🗑 Delete lead</button><div style="display:flex;gap:6px"><button class="pr" id="cx">Done</button></div></div></div></div>
+
+<div class="ov" id="ov2"><div class="md"><h3>Course details for WhatsApp</h3><p class="sub" style="margin:0 0 6px">Paste fee, curriculum and all details for each course. “Share” sends this text to the learner. Use <b>{name}</b> to insert the learner's name.</p><div id="cs"></div>
+<div style="display:flex;gap:6px;margin-top:10px"><input id="newc" placeholder="Add another course name"><button id="addc">Add</button></div>
+<div class="ft"><span></span><div style="display:flex;gap:6px"><button id="cx2">Cancel</button><button class="pr" id="sv2">Save</button></div></div></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);const ST=['Prospect','Callback','Overdue','Sold','Lost'],LB={Prospect:'Prospect',Callback:'Call back',Overdue:'Overdue',Sold:'Sold',Lost:'Lost'};
+let leads=[],settings={courses:{'DSC':'','Agentic AI':''},files:{},wa:'auto',me:''},col=null,ed=null,tab='Prospect',chip='All',delArm=false,clrArm=false,editIdx=-1,selMode=false,sel=new Set(),selArm=false,vis=[];
+const iso=d=>{const x=new Date(d);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+const istParts=(ms=Date.now())=>{const o={};new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(ms)).forEach(p=>o[p.type]=p.value);return o};
+const today=()=>{const p=istParts();return p.year+'-'+p.month+'-'+p.day},fmt=d=>d?new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short'}):'';
+const T=s=>{if(!s)return'';const[h,m]=s.split(':');return(+h%12||12)+(m==='00'?'':':'+m)+(+h>=12?' PM':' AM')};
+let anim=false;
+const nowI=()=>new Date().toISOString(),mk=txt=>({d:today(),t:nowI(),txt});
+const fmtI=s=>!s?'':s.length===10?fmt(s):new Date(s).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'numeric',minute:'2-digit',hour12:true}),fmtT=x=>x.t?fmtI(x.t):fmt(x.d);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
+const MAP={Open:'Prospect',Later:'Callback','Not interested':'Lost'};
+const norm=l=>({...l,stage:l.stage||MAP[l.outcome]||l.outcome||'Prospect',logs:l.logs||[]});
+const isOpen=l=>l.stage==='Prospect'||l.stage==='Callback';
+const hhmm=()=>{const p=istParts();return p.hour+':'+p.minute};
+const late=l=>{const m=(Date.now()-Date.parse(l.date+'T'+(l.time||'23:59')+':00+05:30'))/6e4;return m<60?Math.max(1,Math.floor(m))+'m late':m<1440?Math.floor(m/60)+'h late':Math.floor(m/1440)+'d late'};
+const inTab=(l,t)=>t==='Overdue'?over(l):l.stage===t;
+const dkey=l=>l.date+'|'+(l.time||'');
+const over=l=>isOpen(l)&&l.date&&l.handled!==dkey(l)&&(l.date<today()||(l.date===today()&&l.time&&l.time<hhmm()));
+function ingest(docs){leads=[];X.meets=[];X.tasks=[];X.tpls=[];docs.forEach(d=>{const sid=String(d.id),px=sid.slice(0,3);if(px==='_m_'||px==='_k_'||px==='_w_'){X[px==='_m_'?'meets':px==='_k_'?'tasks':'tpls'].push({...d,id:sid.slice(3)})}else if(d.id==='_settings'){if(d.courses)settings.courses=d.courses;settings.files=d.files||{};if(d.wa)settings.wa=d.wa;settings.me=d.me||'';settings.ext=!!d.ext;settings.greet=d.greet||'';settings.meetMsg=d.meetMsg||'';settings.meetLink=d.meetLink||'';settings.extras=d.extras||{}}else if(!String(d.id).startsWith('_f_'))leads.push(norm(d))});render();warm();setTimeout(autoLost,0)}
+const lsSave=()=>{try{localStorage.setItem('leads2',JSON.stringify({leads,settings,extra:X}))}catch(e){}};
+async function put(l){const i=leads.findIndex(x=>x.id===l.id),o=i<0?null:leads[i],n=nowI(),a=[];
+ if(!o){if(!l.created){a.push('Lead added');l={...l,created:n}}}else{if(o.stage!==l.stage){a.push('Moved: '+LB[o.stage]+' → '+LB[l.stage]);if(over(o))l={...l,handled:dkey(o)};if(l.stage==='Prospect')l={...l,keep:true,offAt:null}}if((o.keep!==false)!==(l.keep!==false))a.push(l.keep===false?'Retention OFF: auto-Lost in 15 days':'Retention ON: countdown cancelled');if((o.date||'')!==(l.date||'')||(o.time||'')!==(l.time||''))a.push('Follow-up: '+(l.date?fmt(l.date)+' '+T(l.time):'cleared'));if(o.priority!==l.priority)a.push('Priority: '+o.priority+' → '+l.priority);if((o.course||'')!==(l.course||''))a.push('Course: '+(l.course||'none'));if((o.phone||'')!==(l.phone||''))a.push('Phone updated')}
+ l={...l,upd:n,logs:[...l.logs,...a.map(txt=>({d:today(),t:n,txt,auto:1}))]};if(i<0)leads.push(l);else leads[i]=l;
+ if(col){try{await col.doc(l.id).set(l)}catch(e){toast('Save failed')}}else lsSave();render()}
+async function rm(ids){leads=leads.filter(x=>!ids.includes(x.id));if(col){for(const id of ids){try{await col.doc(id).delete()}catch(e){}}}else lsSave();render()}
+async function saveSet(){if(col){try{await col.doc('_settings').set({id:'_settings',courses:settings.courses,files:settings.files||{},wa:settings.wa||'auto',me:settings.me||'',ext:!!settings.ext,greet:settings.greet||'',meetMsg:settings.meetMsg||'',meetLink:settings.meetLink||'',extras:settings.extras||{}})}catch(e){toast('Save failed')}}else lsSave()}
+const waNum=p=>{let d=(p||'').replace(/\D/g,'').replace(/^0+/,'');return d.length===10?'91'+d:d};
+function match(l){const q=$('q').value.toLowerCase().trim(),t=today();
+ if(q){if(!(l.name+' '+l.phone+' '+(l.email||'')+' '+l.logs.map(x=>x.txt).join(' ')).toLowerCase().includes(q))return false}else if(!inTab(l,tab))return false;
+ if($('fd').value&&l.date!==$('fd').value)return false;if($('fc').value&&l.course!==$('fc').value)return false;if($('fp').value&&l.priority!==$('fp').value)return false;
+ if(!q){if(tab==='Overdue'){if(chip==='Prospect'||chip==='Callback')return l.stage===chip}else if(isOpen(l)){if(chip==='Overdue')return over(l);if(chip==='Today')return l.date===t;if(chip==='Upcoming')return l.date>t;if(chip==='No date')return !l.date}}return true}
+const PAL=['#4c63b6','#2f7f8a','#b0552e','#3f7d4e','#9b3d63'];
+const pcol=c=>{const i=Object.keys(settings.courses).indexOf(c);return !c||i<0?'#868e96':PAL[i%5]};
+const pg=c=>c?` <span class="pg" style="background:${pcol(c)}">${esc(c)}</span>`:''
+function courseOpts(sel){return Object.keys(settings.courses).map(c=>`<option${c===sel?' selected':''}>${esc(c)}</option>`).join('')}
+function render(){const A=anim;anim=false;renderRem();const t=today();
+ const cur=$('fc').value;$('fc').innerHTML='<option value="">All courses</option>'+courseOpts(cur);
+ $('tabs').innerHTML=ST.map(s=>{const n=leads.filter(l=>inTab(l,s)).length;return`<button class="tab${s===tab&&!$('q').value?' on':''}${s==='Overdue'&&n?' alert':''}" data-s="${s}"><b>${n}</b><span>${LB[s]}</span></button>`}).join('');
+ const cnt=k=>leads.filter(l=>inTab(l,tab)&&(k==='Overdue'?over(l):k==='Today'?l.date===t:k==='Upcoming'?l.date>t:k==='No date'?!l.date:l.stage===k)).length;
+ $('chips').innerHTML=(tab==='Overdue'||isOpen({stage:tab}))?(tab==='Overdue'?['All','Prospect','Callback']:['All','Overdue','Today','Upcoming','No date']).map(c=>`<button class="chip${c===chip?' on':''}" data-c="${c}">${c}${c!=='All'?' ('+cnt(c)+')':''}</button>`).join(''):(tab==='Lost'?`<button id="clr" style="color:var(--l);border-color:var(--l)">${clrArm?'Click again to delete ALL lost leads':'🗑 Clear all lost ('+leads.filter(l=>l.stage==='Lost').length+')'}</button>`:'')+`<button id="exs" class="chip" style="margin-left:auto">⬇ Download ${LB[tab]}</button>`;
+ const rows=leads.filter(match).sort((a,b)=>(a.date||'9')+(a.time||'')<(b.date||'9')+(b.time||'')?-1:1);
+ vis=rows.map(l=>l.id);[...sel].forEach(k=>{if(!vis.includes(k))sel.delete(k)});
+ $('chips').insertAdjacentHTML('beforeend',selMode?`<span class="selbar" style="display:flex;gap:6px;flex-basis:100%;align-items:center;flex-wrap:wrap;padding:6px 0"><button id="sa">${sel.size===vis.length&&vis.length?'☐ Unselect all':'☑ Select all ('+vis.length+')'}</button><button id="sd" style="color:var(--l);border-color:var(--l)"${sel.size?'':' disabled'}>${selArm?'Click again to delete '+sel.size+' lead'+(sel.size>1?'s':'')+' for good':'🗑 Delete selected ('+sel.size+')'}</button><button id="sx">✕ Cancel</button></span>`:(vis.length?`<button id="sm" class="chip">☑ Select</button>`:''));
+ $('list').innerHTML=rows.length?rows.map(l=>{const lg=[...l.logs].reverse().find(x=>!x.auto)||l.logs.slice(-1)[0],od=over(l),ph=waNum(l.phone),i=l.id;
+ const mv=(s,txt)=>`<button data-a="mv" data-s="${s}" data-i="${i}">${txt}</button>`;
+ const acts={Prospect:mv('Callback','↩ Call back')+mv('Sold','✔ Sold')+mv('Lost','✖ Lost'),Callback:mv('Prospect','→ Prospect')+mv('Sold','✔ Sold')+mv('Lost','✖ Lost'),Sold:mv('Prospect','↩ Reopen'),Lost:mv('Prospect','↩ Restore')+`<button data-a="rm" data-i="${i}">Delete</button>`}[l.stage];
+ return`<div class="row ${l.stage}${od?' Over':''}${A?' in':''}">${selMode?`<input type="checkbox" class="ck" data-a="pick" data-i="${i}"${sel.has(i)?' checked':''} style="width:20px;height:20px;margin-right:6px;flex:none;cursor:pointer;accent-color:var(--p)">`:''}<div class="av" style="background:${pcol(l.course)}">${esc((l.name||'?')[0].toUpperCase())}</div>
+ <div class="mn"><b class="nm" data-a="edit" data-i="${i}">${esc(l.name)}</b>${pg(l.course)}${$('q').value||tab==='Overdue'?` <span class="tag" style="color:var(--mu)">${LB[l.stage]}</span>`:''}<div class="sub">${esc(l.phone)}${l.email?' · '+esc(l.email):''}</div><div class="sub" style="font-size:11.5px">${l.created?'Added '+fmtI(l.created):''}${l.upd?' · Updated '+fmtI(l.upd):''}</div></div>
+ ${l.date?`<div class="fu${od?' od':''}">${fmt(l.date)} ${T(l.time)}${od?' ⚠ '+late(l):''}</div>`:''}<span class="tag ${l.priority}">${l.priority}</span>${l.stage==='Prospect'?retBadge(l):''}
+ <div class="ln">${lg?`<small>${fmtT(lg)}</small> ${esc(lg.txt)}`:''}</div>
+ <div class="act"><a href="tel:+${ph}">Call</a>${isOpen(l)&&l.date?`<a href="${gcal(l)}" target="_blank" rel="noopener" title="Add alert to Google Calendar">Calendar</a>`:''}<button class="wa" data-a="share" data-i="${i}">WhatsApp</button><button data-a="mail" data-i="${i}">Email</button>${isOpen(l)?`<button data-a="d1" data-i="${i}">+1d</button>`:''}${msBtn(l)}${acts}<button data-a="edit" data-i="${i}">Edit</button></div></div>`}).join(''):`<div class="empty">Nothing here${$('q').value?' for that search':' yet'}.</div>`;
+ $('sn').textContent=col?'✓ Auto-saved to your private cloud storage. Use Export Excel any time for an Excel copy.':'Saved in this browser only. Use Export Excel for backups.'}
+function share(l,fromForm){const c=fromForm?$('co').value:l.course,ph=waNum(fromForm?$('ph').value:l.phone),nm=fromForm?$('n').value:l.name,tx=(settings.courses[c]||'').trim();
+ if(!ph){toast('Add a phone number first');return false}if(!tx){toast('Add details for "'+(c||'a course')+'" in ⚙ Course details first');return false}
+ const first=(nm||'').split(' ')[0],body=tx.includes('{name}')?tx.replace(/\{name\}/g,first):'Hi '+first+',\n\n'+tx;
+ openWA(ph,body);return true}
+async function saveFile(name,data,mime){let d=null;try{d=await claude.use('downloads')}catch(e){}
+ if(d){try{await d.save({filename:name,data});return true}catch(e){return false}}
+ try{const u=URL.createObjectURL(new Blob([data],{type:mime||'application/octet-stream'})),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);return true}catch(e){return false}}
+const z2=n=>String(n).padStart(2,'0'),dfm=d=>d.getFullYear()+z2(d.getMonth()+1)+z2(d.getDate()),tfm=d=>dfm(d)+'T'+z2(d.getHours())+z2(d.getMinutes())+'00';
+function gcal(l){let dt;if(l.time){const a=new Date(l.date+'T'+l.time);dt=tfm(a)+'/'+tfm(new Date(+a+18e5))}else{const a=new Date(l.date+'T00:00');dt=dfm(a)+'/'+dfm(new Date(+a+864e5))}
+ return'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent('Follow-up: '+l.name+(l.course?' ('+l.course+')':''))+'&dates='+dt+'&details='+encodeURIComponent('Call '+l.phone)}
+async function icsExport(){const e=x=>String(x||'').replace(/[,;\\]/g,m=>'\\'+m),st=new Date().toISOString().replace(/[-:]|\.\d+/g,'');
+ const ev=leads.filter(l=>isOpen(l)&&l.date).map(l=>{const a=new Date(l.date+'T'+(l.time||'09:00'));return['BEGIN:VEVENT','UID:'+l.id+'@leadtracker','DTSTAMP:'+st,'DTSTART:'+tfm(a),'DTEND:'+tfm(new Date(+a+18e5)),'SUMMARY:'+e('Follow-up: '+l.name+(l.course?' ('+l.course+')':'')),'DESCRIPTION:'+e('Call '+l.phone),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Follow-up','TRIGGER:-PT10M','END:VALARM','END:VEVENT'].join('\r\n')});
+ if(!ev.length){toast('No follow-ups with dates');return}
+ const ok=await saveFile('followups.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//LeadTracker//EN',...ev,'END:VCALENDAR'].join('\r\n'),'text/calendar');toast(ok?'Open the file to add alerts to your calendar':'Download blocked in this view')}
+function remText(){const t=today(),o=leads.filter(over),d=leads.filter(l=>isOpen(l)&&l.date===t&&!over(l)),L=l=>`• ${l.name} (${l.phone}) ${l.course||''} — ${fmt(l.date)} ${T(l.time)} [${LB[l.stage]}]`;
+ return{o,d,txt:'⏰ Follow-up reminder\n\n'+(o.length?`🔴 Overdue (${o.length})\n${o.map(L).join('\n')}\n\n`:'')+(d.length?`🟡 Due today (${d.length})\n${d.map(L).join('\n')}`:'')}}
+function renderRem(){const r=remText();const FX=fixBox();document.title=(r.o.length?'('+r.o.length+') ':'')+'Lead Tracker';$('rem').innerHTML=r.o.length||r.d.length?`<div class="rem"><span>${r.o.length?`🔴 <b>${r.o.length} overdue</b>`:''}${r.o.length&&r.d.length?' · ':''}${r.d.length?`🟡 <b>${r.d.length} due today</b>`:''}</span><div class="act">${r.o.length?'<button id="rv">View overdue</button>':''}</div></div>`:'';$('rem').insertAdjacentHTML('beforeend',FX)}
+$('rem').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='fx'){if(!fixArm){fixArm=true;renderRem();return}fixArm=false;const bad=leads.filter(badJan);(async()=>{for(const l of bad)await put({...l,date:'',time:''});toast(bad.length+' dates removed')})();return}
+ if(b.id==='rv'){go('leads');tab='Overdue';chip='All';$('q').value='';render()}if(b.id==='ri')icsExport();if(b.id==='rw'){if(!/@/.test(settings.me||'')){toast('Add your email in ⚙ Course details first');openSet();return}openUrl('mailto:'+settings.me+'?subject='+encodeURIComponent('Follow-up list')+'&body='+encodeURIComponent(remText().txt),false)}};
+let fixArm=false;
+const badJan=l=>isOpen(l)&&/-01-01$/.test(l.date||'')&&!l.time&&l.date<today();
+function fixBox(){const b=leads.filter(badJan);return b.length?`<div class="rem" id="fixbox"><span>🧹 <b>${b.length} leads</b> have a follow-up of 1 January with no time. These came from an earlier import that gave empty dates a fake date.</span><div class="act"><button id="fx">${fixArm?'Click again to remove these dates':'Remove these dates'}</button></div></div>`:''}
+const lsg=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lss=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+function beep(){try{const c=new(window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=660;g.gain.setValueAtTime(0.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(0.04,c.currentTime+0.05);g.gain.exponentialRampToValueAtTime(0.0001,c.currentTime+0.5);o.connect(g);g.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close()},600)}catch(e){}}
+function checkDue(silent){if(lsg('lt_alerts')!=='1')return;let seen={};try{seen=JSON.parse(lsg('lt_seen')||'{}')}catch(e){}const k=l=>l.id+'|'+l.date+'|'+(l.time||''),fresh=leads.filter(l=>over(l)&&!seen[k(l)]);if(!fresh.length)return;fresh.forEach(l=>seen[k(l)]=1);lss('lt_seen',JSON.stringify(seen));if(silent)return;
+ beep();toast('📞 Call due: '+fresh.map(l=>l.name).join(', '));try{if(Notification.permission==='granted')new Notification('📞 Call due now',{body:fresh.map(l=>l.name+' '+l.phone).join('\n')})}catch(e){}}
+const updAl=()=>$('al').textContent='🔔 Alerts: '+(lsg('lt_alerts')==='1'?'ON':'OFF');
+$('al').onclick=async()=>{if(lsg('lt_alerts')==='1'){lss('lt_alerts','0');updAl();toast('Alerts off');return}try{await Notification.requestPermission()}catch(e){}lss('lt_alerts','1');checkDue(true);updAl();toast('Alerts on — keep this tab open (a sound plays when a call is due)')};
+updAl();setInterval(()=>render(),60000);setInterval(()=>checkDue(false),30000);
+const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const openUrl=(u,blank=true)=>{const a=document.createElement('a');a.href=u;if(blank){a.target='_blank';a.rel='noopener'}document.body.appendChild(a);a.click();a.remove()};
+const cap=n=>(n||'').split(' ')[0].replace(/^./,x=>x.toUpperCase());
+const greetFor=f=>{let g=(settings.greet||'Hey {name},').replace(/\{\s*\}/g,'{name}');if(!g.includes('{name}'))g=g.replace(/[,\s]+$/,'')+' {name},';g=g.replace(/\s*\{name\}/g,' {name}').trim();if(/\{name\}$/.test(g))g+=',';return g.replace(/\{name\}/g,f)};
+const msgFor=(c,nm)=>{const tx=courseText(c),f=cap(nm);return tx?(tx.includes('{name}')?tx.replace(/\{name\}/g,f):greetFor(f)+'\n\n'+tx):''};
+function mailArgs(l,fromForm){const c=fromForm?$('co').value:l.course,to=(fromForm?$('mail').value:(l.email||'')).trim(),body=msgFor(c,fromForm?$('n').value:l.name),fl=settings.files[c]||[];
+ if(!/^\S+@\S+\.\S+$/.test(to)){toast('Add a valid email for this learner first');return null}if(!body&&!fl.length){toast('Add details for "'+(c||'a course')+'" in ⚙ Course details first');return null}return{c,to,body,fl}}
+async function shareMail(l,fromForm){const a=mailArgs(l,fromForm);if(!a)return false;openUrl('mailto:'+a.to+'?subject='+encodeURIComponent((a.c||'Course')+' – course details')+'&body='+encodeURIComponent(a.body+'\n\nRegards'),false);
+ if(a.fl.length)toast('A mail link cannot attach files — the Google Sheet version emails files for real');return true}
+function openWA(ph,body,course,nm){const m=(!settings.wa||settings.wa==='auto')?(mobile?'app':'web'):settings.wa,q=encodeURIComponent(body||'');
+ const u=m==='biz'?`intent://send?phone=${ph}&text=${q}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end`:m==='app'?`whatsapp://send?phone=${ph}&text=${q}`:m==='web'?`https://web.whatsapp.com/send?phone=${ph}&text=${q}${course?'&ltc='+encodeURIComponent(course)+'&ltn='+encodeURIComponent(nm||''):''}`:`https://wa.me/${ph}?text=${q}`;
+ const a=document.createElement('a');a.href=u;a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove()}
+async function shareFiles(l,fromForm){const fl=settings.files[fromForm?$('co').value:l.course]||[];if(!fl.length)return false;toast('Preparing files…');let files;
+ try{files=await Promise.all(fl.map(async f=>fileCache[f.id]||new File([await getFile(f)],f.name,{type:f.type})))}catch(e){toast('Could not load the files');return false}
+ try{if(navigator.canShare&&navigator.canShare({files})){await navigator.share({files});return true}}catch(e){if(e&&e.name==='AbortError')return false}
+ for(const f of files)await saveFile(f.name,f,f.type);toast('Files saved — attach them in the WhatsApp chat using 📎');return true}
+function modalLog(txt){ed.logs=[...ed.logs,mk(txt)];renderLogs()}
+const fileCache={},warming={};
+function warm(){Object.values(settings.files||{}).flat().forEach(async f=>{if(fileCache[f.id]||warming[f.id])return;warming[f.id]=1;try{fileCache[f.id]=new File([await getFile(f)],f.name,{type:f.type})}catch(e){}warming[f.id]=0})}
+async function shareAll(l,fromForm){const c=fromForm?$('co').value:l.course,nm=fromForm?$('n').value:l.name,ph=waNum(fromForm?$('ph').value:l.phone),tx=courseText(c),fl=settings.files[c]||[],first=(nm||'').split(' ')[0];
+ if(!ph){toast('Add a phone number first');return false}if(!tx&&!fl.length){toast('Add details or files for "'+(c||'a course')+'" in ⚙ Course details first');return false}
+ const body=msgFor(c,nm)||('Hey '+cap(nm)+',');
+ if(fl.length&&navigator.canShare&&mobile){const files=fl.map(f=>fileCache[f.id]).filter(Boolean);
+  if(files.length===fl.length&&navigator.canShare({files})){try{await navigator.share({files,text:body});return true}catch(e){if(e&&e.name==='AbortError')return false}}}
+ if(tx||settings.ext)openWA(ph,body,c);if(!mobile&&!settings.ext&&fl.length)toast('To attach files on a laptop, install the WhatsApp Sender extension (see Course details)');if(mobile&&fl.length)await shareFiles(l,fromForm);return true}
+const logNote=(l,txt)=>put({...l,logs:[...l.logs,mk(txt)]});
+$('tH').innerHTML='<option value="">--</option>'+[...Array(12)].map((_,i)=>`<option>${i+1}</option>`).join('');
+$('tM').innerHTML=[...Array(12)].map((_,i)=>`<option>${String(i*5).padStart(2,'0')}</option>`).join('');
+const setTime=v=>{if(!v){$('tH').value='';$('tM').value='00';$('tP').value='PM';return}const[h,m]=v.split(':');if(![...$('tM').options].some(o=>o.value===m))$('tM').add(new Option(m,m));$('tH').value=String(+h%12||12);$('tM').value=m;$('tP').value=+h>=12?'PM':'AM'};
+const getTime=()=>{const h=$('tH').value;if(!h)return'';return String(+h%12+($('tP').value==='PM'?12:0)).padStart(2,'0')+':'+$('tM').value};
+function open_(id){const ex=leads.find(x=>x.id===id);ed=ex?{...ex}:{id:uid(),logs:[],stage:view==='leads'&&['Prospect','Callback','Sold','Lost'].includes(tab)?tab:'Prospect',priority:'Medium',date:today(),course:'Agentic AI' in settings.courses?'Agentic AI':Object.keys(settings.courses)[0]};editIdx=-1;delArm=false;$('del').textContent='🗑 Delete lead';$('del').style.visibility=ex?'visible':'hidden';
+ $('mt').textContent=ex?'Lead info':'New lead';$('mi').textContent=ex?'Added '+fmtI(ex.created)+' · Updated '+fmtI(ex.upd):'';$('co').innerHTML=(ex&&!ed.course?'<option value="">(no course)</option>':'')+courseOpts(ed.course);$('n').value=ed.name||'';$('ph').value=ed.phone||'';$('mail').value=ed.email||'';$('pri').value=ed.priority||'Medium';$('dt').value=ed.date||'';setTime(ed.time||'');$('st').value=ed.stage;
+ $('nl').value='';$('na').textContent='Add note';$('nc').style.display='none';renderLogs();renderMsec();snap=ex?formVals():null;if(ex)$('mi').innerHTML=$('mi').textContent+' · press Done to save';$('ov').classList.add('on');if(!ex)$('n').focus()}
+
+function renderLogs(){$('logs').innerHTML=ed.logs.map((x,i)=>x.auto?`<div class="note auto"><div><small>${fmtT(x)}</small>${esc(x.txt)}</div></div>`:`<div class="note"><div><small>${fmtT(x)}${x.edt?' · edited '+fmtI(x.edt):''}</small>${esc(x.txt)}</div><div><button data-n="e" data-i="${i}">✏️</button><button data-n="d" data-i="${i}">✕</button></div></div>`).reverse().join('')||'<small class="sub">No notes yet.</small>'}
+function setLogs(logs){ed={...ed,logs};renderLogs()}
+$('na').onclick=()=>{const v=$('nl').value.trim();if(!v)return;const logs=ed.logs.slice();if(editIdx>=0)logs[editIdx]={...logs[editIdx],txt:v,edt:nowI()};else logs.push(mk(v));
+ editIdx=-1;$('nl').value='';$('na').textContent='Add note';$('nc').style.display='none';setLogs(logs)};
+$('nc').onclick=()=>{editIdx=-1;$('nl').value='';$('na').textContent='Add note';$('nc').style.display='none'};
+$('logs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;if(b.dataset.n==='d')setLogs(ed.logs.filter((_,k)=>k!==i));else{editIdx=i;$('nl').value=ed.logs[i].txt;$('na').textContent='Update note';$('nc').style.display='';$('nl').focus()}};
+let snap=null;
+const refresh=()=>{const x=leads.find(l=>l.id===ed.id);if(x)ed={...x}};
+const formVals=()=>({name:$('n').value.trim(),phone:$('ph').value.trim(),email:$('mail').value.trim(),course:$('co').value,priority:$('pri').value,date:$('dt').value,time:getTime(),stage:$('st').value});
+function autosave(){const v=formVals();if(!v.name)return false;const ex=leads.find(x=>x.id===ed.id);
+ if(ex&&snap&&JSON.stringify(v)===JSON.stringify(snap)&&ed.logs.length===ex.logs.length)return true;
+ put({...ed,...v});refresh();snap=formVals();
+ $('mt').textContent='Lead info';$('del').style.visibility='visible';
+ $('mi').innerHTML='Added '+fmtI(ed.created)+' · Updated '+fmtI(ed.upd)+' · <span style="color:var(--s)">✓ Saved</span>';renderLogs();return true}
+function closeLead(){if(!$('ov').classList.contains('on'))return;const v=$('nl').value.trim();
+ if(v&&editIdx<0&&$('n').value.trim()){ed={...ed,logs:[...ed.logs,mk(v)]};$('nl').value=''}
+ autosave();$('ov').classList.remove('on')}
+$('ov').addEventListener('mousedown',e=>{if(e.target===$('ov'))$('ov').classList.remove('on')});
+$('msh').onclick=()=>shareAll(ed,true).then(ok=>ok&&modalLog('Shared '+$('co').value+' details'+((settings.files[$('co').value]||[]).length?' + files':'')+' on WhatsApp'));
+$('mml').onclick=()=>shareMail(ed,true).then(ok=>ok&&modalLog('Details emailed to '+$('mail').value.trim()));
+$('cx').onclick=closeLead;$('add').onclick=()=>open_();
+$('del').onclick=()=>{if(!delArm){delArm=true;$('del').textContent='Click again to confirm';return}rm([ed.id]);$('ov').classList.remove('on')};
+$('list').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;const l=leads.find(x=>x.id===b.dataset.i);if(!l)return;const a=b.dataset.a;if(a==='pick'){sel.has(l.id)?sel.delete(l.id):sel.add(l.id);selArm=false;render();return}if(a==='keep'){toggleKeep(l);return}if(a==='ms'){meetToggle(l);return}
+ if(a==='edit')open_(l.id);if(a==='share')shareAll(l).then(ok=>ok&&logNote(l,'Shared '+l.course+' details'+((settings.files[l.course]||[]).length?' + files':'')+' on WhatsApp'));if(a==='mail')shareMail(l).then(ok=>ok&&logNote(l,'Details emailed to '+l.email));if(a==='rm')rm([l.id]);if(a==='mv')put({...l,stage:b.dataset.s});
+ if(a==='d1'){const d=new Date((l.date||today())+'T00:00');d.setDate(d.getDate()+1);put({...l,date:iso(d)})}};
+$('tabs').onclick=e=>{const b=e.target.closest('[data-s]');if(b){anim=true;tab=b.dataset.s;chip='All';clrArm=false;selMode=false;sel.clear();selArm=false;$('q').value='';render()}};
+$('chips').onclick=e=>{const c=e.target.dataset.c;if(c){anim=true;chip=c;render()}if(e.target.id==='exs')expSection();
+ const bi=e.target.id;if(bi==='sm'){selMode=true;sel.clear();selArm=false;render();return}if(bi==='sx'){selMode=false;sel.clear();selArm=false;render();return}
+ if(bi==='sa'){sel.size===vis.length?sel.clear():vis.forEach(k=>sel.add(k));selArm=false;render();return}
+ if(bi==='sd'&&sel.size){if(!selArm){selArm=true;render();return}const n=sel.size;selArm=false;const ids=[...sel];sel.clear();selMode=false;rm(ids);toast(n+' lead'+(n>1?'s':'')+' deleted');return}if(e.target.id==='clr'){if(!clrArm){clrArm=true;render();return}clrArm=false;rm(leads.filter(l=>l.stage==='Lost').map(l=>l.id));toast('Lost leads cleared')}};
+['q','fd','fc','fp'].forEach(i=>$(i).addEventListener('input',()=>{anim=true;render()}));$('cd').onclick=()=>{$('fd').value='';render()};
+const grab=()=>{document.querySelectorAll('#cs textarea[data-c]').forEach(t=>settings.courses[t.dataset.c]=t.value);settings.extras=settings.extras||{};document.querySelectorAll('#cs textarea[data-x]').forEach(t=>{const[c,k]=t.dataset.x.split('|');(settings.extras[c]=settings.extras[c]||[])[+k]=t.value});if($('wam'))settings.wa=$('wam').value;if($('mym'))settings.me=$('mym').value.trim();if($('extc'))settings.ext=$('extc').checked;if($('grm'))settings.greet=$('grm').value.trim()};
+function openSet(){$('cs').innerHTML=`<label>WhatsApp opens in</label><select id="wam"><option value="auto">Auto (app on phone, WhatsApp Web on computer)</option><option value="app">WhatsApp app</option><option value="biz">WhatsApp Business (Android)</option><option value="web">WhatsApp Web</option><option value="wa">wa.me page (asks each time)</option></select><label>Greeting before your text — type exactly: Hey {name},  (the name is filled in for each learner)</label><input id="grm" placeholder="Hey {name}," value="${esc(settings.greet||'')}"><label>My email ID (used when emailing details)</label><input id="mym" type="email" placeholder="you@gmail.com" value="${esc(settings.me||'')}"><label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="extc" style="width:auto">I installed the “WhatsApp Attach” extension on this laptop</label>`+(Object.keys(settings.courses).map(c=>`<label>${esc(c)}</label><textarea rows="6" data-c="${esc(c)}" placeholder="Fee, curriculum, duration, batch dates, links…">${esc(settings.courses[c])}</textarea>${((settings.extras||{})[c]||[]).map((x,k)=>`<div class="xr"><textarea rows="3" data-x="${esc(c)}|${k}" placeholder="Extra text, link or video link…">${esc(x)}</textarea><button data-xd="${esc(c)}|${k}">✕</button></div>`).join('')}<div style="margin-top:6px">${(settings.files[c]||[]).map((f,k)=>`<span class="fchip">📎 ${esc(f.name)} <small>${Math.round((f.size||0)/1024)} KB</small> <button data-mv="-1" data-c="${esc(c)}" data-k="${k}">◀</button><button data-mv="1" data-c="${esc(c)}" data-k="${k}">▶</button><button data-fd="${esc(c)}" data-k="${k}">✕</button></span>`).join('')}<button data-xa="${esc(c)}">+ Add text / link</button> <button data-up="${esc(c)}">+ Add file / image / video</button></div>`).join(''));$('wam').value=settings.wa||'auto';$('extc').checked=!!settings.ext;$('ov2').classList.add('on')}
+$('set').onclick=openSet;let upC='';
+$('addc').onclick=()=>{const v=$('newc').value.trim();grab();if(v&&!(v in settings.courses)){settings.courses[v]='';$('newc').value='';openSet()}};
+const CH=150000,b64=b=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result.split(',')[1]);x.readAsDataURL(b)}),unb64=(s,t)=>{const a=atob(s),u=new Uint8Array(a.length);for(let i=0;i<a.length;i++)u[i]=a.charCodeAt(i);return new Blob([u],{type:t})};
+const idbDo=(m,...a)=>new Promise((res,rej)=>{const r=indexedDB.open('lt',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onerror=()=>rej(r.error);r.onsuccess=()=>{const t=r.result.transaction('f',m==='get'?'readonly':'readwrite'),q=t.objectStore('f')[m](...a);t.oncomplete=()=>res(q.result);t.onerror=()=>rej(t.error)}});
+async function putFile(id,blob){if(col){const s=await b64(blob),n=Math.ceil(s.length/CH),cc=col.doc('_f_'+id).collection('c');for(let i=0;i<n;i++)await cc.doc(String(i)).set({i,d:s.slice(i*CH,(i+1)*CH)});await col.doc('_f_'+id).set({id:'_f_'+id,n});return'db'}await idbDo('put',blob,id);return'idb'}
+async function getFile(f){if(f.store==='idb')return idbDo('get',f.id);const r=col.doc('_f_'+f.id),m=(await r.get()).data(),p=await Promise.all([...Array(m.n)].map((_,i)=>r.collection('c').doc(String(i)).get()));return unb64(p.map(x=>x.data().d).join(''),f.type)}
+async function delFile(f){try{if(f.store==='idb')return await idbDo('delete',f.id);const r=col.doc('_f_'+f.id),m=(await r.get()).data();for(let i=0;i<(m?m.n:0);i++)await r.collection('c').doc(String(i)).delete();await r.delete()}catch(e){}}
+async function shrink(f){if(!f.type.startsWith('image/')||f.size<4e5||f.type==='image/gif')return f;try{const bm=await createImageBitmap(f),k=Math.min(1,1600/Math.max(bm.width,bm.height)),c=document.createElement('canvas');c.width=bm.width*k;c.height=bm.height*k;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.82));return new File([b],f.name.replace(/\.\w+$/,'')+'.jpg',{type:'image/jpeg'})}catch(e){return f}}
+$('cs').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.mv){grab();const a=settings.files[b.dataset.c],k=+b.dataset.k,j=k+ +b.dataset.mv;if(j>=0&&j<a.length){[a[k],a[j]]=[a[j],a[k]];saveSet();openSet()}return}if(b.dataset.xa){grab();const c=b.dataset.xa;(settings.extras=settings.extras||{})[c]=[...(settings.extras[c]||[]),''];openSet();return}if(b.dataset.xd){grab();const[c,k]=b.dataset.xd.split('|');settings.extras[c].splice(+k,1);saveSet();openSet();return}if(b.dataset.up){upC=b.dataset.up;$('fu').click()}
+ if(b.dataset.fd){grab();const f=settings.files[b.dataset.fd].splice(+b.dataset.k,1)[0];if(f)delFile(f);saveSet();openSet()}};
+$('fu').onchange=async e=>{const fs=[...e.target.files];e.target.value='';if(!fs.length)return;grab();
+ for(let f of fs){toast('Uploading '+f.name+'…');f=await shrink(f);if(f.size>3e6){toast(f.name+' is over 3 MB — compress it, or paste a Drive link in the text');continue}
+  try{const id=uid(),r=await putFile(id,f);(settings.files[upC]=settings.files[upC]||[]).push({id,name:f.name,type:f.type||'application/octet-stream',size:f.size,...(typeof r==='object'?r:{store:r})})}catch(x){toast('Upload failed: '+f.name)}}
+ saveSet();openSet();warm();toast('Files attached')};
+$('cx2').onclick=()=>$('ov2').classList.remove('on');
+$('sv2').onclick=()=>{grab();saveSet();$('ov2').classList.remove('on');toast('Course details saved');render()};
+const lt=t=>{const d=new Date(t);return isNaN(d)?'':d.getFullYear()+'-'+z2(d.getMonth()+1)+'-'+z2(d.getDate())+' '+z2(d.getHours())+':'+z2(d.getMinutes())};
+const fullRows=ls=>ls.map(l=>({Name:l.name,Phone:l.phone,Email:l.email||'',Course:l.course||'',Status:LB[l.stage],Priority:l.priority,'Follow-up date':l.date||'',Time:l.time||'',Added:l.created||'',Notes:l.logs.filter(x=>!x.auto).map(x=>'['+(x.t?lt(x.t):x.d)+'] '+x.txt).join('\n')}));
+const rowsOf=ls=>ls.map(l=>({Name:l.name,Phone:l.phone,Email:l.email||'',Status:LB[l.stage],Priority:l.priority,Notes:l.logs.filter(x=>!x.auto).map(x=>x.txt).join(' | ')}));
+const XM='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',sheet=(wb,ls,n)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rowsOf(ls)),n);
+async function dl(wb,name){const ok=await saveFile(name+'-'+today()+'.xlsx',XLSX.write(wb,{type:'array',bookType:'xlsx'}),XM);toast(ok?'Downloaded':'Download blocked in this view')}
+$('exp').onclick=()=>{if(!leads.length){toast('No leads yet');return}const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(fullRows(leads)),'Leads');dl(wb,'leads-backup')};
+function expSection(){const ls=leads.filter(match);if(!ls.length){toast('Nothing to download here');return}const wb=XLSX.utils.book_new();sheet(wb,ls,LB[tab]);dl(wb,'leads-'+LB[tab].toLowerCase().replace(/\s/g,''))}
+const pt=v=>{if(typeof v==='number'&&v>=0&&v<1){const mm=Math.round(v*1440);return z2(Math.floor(mm/60)%24)+':'+z2(mm%60)}const m=String(v||'').trim().match(/^(\d{1,2})(?::(\d\d))?\s*([ap]m)?$/i);if(!m)return'';let h=+m[1];const a=(m[3]||'').toLowerCase();if(a==='pm'&&h<12)h+=12;if(a==='am'&&h===12)h=0;return z2(h)+':'+(m[2]||'00')};
+$('imp').onclick=()=>$('fi').click();
+$('fi').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});let n=0;
+ const dt=v=>{if(v==null||v==='')return'';if(v instanceof Date)return isNaN(v)?'':new Date(v.getTime()+432e5).toISOString().slice(0,10);const x=String(v).trim();if(!x||/^(-|—|n\/?a|none)$/i.test(x))return'';if(/^\d{4}-\d\d-\d\d$/.test(x))return x;
+  let m=x.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);if(m)return m[3]+'-'+z2(+m[2])+'-'+z2(+m[1]);
+  const d=new Date(x+(/\d{4}/.test(x)?'':' '+new Date().getFullYear()));return isNaN(d)?'':iso(d)};
+ const isoOk=v=>{const d=new Date(String(v||''));return String(v||'').length>=16&&!isNaN(d)?d.toISOString():''};
+ const parseNotes=t=>{const out=[];let cur=null;String(t||'').split(/\r?\n/).forEach(line=>{const m=line.match(/^\[(\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?\]\s?(.*)$/);
+  if(m){const d=new Date(m[1]+'T'+(m[2]||'00:00'));cur={d:m[1],t:isNaN(d)?nowI():d.toISOString(),txt:m[3]};out.push(cur)}
+  else if(line.trim()){if(cur)cur.txt+='\n'+line.trim();else{cur={d:today(),t:nowI(),txt:line.trim()};out.push(cur)}}});return out};
+ for(const r0 of rows){const r={};for(const k in r0)r[k.toLowerCase().trim()]=r0[k];const name=String(r.name||'').trim();if(!name)continue;const phone=String(r.phone||r.mobile||'').trim();
+  if(phone&&leads.some(x=>x.phone===phone))continue;const sec=String(r.section||r.stage||r.status||'').toLowerCase();
+  const stage=sec.includes('sold')?'Sold':sec.includes('lost')||sec.includes('not')?'Lost':sec.includes('call')||sec.includes('later')?'Callback':'Prospect';
+  const course=String(r.course||'').trim();if(course&&!(course in settings.courses)){settings.courses[course]='';saveSet()}
+  const pr=String(r.priority||'').trim();const nt=String(r.notes||r.note||'');const cr=isoOk(r.added);
+  await put({id:uid(),name,phone,email:String(r.email||'').trim(),course,stage,priority:['High','Medium','Low'].includes(pr)?pr:'Medium',date:dt(r['follow-up date']!==undefined?r['follow-up date']:r.date),time:pt(r.time),logs:parseNotes(nt),...(cr?{created:cr}:{})});n++}
+ toast(n+' leads imported')}catch(err){toast('Could not read that file')}e.target.value=''};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('ov').classList.remove('on');$('ov2').classList.remove('on')}});
+/* ================= UPGRADE ================= */
+const X={meets:[],tasks:[],tpls:[]},PFX={meets:'_m_',tasks:'_k_',tpls:'_w_'};
+async function xput(k,o){const a=X[k],i=a.findIndex(x=>x.id===o.id);o={...o,upd:nowI()};if(i<0)a.push(o);else a[i]=o;
+ if(col){try{await col.doc(PFX[k]+o.id).set({...o,id:PFX[k]+o.id})}catch(e){toast('Save failed')}}else lsSave();render()}
+async function xdel(k,id){X[k]=X[k].filter(x=>x.id!==id);if(col){try{await col.doc(PFX[k]+id).delete()}catch(e){}}else lsSave();render()}
+/* ---- time helpers (Asia/Kolkata) ---- */
+const istDate=ms=>{const p=istParts(ms);return p.year+'-'+p.month+'-'+p.day};
+const ts=(d,t)=>Date.parse(d+'T'+(t||'00:00')+':00+05:30');
+const addD=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
+const dow=d=>(new Date(d+'T00:00:00Z').getUTCDay()+6)%7;
+const fmtL=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',timeZone:'UTC'});
+const hm=ms=>{const p=istParts(ms);return p.hour+':'+p.minute};
+const diffMin=(a,b)=>Math.round((b-a)/6e4);
+const fdur=m=>(m>=60?Math.floor(m/60)+'h '+(m%60?m%60+'m':''):m+'m').trim();
+const clk=n=>T(z2(Math.floor(n/60))+':'+z2(n%60));
+const enc=encodeURIComponent;
+const tSel=id=>`<div class="tp"><select id="${id}H"><option value="">--</option>${[...Array(12)].map((_,i)=>`<option>${i+1}</option>`).join('')}</select><select id="${id}M">${[...Array(12)].map((_,i)=>`<option>${z2(i*5)}</option>`).join('')}</select><select id="${id}P"><option>AM</option><option selected>PM</option></select></div>`;
+const setT=(id,v)=>{if(!v){$(id+'H').value='';$(id+'M').value='00';$(id+'P').value='PM';return}const[h,m]=v.split(':');if(![...$(id+'M').options].some(o=>o.value===m))$(id+'M').add(new Option(m,m));$(id+'H').value=String(+h%12||12);$(id+'M').value=m;$(id+'P').value=+h>=12?'PM':'AM'};
+const getT=id=>{const h=$(id+'H').value;return h?z2(+h%12+($(id+'P').value==='PM'?12:0))+':'+$(id+'M').value:''};
+const pk=id=>{const el=$(id);if(!el)return null;const v=el.value.trim();if(el.dataset.lid){const l=leads.find(x=>x.id===el.dataset.lid);if(l&&l.name===v)return l}const m=leads.filter(l=>(l.name||'').toLowerCase()===v.toLowerCase());return m.length===1?m[0]:null};
+const pkBox=document.createElement('div');pkBox.id='pk';document.body.appendChild(pkBox);let pkEl=null;
+function pkShow(el){pkEl=el;const q=el.value.toLowerCase().trim(),r=el.getBoundingClientRect(),dup={};leads.forEach(l=>dup[l.name]=(dup[l.name]||0)+1);
+ const m=leads.filter(l=>!q||(l.name||'').toLowerCase().includes(q)||(l.phone||'').includes(q)).slice(0,40);
+ pkBox.innerHTML=m.length?m.map(l=>`<div data-pid="${l.id}"><b>${esc(l.name)}</b>${l.course?` <span>${esc(l.course)}</span>`:''}${dup[l.name]>1?` <span>···${esc((l.phone||'').slice(-4))}</span>`:''}</div>`).join(''):'<div class="none">No learner found</div>';
+ pkBox.style.display='block';pkBox.style.left=r.left+'px';pkBox.style.top=(r.bottom+4)+'px';pkBox.style.width=r.width+'px'}
+document.addEventListener('focusin',e=>{if(e.target.classList&&e.target.classList.contains('pick'))pkShow(e.target)});
+document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('pick')){delete e.target.dataset.lid;pkShow(e.target)}});
+document.addEventListener('focusout',e=>{if(e.target.classList&&e.target.classList.contains('pick'))setTimeout(()=>{if(pkEl===e.target)pkBox.style.display='none'},150)});
+const pkPos=()=>{if(pkEl&&pkBox.style.display==='block'){const r=pkEl.getBoundingClientRect();pkBox.style.left=r.left+'px';pkBox.style.top=(r.bottom+4)+'px';pkBox.style.width=r.width+'px'}};window.addEventListener('scroll',e=>{if(e.target!==pkBox)pkPos()},true);window.addEventListener('resize',pkPos);
+pkBox.addEventListener('mousedown',e=>{e.preventDefault();const d=e.target.closest('[data-pid]');if(!d||!pkEl)return;const l=leads.find(x=>x.id===d.dataset.pid);if(!l)return;const el=pkEl;el.value=l.name;el.dataset.lid=l.id;pkBox.style.display='none';el.dispatchEvent(new Event('change',{bubbles:true}))});
+const byPick=v=>{v=String(v||'').trim();return leads.find(l=>(l.name+' · '+l.phone)===v)||leads.find(l=>(l.name||'').toLowerCase()===v.toLowerCase())};
+function dlg(h){$('dg').innerHTML=h;$('ov3').classList.add('on')}
+const closeDlg=()=>$('ov3').classList.remove('on');
+$('ov3').addEventListener('mousedown',e=>{if(e.target===$('ov3'))closeDlg()});
+async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Copied');return}catch(e){}
+ try{const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();toast('Copied')}catch(e){toast('Copy failed — select the text manually')}}
+/* ---- 15-day retention (Prospect ON/OFF) + automatic Lost ---- */
+const RET=15*864e5,keepOn=l=>l.keep!==false,aL=txt=>({d:today(),t:nowI(),txt,auto:1});
+const daysLeft=l=>Math.max(0,Math.ceil((new Date(l.offAt).getTime()+RET-Date.now())/864e5));
+const lostOn=l=>fmt(istDate(new Date(l.offAt).getTime()+RET));
+const nearDeadline=l=>l.stage==='Prospect'&&l.keep===false&&l.offAt&&daysLeft(l)<=5;
+function swHTML(l){return`<label class="sw" title="${keepOn(l)?'ON: keep active. Turn OFF to start the 15-day countdown':'OFF: click to turn ON and cancel the countdown'}"><input type="checkbox" data-a="keep" data-i="${l.id}"${keepOn(l)?' checked':''}><i></i></label>`}
+function retText(l){return keepOn(l)?'Keep active':`Lost on ${lostOn(l)} · ${daysLeft(l)} day${daysLeft(l)===1?'':'s'} left`}
+function retBadge(l){return`<span class="ret${nearDeadline(l)?' near':''}">${swHTML(l)}<small>${retText(l)}</small></span>`}
+const toggleKeep=l=>put({...l,keep:l.keep===false,offAt:l.keep===false?null:nowI()});
+function autoLost(){const now=Date.now();[...leads].forEach(l=>{
+ if(l.stage==='Callback'&&now-new Date(l.upd||l.created||now).getTime()>5*864e5)put({...l,stage:'Lost',logs:[...l.logs,aL('Auto-moved to Lost: no update for 5 days')]});
+ else if(l.stage==='Prospect'&&l.keep===false&&l.offAt&&now-new Date(l.offAt).getTime()>=RET)put({...l,stage:'Lost',logs:[...l.logs,aL('Auto-moved to Lost: retention was OFF for 15 days')]})})}
+setInterval(autoLost,36e5);
+/* ---- activities: follow-ups + meetings + tasks ---- */
+const isDone=m=>m.status==='Completed'&&m.mins>0;
+const stc=s=>({Confirmed:'ok',Overdue:'bad','Pending update':'warn','Due today':'warn',Completed:'ok',Done:'ok','In progress':'info',Cancelled:'mute',Rescheduled:'info'}[s]||'');
+function acts(from,to){const out=[],now=Date.now();
+ leads.filter(l=>isOpen(l)&&l.date&&l.date>=from&&l.date<=to).forEach(l=>out.push({k:'lead',stage:l.stage,id:l.id,title:'Follow-up call',who:l.name,date:l.date,time:l.time||'',dur:15,type:'Follow-up',status:over(l)?'Overdue':l.date===today()?'Due today':'Pending'}));
+ X.meets.filter(m=>m.date>=from&&m.date<=to&&m.status!=='Cancelled').forEach(m=>out.push({k:'meet',id:m.id,title:m.title||'Google Meet',who:m.name,date:m.date,time:m.time||'',dur:m.dur||30,type:'Google Meet',status:m.status==='Scheduled'&&ts(m.date,m.time)+(m.dur||30)*6e4<now?'Pending update':m.status==='Scheduled'?(m.confirmed?'Confirmed':'Scheduled'):m.status}));
+ X.tasks.filter(t=>t.date&&t.date>=from&&t.date<=to).forEach(t=>{const open=t.status!=='Done';out.push({k:'task',id:t.id,title:t.title,who:(leads.find(l=>l.id===t.lid)||{}).name||'',date:t.date,time:t.time||'',dur:t.dur||30,type:t.type||'Task',status:open&&ts(t.date,t.time||'23:59')<now?'Overdue':t.status})});
+ return out.sort((a,b)=>(a.date+(a.time||'00:00'))<(b.date+(b.time||'00:00'))?-1:1)}
+function openAct(k,id){if(k==='lead')open_(id);else if(k==='meet')openMeet(id);else openTask(id)}
+const evChip=a=>`<button class="ev ${a.k}" data-ev="${a.k}|${a.id}">${a.stage?`<i class="dd ${a.stage}"></i>`:''}<b>${a.time?T(a.time):'All day'}</b> ${esc(a.title)}${a.who?' · '+esc(a.who):''}<small><span class="st ${stc(a.status)}">${a.status}</span> ${a.type}</small></button>`;
+/* ---- navigation ---- */
+const VIEWS=[['dash','Dashboard'],['leads','Leads'],['cal','Calendar'],['meet','Sessions conducted',1],['rep','Reports & Analytics'],['set','Settings']];
+const ICON={meet:'',dash:'<rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>',leads:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',meet:'<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>',tpl:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',rep:'<path d="M18 20V10M12 20V4M6 20v-6"/>',set:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'};
+let view=lsg('lt_view')||'dash';if(!VIEWS.some(x=>x[0]===view))view='dash';
+$('nav').innerHTML=VIEWS.filter(x=>!x[2]).map(([k,n])=>`<button data-nav="${k}"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg><span>${n}</span>${k==='leads'?'<em id="nbl"></em>':''}</button>`).join('');
+function go(v){view=v;lss('lt_view',v);document.querySelectorAll('.view').forEach(e=>e.style.display=e.id==='v-'+v?'block':'none');
+ document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===v));$('vt').textContent=VIEWS.find(x=>x[0]===v)[1];render()}
+/* ---- dashboard ---- */
+function rDash(){const t=today(),op=leads.filter(l=>l.stage==='Prospect'),near=op.filter(nearDeadline),done=X.meets.filter(isDone),now=Date.now();
+ const up=X.meets.filter(m=>m.status==='Scheduled'&&ts(m.date,m.time)+(m.dur||30)*6e4>=now).length;
+ const due=leads.filter(l=>isOpen(l)&&l.date===t&&!over(l)).length,od=leads.filter(over).length;
+ const tile=(n,l,go,cls)=>`<button class="stat ${cls||''}" data-go="${go}"><b>${n}</b><span>${l}</span></button>`;
+ const today_=acts(t,t),next=acts(addD(t,1),addD(t,7)).slice(0,12);
+ const ov=acts('2000-01-01',addD(t,-1)).filter(a=>a.status==='Overdue'||a.status==='Pending update').length;
+ const list=a=>a.length?a.map(evChip).join(''):'<div class="sub pad">Nothing scheduled.</div>';
+ const rp=[...op].sort((a,b)=>{const x=a.keep===false?0:1,y=b.keep===false?0:1;return x-y||(x===0?new Date(a.offAt)-new Date(b.offAt):(b.created||'')<(a.created||'')?-1:1)});
+ const shown=dashAll?rp:rp.slice(0,25);
+ $('v-dash').innerHTML=`<div class="stats">${tile(leads.length,'Total leads','leads|Prospect')}${tile(op.filter(keepOn).length,'Active prospects','leads|Prospect')}${tile(due,'Follow-ups due today','leads|Prospect')}${tile(od,'Overdue follow-ups','leads|Overdue',od?'bad':'')}${tile(up,'Upcoming Google Meets','meet|')}${tile(done.length,'Sessions conducted','meet|')}${tile(leads.filter(l=>l.stage==='Sold').length,'Leads converted','leads|Sold')}${tile(leads.filter(l=>l.stage==='Lost').length,'Leads marked Lost','leads|Lost')}${tile(near.length,'Approaching 15-day deadline','ret|',near.length?'warn':'')}</div>
+ <div class="two"><div><div class="card"><h3>Scheduled Google Meets</h3>${X.meets.filter(m=>m.status==='Scheduled'&&ts(m.date,m.time)+(m.dur||30)*6e4>=now).sort((a,b)=>ts(a.date,a.time)-ts(b.date,b.time)).slice(0,5).map(m=>`<div class="rr"><div class="mn"><b class="nm" data-open="${m.lid}">${esc(m.name)}</b><div class="sub">${fmtL(m.date)} · ${T(m.time)} · ${m.confirmed?'Confirmed':'Not confirmed yet'}</div></div><button class="pr" data-mconf="${m.id}">${m.confirmed?'Resend link':'✔ Confirm &amp; send link'}</button></div>`).join('')||'<div class="sub pad">No upcoming meetings.</div>'}</div><div class="card"><h3>Today's schedule <small>${fmtL(t)}</small> <span class="lg"><i class="dd Prospect"></i>Prospect <i class="dd Callback"></i>Call back</span></h3>${ov?`<div class="sub pad">${ov} earlier item${ov>1?'s':''} still pending — see Calendar › Day.</div>`:''}${list(today_)}</div><div class="card"><h3>Upcoming — next 7 days</h3>${list(next)}</div></div>
+ <div class="card" id="retcard"><h3>Prospects — keep active <small>${rp.length}</small></h3><div class="sub pad">ON keeps the lead active. OFF starts a 15-day countdown; if it stays OFF the lead moves to Lost automatically.</div>${shown.map(l=>`<div class="rr${nearDeadline(l)?' near':''}"><div class="mn"><b class="nm" data-open="${l.id}">${esc(l.name)}</b>${pg(l.course)}<div class="sub">${esc(l.phone)} · ${retText(l)}</div></div>${swHTML(l)}</div>`).join('')||'<div class="sub pad">No prospects.</div>'}${rp.length>25?`<button data-more="1" class="wide">${dashAll?'Show fewer':'Show all '+rp.length}</button>`:''}</div></div>`}
+let dashAll=false;
+/* ---- calendar ---- */
+let calV=lsg('lt_calv')||'week',calD=null;
+function calRange(){const d=calD||today();if(calV==='day')return[d,d];if(calV==='week'){const s=addD(d,-dow(d));return[s,addD(s,6)]}
+ const f=d.slice(0,8)+'01',s=addD(f,-dow(f)),nx=new Date(Date.parse(f+'T00:00:00Z'));nx.setUTCMonth(nx.getUTCMonth()+1);const last=addD(nx.toISOString().slice(0,10),-1);return[s,addD(last,6-dow(last))]}
+function freeSlots(d,items){const S=540,E=1260;let c=S;if(d===today()){const p=istParts();c=Math.max(S,Math.ceil((+p.hour*60+ +p.minute)/15)*15)}
+ const busy=items.filter(a=>a.time&&a.status!=='Cancelled').map(a=>{const s=+a.time.slice(0,2)*60+ +a.time.slice(3,5);return[s,s+(a.dur||30)]}).sort((x,y)=>x[0]-y[0]),out=[];
+ busy.forEach(([s,e])=>{if(s-c>=30)out.push([c,s]);c=Math.max(c,e)});if(E-c>=30)out.push([c,E]);return out}
+function dayHTML(d,items){const t=today(),od=d===t?acts('2000-01-01',addD(t,-1)).filter(a=>a.status==='Overdue'||a.status==='Pending update'):[];
+ const row=a=>`<tr data-ev="${a.k}|${a.id}"><td>${a.time?T(a.time):'All day'}</td><td>${a.stage?`<i class="dd ${a.stage}"></i>`:''}<b>${esc(a.title)}</b></td><td>${esc(a.who)}</td><td>${a.type}</td><td>${fmt(a.date)}</td><td><span class="st ${stc(a.status)}">${a.status}</span></td></tr>`;
+ const tbl=r=>`<div class="tw"><table class="tb2"><thead><tr><th>Time</th><th>Activity</th><th>Learner</th><th>Type</th><th>Date</th><th>Status</th></tr></thead><tbody>${r}</tbody></table></div>`;
+ const fs=freeSlots(d,items);
+ return`<h4>${fmtL(d)}${d===t?' · today':''}</h4>${items.length?tbl(items.map(row).join('')):'<div class="sub pad">No activities on this day.</div>'}
+ <h4>Free slots (9 AM – 9 PM, 30 min or more)</h4><div class="slots">${fs.length?fs.map(([a,b])=>`<span class="slot">${clk(a)} – ${clk(b)}</span>`).join(''):'<span class="sub">No free slots'+(d===t?' left today':'')+'.</span>'}</div>
+ ${od.length?`<h4>Overdue &amp; pending from earlier days</h4>${tbl(od.slice(-30).map(row).join(''))}`:''}`}
+function rCal(){const[f,tt]=calRange(),A=acts(f,tt),by={},cur=calD||today(),t=today();A.forEach(a=>(by[a.date]=by[a.date]||[]).push(a));
+ $('caltitle').textContent=calV==='day'?fmtL(cur):calV==='week'?fmtL(f)+' – '+fmtL(tt):new Date(cur+'T00:00:00Z').toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'});
+ document.querySelectorAll('[data-cv]').forEach(b=>b.classList.toggle('on',b.dataset.cv===calV));let h='';
+ if(calV==='day')h=dayHTML(cur,by[cur]||[]);
+ else if(calV==='week')h='<div class="wk">'+[...Array(7)].map((_,i)=>{const d=addD(f,i);return`<div class="wd${d===t?' tod':''}"><div class="wh" data-day="${d}">${fmtL(d)}</div>${(by[d]||[]).map(evChip).join('')||'<small class="sub">—</small>'}</div>`}).join('')+'</div>';
+ else{const n=diffMin(Date.parse(f+'T00:00:00Z'),Date.parse(tt+'T00:00:00Z'))/1440+1;h='<div class="mo">'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div class="mh">${x}</div>`).join('')+[...Array(n)].map((_,i)=>{const d=addD(f,i),it=by[d]||[];return`<div class="mc${d.slice(0,7)!==cur.slice(0,7)?' off':''}${d===t?' tod':''}"><span class="md" data-day="${d}">${+d.slice(8)}</span>${it.slice(0,3).map(a=>`<button class="ev mini ${a.k}" data-ev="${a.k}|${a.id}">${a.stage?`<i class="dd ${a.stage}"></i>`:''}${a.time?T(a.time)+' ':''}${esc(a.title)}${a.who?' · '+esc(a.who):''}</button>`).join('')}${it.length>3?`<small data-day="${d}">+${it.length-3} more</small>`:''}</div>`}).join('')+'</div>'}
+ $('calbody').innerHTML=h}
+/* ---- Google Meet scheduling ---- */
+let inviteArm=false,delM=false;
+const gmeetUrl=o=>{const a=ts(o.date,o.time),f=ms=>{const p=istParts(ms);return p.year+p.month+p.day+'T'+p.hour+p.minute+'00'};
+ return'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+enc(o.title)+'&dates='+f(a)+'/'+f(a+o.dur*6e4)+'&ctz=Asia/Kolkata&details='+enc('Join Google Meet: '+(o.link||'(link to be added)'))+(o.link?'&location='+enc(o.link):'')+(o.email?'&add='+enc(o.email):'')};
+const MEETMSG='Hi {Learner Name}, kindly join the Google Meet link so that we can discuss more about the program.\n{Meeting Link}';
+const fillMeet=(t,m,l)=>t.replace(/\{\s*([a-z ]+?)\s*\}/gi,(x,k)=>{const r={'learner name':cap(l.name),'course name':l.course||'','meeting link':m.link||'','date':fmtL(m.date),'time':T(m.time)}[k.toLowerCase()];return r!==undefined?r:x});
+async function sendMeetLink(m){const l=leads.find(x=>x.id===m.lid);if(!l)return;const link=m.link||settings.meetLink||'';
+ if(!link){toast('Add a Meet link first — “Create link” in Edit, or set a default link in Settings');openMeet(m.id);return}
+ const ph=waNum(m.phone||l.phone||''),em=(m.email||l.email||'').trim();if(!ph){toast('Add a WhatsApp number for this learner');openMeet(m.id);return}
+ const n={...m,link,confirmed:true,confirmedAt:nowI()};let msg=fillMeet(settings.meetMsg||MEETMSG,n,l);if(!msg.includes(link))msg+='\n'+link;
+ openWA(ph,msg);
+ await xput('meets',n);toast('Meeting confirmed — message ready in WhatsApp. Press Send.')}
+const inviteMsg=(o,l)=>`Hi ${cap(l.name)}, your Google Meet is scheduled for ${fmtL(o.date)} at ${T(o.time)} (${o.dur} min).${o.link?'\nJoin here: '+o.link:''}`;
+function collectMeet(o){const l=pk('mpl');if(!l){toast('Pick a learner from the list');return null}
+ const n={...o,lid:l.id,name:l.name,email:$('mem').value.trim(),phone:$('mph').value.trim(),date:$('mdt').value,time:getT('mtm'),dur:+$('mdu').value||30,link:$('mlk').value.trim(),status:$('mst').value};
+ if(!n.link&&settings.meetLink)n.link=settings.meetLink;n.title=$('mtt').value.trim()||('Google Meet'+(l.course?' – '+l.course:''));
+ if(!n.date||!n.time){toast('Set the date and the time');return null}
+ if(n.email&&!/^\S+@\S+\.\S+$/.test(n.email)){toast('Enter a valid email address');return null}
+ if(n.link&&!/^https?:\/\//i.test(n.link)){toast('The Meet link must start with https://');return null}
+ if(n.status!=='Cancelled'&&X.meets.some(x=>x.id!==n.id&&x.lid===n.lid&&x.date===n.date&&x.time===n.time&&x.status!=='Cancelled')){toast('This learner already has a meeting at that time');return null}
+ return n}
+function openMeet(id,pre){const m=id?X.meets.find(x=>x.id===id):null,pl=pre?leads.find(l=>l.id===pre):null;inviteArm=false;delM=false;
+ const o=m||{id:uid(),lid:pl?pl.id:'',name:pl?pl.name:'',email:pl?(pl.email||''):'',title:'',date:today(),time:'',dur:30,link:settings.meetLink||'',status:'Scheduled'},lead=leads.find(l=>l.id===o.lid),locked=o.status==='Completed'||o.status==='In progress';
+ const sts=[...new Set(['Scheduled','Cancelled',o.status])];
+ dlg(`<h3>${m?'Meeting details':'Schedule Google Meet'}</h3>${o.gcalAt?`<div class="sub">Calendar invite opened ${fmtI(o.gcalAt)}</div>`:''}
+ <label>Learner</label><input id="mpl" class="pick" autocomplete="off" placeholder="Type a name" data-lid="${lead?lead.id:''}" value="${esc(lead?lead.name:o.name)}">
+ <div class="g2"><div><label>WhatsApp number</label><input id="mph" inputmode="tel" value="${esc(o.phone||(lead?lead.phone:''))}" placeholder="Change it if needed"></div><div><label>Email</label><input id="mem" type="email" value="${esc(o.email)}" placeholder="learner@email.com"></div></div>
+ <label>Title</label><input id="mtt" value="${esc(o.title)}" placeholder="Google Meet – course name">
+ <div class="g2"><div><label>Date</label><input type="date" id="mdt" value="${o.date}"></div><div><label>Time</label>${tSel('mtm')}</div>
+ <div><label>Duration</label><select id="mdu">${[15,30,45,60,90,120].map(v=>`<option value="${v}">${v} min</option>`).join('')}</select></div>
+ <div><label>Status</label><select id="mst"${locked?' disabled':''}>${sts.map(s=>`<option>${s}</option>`).join('')}</select></div></div>
+ <label>Google Meet link</label><div class="r2"><input id="mlk" placeholder="https://meet.google.com/…" value="${esc(o.link)}"><button data-m="new">Create link</button><button data-m="cp">Copy</button></div>
+ <div class="sub">“Create link” opens Google Meet in a new tab. Copy the link it shows and paste it here.</div>
+ <div class="sub">When the learner is ready, press “Confirm &amp; send link”. It opens WhatsApp with your Meet message and link — press Send. You can change the message in Settings.</div><div class="acts2"><button class="pr" data-m="save">Save meeting</button><button data-m="send">✔ Confirm &amp; send link</button></div>
+ <div class="ft"><div class="act">${m?'<button data-m="del">Delete</button>':''}${m&&!locked?'<button data-m="cancelm">Cancel meeting</button>':''}</div><div class="act"><button data-m="x">Close</button></div></div>`);
+ setT('mtm',o.time);const du=$('mdu');if(![...du.options].some(x=>+x.value===+o.dur))du.add(new Option(o.dur+' min',o.dur));du.value=o.dur;$('mst').value=o.status;
+ $('mpl').onchange=()=>{const l=pk('mpl');if(l){$('mem').value=l.email||'';$('mph').value=l.phone||''}};
+ $('dg').onclick=async e=>{const b=e.target.closest('button[data-m]');if(!b)return;const a=b.dataset.m;
+  if(a==='x'){closeDlg();return}if(a==='new'){openUrl('https://meet.google.com/new');return}if(a==='cp'){const v=$('mlk').value.trim();v?copyText(v):toast('No link yet');return}
+  if(a==='del'){if(!delM){delM=true;b.textContent='Click again to delete';return}await xdel('meets',o.id);closeDlg();return}
+  
+  if(a==='cancelm')$('mst').value='Cancelled';
+  const n=collectMeet(o);if(!n)return;const ld=leads.find(x=>x.id===n.lid),isNew=!X.meets.some(x=>x.id===n.id);
+  if(a==='inv'){if(n.status==='Cancelled'){toast('This meeting is cancelled');return}
+   if(o.gcalAt&&!inviteArm){inviteArm=true;b.textContent='Invite already opened — click again to send another';return}
+   n.gcalAt=nowI();await xput('meets',n);openUrl(gmeetUrl(n));if(ld&&isNew)logNote(ld,'Google Meet scheduled: '+fmt(n.date)+' '+T(n.time));toast('Press Save in the Google Calendar tab to send the invite');closeDlg();return}
+  if(a==='send'){if(n.status==='Cancelled'){toast('This meeting is cancelled');return}await xput('meets',n);if(ld&&isNew)logNote(ld,'Google Meet scheduled: '+fmt(n.date)+' '+T(n.time));closeDlg();await sendMeetLink(n);return}
+  await xput('meets',n);
+  if(ld){if(isNew)logNote(ld,'Google Meet scheduled: '+fmt(n.date)+' '+T(n.time));else if(n.status==='Cancelled'&&o.status!=='Cancelled')logNote(ld,'Google Meet cancelled');else if(o.date!==n.date||o.time!==n.time)logNote(ld,'Google Meet rescheduled to '+fmt(n.date)+' '+T(n.time))}
+  if(n.status==='Cancelled'&&o.status!=='Cancelled'&&o.gcalAt)toast('Cancelled here. Also delete the event in Google Calendar so the learner is told.');else toast('Meeting saved');closeDlg()}}
+/* ---- tasks & reminders ---- */
+function openTask(id){const t=id?X.tasks.find(x=>x.id===id):null,o=t||{id:uid(),type:'Task',title:'',date:today(),time:'',notes:'',status:'Pending',lid:''},l=leads.find(x=>x.id===o.lid);delM=false;
+ dlg(`<h3>${t?'Edit':'New'} task / reminder</h3><div class="g2"><div><label>Type</label><select id="kty"><option>Task</option><option>Reminder</option></select></div><div><label>Status</label><select id="kst"><option>Pending</option><option>Rescheduled</option><option>Done</option></select></div></div>
+ <label>Title</label><input id="kti" value="${esc(o.title)}" placeholder="What needs doing?"><label>Learner (optional)</label><input id="kl" class="pick" autocomplete="off" data-lid="${l?l.id:''}" placeholder="Type a name" value="${l?esc(l.name):''}">
+ <div class="g2"><div><label>Date</label><input type="date" id="kdt" value="${o.date}"></div><div><label>Time (optional)</label>${tSel('ktm')}</div></div><label>Notes</label><textarea id="kn" rows="2">${esc(o.notes||'')}</textarea>
+ <div class="ft"><div class="act">${t?'<button data-k="del">Delete</button>':''}</div><div class="act"><button data-k="x">Close</button><button class="pr" data-k="save">Save</button></div></div>`);
+ $('kty').value=o.type;$('kst').value=o.status;setT('ktm',o.time);
+ $('dg').onclick=async e=>{const b=e.target.closest('button[data-k]');if(!b)return;const a=b.dataset.k;if(a==='x'){closeDlg();return}
+  if(a==='del'){if(!delM){delM=true;b.textContent='Click again to delete';return}await xdel('tasks',o.id);closeDlg();return}
+  const title=$('kti').value.trim(),date=$('kdt').value;if(!title){toast('Enter a title');return}if(!date){toast('Pick a date');return}
+  const lk=pk('kl'),time=getT('ktm');let st=$('kst').value;if(t&&st==='Pending'&&(t.date!==date||(t.time||'')!==time))st='Rescheduled';
+  await xput('tasks',{...o,type:$('kty').value,title,date,time,notes:$('kn').value.trim(),lid:lk?lk.id:'',status:st});toast('Saved');closeDlg()}}
+const remList=[];
+function checkSoon(){if(lsg('lt_rem10')==='0')return;const now=Date.now(),t=today();let seen={};try{seen=JSON.parse(lsg('lt_rem')||'{}')}catch(e){}
+ Object.keys(seen).forEach(k=>{if(seen[k]<addD(t,-2))delete seen[k]});let fired=[];
+ acts(t,addD(t,1)).forEach(a=>{if(!a.time||!['Pending','Due today','Scheduled','Confirmed','Rescheduled'].includes(a.status))return;const d=ts(a.date,a.time)-now;if(d<=0||d>(a.k==='meet'?15:10)*6e4)return;const key=a.k+'|'+a.id+'|'+a.date+'|'+a.time;if(seen[key])return;seen[key]=a.date;remList.push(a);fired.push(a)});
+ lss('lt_rem',JSON.stringify(seen));if(!fired.length)return;beep();toast('⏰ '+fired.map(a=>a.title+(a.who?' – '+a.who:'')).join(', '));paintRem();
+ try{if(Notification.permission==='granted')fired.forEach(a=>{const n=new Notification('Starting soon: '+a.title,{body:(a.who?a.who+' · ':'')+T(a.time)});n.onclick=()=>{window.focus();openAct(a.k,a.id)}})}catch(e){}}
+function paintRem(){const now=Date.now();for(let i=remList.length-1;i>=0;i--)if(ts(remList[i].date,remList[i].time)<now-3e5)remList.splice(i,1);
+ $('soon').innerHTML=remList.map((a,i)=>`<div class="rem soon"><span><b>Starting at ${T(a.time)}</b> — ${esc(a.title)}${a.who?' · '+esc(a.who):''}</span><div class="act">${a.k==='meet'?`<button class="pr" data-sconf="${i}">✔ Confirm &amp; send link</button>`:''}<button data-sopen="${i}">Open</button><button data-sx="${i}">Dismiss</button></div></div>`).join('')}
+setInterval(checkSoon,3e4);
+/* ---- Meet sessions (automatic timing) ---- */
+const runMeet=()=>X.meets.find(m=>m.status==='In progress');
+async function startSession(l,base){if(runMeet()){toast('A session is already running with '+runMeet().name);return}const now=Date.now();
+ await xput('meets',{...(base||{id:uid(),email:l.email||'',title:'Google Meet'+(l.course?' – '+l.course:''),link:'',dur:30}),lid:l.id,name:l.name,status:'In progress',start:new Date(now).toISOString(),date:istDate(now),time:hm(now)});toast('Session started — the timer is running')}
+async function endSession(){const m=runMeet();if(!m)return;const now=Date.now(),mins=Math.max(1,Math.round((now-new Date(m.start).getTime())/6e4));
+ await xput('meets',{...m,status:'Completed',end:new Date(now).toISOString(),mins,dur:mins});toast('Session saved: '+fdur(mins))}
+const meetToggle=l=>{const r=runMeet();if(r&&r.lid===l.id)endSession();else startSession(l)};
+const msBtn=l=>{const r=runMeet();return r&&r.lid===l.id?`<button class="pr" data-a="ms" data-i="${l.id}">■ End Meet</button>`:`<button data-a="ms" data-i="${l.id}">▶ Start Meet</button>`};
+const sessTime=m=>T(hm(new Date(m.start).getTime()))+' – '+T(hm(new Date(m.end).getTime()));
+function renderMsec(){const el=$('msec'),l=typeof ed!=='undefined'&&ed&&leads.find(x=>x.id===ed.id);if(!l){el.style.display='none';return}el.style.display='';
+ const r=runMeet(),mine=r&&r.lid===l.id,ss=X.meets.filter(m=>m.lid===l.id&&isDone(m)).sort((a,b)=>b.start<a.start?-1:1);
+ el.innerHTML=`<h4>Google Meet sessions <span class="sub">${ss.length} done${ss.length?' · '+fdur(ss.reduce((x,m)=>x+m.mins,0)):''}</span></h4>`+
+ (mine?`<div class="rem run"><span>● Session running — <b id="mclock">00:00:00</b></span><button class="pr" id="mend">■ End session</button></div>`:`<div class="acts2" style="margin:0 0 6px"><button class="pr" id="mgo"${r?' disabled':''}>▶ Start session</button><button id="msch">Schedule meeting &amp; send</button></div>${r?'<div class="sub">Another session is running with '+esc(r.name)+'.</div>':''}`)+
+ ss.map(m=>`<div class="hl">${fmtL(m.date)} · ${sessTime(m)} · <b>${fdur(m.mins)}</b></div>`).join('');trkTick()}
+$('msec').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const l=leads.find(x=>x.id===ed.id);if(!l)return;
+ if(b.id==='mgo')startSession(l);if(b.id==='mend')endSession();if(b.id==='msch')openMeet(null,l.id)});
+function trkTick(){const m=runMeet();if(!m)return;const s=Math.max(0,Math.floor((Date.now()-new Date(m.start).getTime())/1000)),t=z2(Math.floor(s/3600))+':'+z2(Math.floor(s/60)%60)+':'+z2(s%60);['trkclock','mclock'].forEach(i=>{const c=$(i);if(c)c.textContent=t})}
+setInterval(trkTick,1000);
+let sdel=null;
+function rMeet(){const run=runMeet(),t=today(),ws=addD(t,-dow(t)),d=X.meets.filter(isDone),tot=d.reduce((s,m)=>s+m.mins,0);
+ $('trkrun').innerHTML=run?`<div class="rem run"><span>● Session running with <b>${esc(run.name)}</b> — <b id="trkclock">00:00:00</b></span><button class="pr" id="trkend">■ End session</button></div>`:'';trkTick();
+ const st=(n,l)=>`<div class="stat"><b>${n}</b><span>${l}</span></div>`;
+ $('mstats').innerHTML=st(d.length,'Sessions conducted')+st(fdur(tot)||'0m','Total time')+st(d.length?fdur(Math.round(tot/d.length)):'—','Average session')+st(d.filter(m=>m.date===t).length,'Today')+st(d.filter(m=>m.date>=ws&&m.date<=addD(ws,6)).length,'This week')+st(d.filter(m=>m.date.slice(0,7)===t.slice(0,7)).length,'This month');
+ const q=$('tl').value.toLowerCase().trim(),g={};d.forEach(m=>{(g[m.lid]=g[m.lid]||[]).push(m)});
+ const rows=Object.keys(g).map(k=>({l:leads.find(x=>x.id===k),a:g[k].sort((x,y)=>y.start<x.start?-1:1)})).filter(r=>!q||(r.l?r.l.name:r.a[0].name).toLowerCase().includes(q)).sort((x,y)=>y.a[0].start<x.a[0].start?-1:1);
+ $('msess').innerHTML=rows.length?rows.map(({l,a})=>`<div class="sc"><div class="sh">${l?`<i class="dd ${l.stage}"></i>`:''}<b class="nm"${l?` data-open="${l.id}"`:''}>${esc(l?l.name:a[0].name)}</b>${l?pg(l.course):''}<span class="sub">${a.length} session${a.length>1?'s':''} · ${fdur(a.reduce((x,m)=>x+m.mins,0))}</span></div>${a.map(m=>`<div class="hl">${fmtL(m.date)} · ${sessTime(m)} · <b>${fdur(m.mins)}</b> <button class="xs" data-sdel="${m.id}">${sdel===m.id?'Click again':'✕'}</button></div>`).join('')}</div>`).join(''):'<div class="sub pad">No sessions yet. Open a lead and press “Start session”, or “▶ Start Meet” on the lead row.</div>';
+ $('mup').innerHTML=upcomingHTML(X.meets.filter(m=>m.status==='Scheduled').sort((a,b)=>ts(a.date,a.time)-ts(b.date,b.time)))}
+const upcomingHTML=up=>up.length?`<div class="tw"><table class="tb2"><thead><tr><th>When</th><th>Learner</th><th>Status</th><th></th></tr></thead><tbody>${up.map(m=>{const late=ts(m.date,m.time)+(m.dur||30)*6e4<Date.now(),sh=late?'Pending update':m.confirmed?'Confirmed':'Scheduled';return`<tr><td>${fmtL(m.date)} · ${T(m.time)}<div class="sub">${m.dur||30} min</div></td><td><b class="nm" data-open="${m.lid}">${esc(m.name)}</b></td><td><span class="st ${stc(sh)}">${sh}</span></td><td class="act"><button class="pr" data-mconf="${m.id}">${m.confirmed?'Resend link':'✔ Confirm &amp; send link'}</button><button data-mstart="${m.id}">▶ Start</button><button data-medit="${m.id}">Edit</button></td></tr>`}).join('')}</tbody></table></div>`:'<div class="sub pad">No scheduled meetings. Use “Schedule meeting” at the top.</div>';
+$('tl').addEventListener('input',rMeet);
+/* ---- reports ---- */
+function bars(a){const mx=Math.max(1,...a.map(x=>x[1]));return`<div class="bars">${a.map(([l,v])=>`<div class="br"><b>${v}</b><i style="height:${Math.round(v/mx*100)}%"></i><span>${l}</span></div>`).join('')}</div>`}
+function rRep(){const t=today(),ws=addD(t,-dow(t)),wk=[...Array(8)].map((_,i)=>addD(ws,(i-7)*7)),n=leads.length,sold=leads.filter(l=>l.stage==='Sold').length;
+ const cs=[...Object.keys(settings.courses),''],row=c=>{const a=leads.filter(l=>(l.course||'')===c);return a.length?`<tr><td>${esc(c||'No course')}</td>${['Prospect','Callback','Sold','Lost'].map(s=>`<td>${a.filter(l=>l.stage===s).length}</td>`).join('')}<td><b>${a.length}</b></td><td>${Math.round(a.filter(l=>l.stage==='Sold').length/a.length*100)}%</td></tr>`:''};
+ const d=X.meets.filter(isDone),oc=['Interested','Follow-up Required','Not Interested','Converted'];
+ $('v-rep').innerHTML=`<div class="stats"><div class="stat"><b>${n}</b><span>Total leads</span></div><div class="stat"><b>${sold}</b><span>Converted</span></div><div class="stat"><b>${n?Math.round(sold/n*100):0}%</b><span>Conversion rate</span></div><div class="stat"><b>${leads.filter(l=>l.stage==='Lost').length}</b><span>Lost</span></div><div class="stat"><b>${d.length}</b><span>Sessions conducted</span></div><div class="stat"><b>${fdur(d.reduce((s,m)=>s+m.mins,0))||'0m'}</b><span>Time in sessions</span></div></div>
+ <div class="card"><h3>Pipeline by program</h3><div class="tw"><table class="tb2"><thead><tr><th>Program</th><th>Prospect</th><th>Call back</th><th>Sold</th><th>Lost</th><th>Total</th><th>Converted</th></tr></thead><tbody>${cs.map(row).join('')||'<tr><td colspan="7">No leads yet</td></tr>'}</tbody></table></div></div>
+ <div class="two"><div class="card"><h3>Leads added per week</h3>${bars(wk.map(w=>[fmt(w),leads.filter(l=>l.created&&istDate(new Date(l.created).getTime())>=w&&istDate(new Date(l.created).getTime())<=addD(w,6)).length]))}</div>
+ <div class="card"><h3>Meetings per week</h3>${bars(wk.map(w=>[fmt(w),d.filter(m=>m.date>=w&&m.date<=addD(w,6)).length]))}</div></div>
+ <div class="card"><h3>Meeting outcomes</h3><div class="tw"><table class="tb2"><tbody>${oc.map(o=>`<tr><td>${o}</td><td><b>${d.filter(m=>m.outcome===o).length}</b></td></tr>`).join('')}</tbody></table></div></div>`}
+/* ---- settings ---- */
+function rSet(){const mm=$('mmsg'),ml=$('mlnk');if(!mm.dataset.dirty){mm.value=settings.meetMsg||MEETMSG;ml.value=settings.meetLink||''}
+ $('r10').checked=lsg('lt_rem10')!=='0';const p='Notification' in window?Notification.permission:'unsupported';$('bns').textContent=p==='granted'?'Enabled':p==='denied'?'Blocked in the browser settings':p==='default'?'Not enabled yet':'Not supported here'}
+$('r10').onchange=()=>{lss('lt_rem10',$('r10').checked?'1':'0');toast($('r10').checked?'10-minute reminders on':'10-minute reminders off')};
+$('bn').onclick=async()=>{try{await Notification.requestPermission()}catch(e){}rSet()};
+$('ics').onclick=icsExport;$('runlost').onclick=()=>{autoLost();toast('Checked — leads past their deadline were moved to Lost')};
+async function icsExport(){const e=x=>String(x||'').replace(/[,;\\]/g,m=>'\\'+m).replace(/\n/g,'\\n'),u=ms=>new Date(ms).toISOString().replace(/[-:]|\.\d+/g,''),st=u(Date.now());
+ const vev=(id,title,desc,loc,s,dur,al)=>['BEGIN:VEVENT','UID:'+id+'@leadtracker','DTSTAMP:'+st,'DTSTART:'+u(s),'DTEND:'+u(s+dur*6e4),'SUMMARY:'+e(title),'DESCRIPTION:'+e(desc),...(loc?['LOCATION:'+e(loc)]:[]),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+e(title),'TRIGGER:-PT'+(al||10)+'M','END:VALARM','END:VEVENT'].join('\r\n'),ev=[];
+ leads.filter(l=>isOpen(l)&&l.date).forEach(l=>ev.push(vev(l.id,'Follow-up: '+l.name+(l.course?' ('+l.course+')':''),'Call '+l.phone,'',ts(l.date,l.time||'09:00'),15)));
+ X.meets.filter(m=>m.status==='Scheduled').forEach(m=>ev.push(vev('m'+m.id,(m.title||'Google Meet')+' – '+m.name,'Google Meet'+(m.link?': '+m.link:''),m.link,ts(m.date,m.time),m.dur||30,15)));
+ X.tasks.filter(k=>k.status!=='Done'&&k.date).forEach(k=>ev.push(vev('k'+k.id,k.title,k.notes||k.type,'',ts(k.date,k.time||'09:00'),k.dur||30)));
+ if(!ev.length){toast('Nothing with a date to export');return}
+ const ok=await saveFile('lead-tracker-calendar.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//LeadTracker//EN',...ev,'END:VCALENDAR'].join('\r\n'),'text/calendar');toast(ok?'Open the file to add everything, with 10-minute alarms, to your phone calendar':'Download blocked in this view')}
+/* ---- global click routing ---- */
+document.addEventListener('click',e=>{
+ const g=e.target.closest('[data-go]');if(g){const[v,s]=g.dataset.go.split('|');if(v==='ret'){const c=$('retcard');c&&c.scrollIntoView({behavior:'auto'});return}if(v==='leads'&&s){tab=s;chip='All';$('q').value=''}go(v);return}
+ const ev=e.target.closest('[data-ev]');if(ev){const[k,id]=ev.dataset.ev.split('|');openAct(k,id);return}
+ const dy=e.target.closest('[data-day]');if(dy){calD=dy.dataset.day;calV='day';lss('lt_calv','day');render();return}
+ const cv=e.target.closest('[data-cv]');if(cv){calV=cv.dataset.cv;lss('lt_calv',calV);render();return}
+ const cn=e.target.closest('[data-cn]');if(cn){const n=+cn.dataset.cn,d=calD||today();if(!n)calD=null;else if(calV==='month'){const x=new Date(Date.parse(d.slice(0,8)+'01T00:00:00Z'));x.setUTCMonth(x.getUTCMonth()+n);calD=x.toISOString().slice(0,10)}else calD=addD(d,n*(calV==='week'?7:1));render();return}
+ const op=e.target.closest('[data-open]');if(op){open_(op.dataset.open);return}
+ const kp=e.target.closest('input[data-a=keep]');if(kp&&kp.closest('#v-dash')){const l=leads.find(x=>x.id===kp.dataset.i);if(l)toggleKeep(l);return}
+ if(e.target.closest('[data-more]')){dashAll=!dashAll;render();return}
+ const sc=e.target.closest('[data-sconf]');if(sc){const a=remList[+sc.dataset.sconf],m=a&&X.meets.find(x=>x.id===a.id);if(m)sendMeetLink(m);return}
+ const mc=e.target.closest('[data-mconf]');if(mc){const m=X.meets.find(x=>x.id===mc.dataset.mconf);if(m)sendMeetLink(m);return}
+ const so=e.target.closest('[data-sopen]');if(so){const a=remList[+so.dataset.sopen];if(a)openAct(a.k,a.id);return}
+ const sx=e.target.closest('[data-sx]');if(sx){remList.splice(+sx.dataset.sx,1);paintRem();return}
+ const ms=e.target.closest('[data-mstart]');if(ms){const m=X.meets.find(x=>x.id===ms.dataset.mstart),l=m&&leads.find(x=>x.id===m.lid);if(l)startSession(l,m);return}
+ const sd=e.target.closest('[data-sdel]');if(sd){if(sdel!==sd.dataset.sdel){sdel=sd.dataset.sdel;rMeet();return}sdel=null;xdel('meets',sd.dataset.sdel);return}
+ if(e.target.id==='trkend'){endSession();return}
+ const me=e.target.closest('[data-medit]');if(me){openMeet(me.dataset.medit);return}
+ const nv=e.target.closest('[data-nav]');if(nv){go(nv.dataset.nav);return}
+ if(e.target.id==='ctask')openTask();if(e.target.id==='cmeet'||e.target.id==='qm')openMeet()});
+$('qm').onclick=null;
+function paint(){ const od=leads.filter(over).length;$('nbl').textContent=od||'';
+ ({dash:rDash,cal:rCal,meet:rMeet,rep:rRep,set:rSet}[view]||(()=>{}))();paintRem();if($('ov').classList.contains('on'))renderMsec()}
+const _render=render;render=function(){_render();paint()};
+$('dg').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDlg()});
+setTimeout(checkSoon,1500);
+
+$('mmsg').addEventListener('input',()=>$('mmsg').dataset.dirty=1);$('mlnk').addEventListener('input',()=>$('mmsg').dataset.dirty=1);
+$('mmsv').onclick=()=>{const l=$('mlnk').value.trim();if(l&&!/^https?:\/\//i.test(l)){toast('The link must start with https://');return}settings.meetMsg=$('mmsg').value.trim()===MEETMSG?'':$('mmsg').value.trim();settings.meetLink=l;delete $('mmsg').dataset.dirty;saveSet();toast('Saved');render()};
+$('mlnew').onclick=()=>openUrl('https://meet.google.com/new');
+
+const courseText=c=>[(settings.courses[c]||'').trim(),...(((settings.extras||{})[c])||[]).map(x=>String(x).trim())].filter(Boolean).join('\n\n');
+
+go(view);
+(async()=>{try{const [db,user]=await Promise.all([claude.use('db'),claude.use('user')]);
+ if(db&&user){const id=await user.id();col=db.collection('data/users/'+id);col.onSnapshot(s=>ingest(s.docs.map(d=>d.data())),()=>{});return}}catch(e){}
+ try{const o=JSON.parse(localStorage.getItem('leads2')||localStorage.getItem('leads')||'null');if(Array.isArray(o))leads=o.map(norm);else if(o){leads=(o.leads||[]).map(norm);settings=o.settings||settings;settings.files=settings.files||{};if(o.extra){X.meets=o.extra.meets||[];X.tasks=o.extra.tasks||[];X.tpls=o.extra.tpls||[]}}}catch(e){}render();warm();setTimeout(autoLost,0)})();
+</script></body></html>
+
+</body></html>
