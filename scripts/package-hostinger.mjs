@@ -107,6 +107,11 @@ function addDirectoryToZip(zip, dirPath, zipPrefix = '') {
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
+// Also mirror unpacked dist/ contents to a non-gitignored folder so users can inspect or upload them directly
+const UNPACKED_MIRROR = path.join(OUT_DIR, 'deploy-to-public_html-enroll');
+fs.rmSync(UNPACKED_MIRROR, { recursive: true, force: true });
+fs.cpSync(DIST_DIR, UNPACKED_MIRROR, { recursive: true, force: true });
+
 const distFiles = collectFiles(DIST_DIR);
 const manifest = {
   generated_at: new Date().toISOString(),
