@@ -8,6 +8,7 @@ import {
   isStaticPreviewEnvironment,
   setUnauthorizedHandler,
   stripBasePath,
+  syncRuntimeConfig,
   type RuntimeEnvironment,
 } from '../services/api';
 import type { AdminUser, PublicSiteBundle, ThemeSettings, ToastMessage } from '../types/crm';
@@ -113,7 +114,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
       is_active: true,
       links: [
         { id: 4, label: 'Submit Enquiry', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
-        { id: 5, label: 'Admin Portal', url: '/login/', open_new_tab: false, sort_order: 2, is_active: true },
+        { id: 5, label: 'Admin Portal', url: '/enroll/login/', open_new_tab: false, sort_order: 2, is_active: true },
       ],
     },
   ],
@@ -262,6 +263,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (authOutcome.status === 'fulfilled') {
         apiReachable = true;
+        syncRuntimeConfig(authOutcome.value.data);
         setUser(authOutcome.value.data?.authenticated ? authOutcome.value.data.user : null);
         if (!warningMsg && authOutcome.value.data?.warning) {
           warningMsg = authOutcome.value.data.warning;

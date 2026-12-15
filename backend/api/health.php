@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * GET /enroll/api/health.php
+ * GET /enroll/backend/api/health.php
  * Verifies the live Hostinger PHP 8.2+ REST API runtime and centralized PDO MariaDB connection.
  * - Strictly read-only: never modifies tables or records.
  * - Never attempts MySQL authentication if DB_PASSWORD is missing or empty.
@@ -29,6 +29,9 @@ $baseMeta = [
     'base_path' => Security::basePath(),
     'api_url' => Security::apiUrl(),
     'login_url' => Security::loginUrl(),
+    'login_path' => Security::loginPath(),
+    'dashboard_url' => Security::dashboardUrl(),
+    'dashboard_path' => Security::dashboardPath(),
     'checked_at' => date('c'),
 ];
 

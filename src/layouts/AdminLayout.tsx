@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { api, getDashboardPath, getLoginPath } from '../services/api';
+import { api, getDashboardPath, getLoginPath, stripBasePath } from '../services/api';
 
 interface AdminLayoutProps {
   title: string;
@@ -58,8 +58,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   const adminLogo = publicBundle.media?.admin_logo;
 
   const isActive = (path: string) => {
-    const clean = path.replace(/\/+$/, '') || '/';
-    const dashClean = dashboardPath.replace(/\/+$/, '') || '/dashboard';
+    const clean = stripBasePath(path);
+    const dashClean = stripBasePath(dashboardPath);
     if (clean === dashClean) return route === dashClean || route === '/admin' || route === '/admin/dashboard' || route === '/dashboard';
     const shortPath = clean.replace(/^\/admin/, '');
     const adminPath = `/admin${shortPath}`;

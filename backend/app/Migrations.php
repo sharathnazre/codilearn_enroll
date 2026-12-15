@@ -365,7 +365,7 @@ final class Migrations
                         $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Cloud & DevOps', ':url' => '#enquiry-form', ':ord' => 3]);
                     } else {
                         $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Submit Enquiry', ':url' => '#enquiry-form', ':ord' => 1]);
-                        $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Admin Portal', ':url' => '/login/', ':ord' => 2]);
+                        $flStmt->execute([':sid' => $sec['id'], ':lbl' => 'Admin Portal', ':url' => '/enroll/login/', ':ord' => 2]);
                     }
                 }
             }

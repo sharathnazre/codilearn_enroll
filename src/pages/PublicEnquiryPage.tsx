@@ -502,7 +502,7 @@ export const PublicEnquiryPage: React.FC = () => {
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
             <span>
               <strong>Hostinger Production API / Database Error:</strong>{' '}
-              {apiWarning || 'Unable to verify the live PHP REST API (/enroll/api/health.php) or Hostinger MariaDB connection.'}
+              {apiWarning || 'Unable to verify the live PHP REST API (/enroll/backend/api/health.php) or Hostinger MariaDB connection.'}
             </span>
             <div className="flex items-center gap-3 shrink-0">
               <button

@@ -12,7 +12,7 @@
 export type RuntimeEnvironment = 'preview' | 'production';
 
 export const PRODUCTION_APP_URL = 'https://codilearn.com/enroll';
-export const PRODUCTION_API_URL = 'https://codilearn.com/enroll/api';
+export const PRODUCTION_API_URL = 'https://codilearn.com/enroll/backend/api';
 
 const PREVIEW_HOST_SUFFIXES = [
   '.run.app',

@@ -164,19 +164,43 @@ function formatCanonicalRoutePath(internalPath: string): string {
 export function getLoginPath(): string {
   const configured = typeof window !== 'undefined' ? window.__CRM_CONFIG__?.loginPath : undefined;
   if (configured && configured.trim() !== '') {
-    const clean = '/' + configured.trim().replace(/^\/+|\/+$/g, '');
-    return clean.endsWith('.php') ? clean : `${clean}/`;
+    return buildAppPath(configured);
   }
-  return '/login/';
+  return buildAppPath('/login/');
 }
 
 export function getDashboardPath(): string {
   const configured = typeof window !== 'undefined' ? window.__CRM_CONFIG__?.dashboardPath : undefined;
   if (configured && configured.trim() !== '') {
-    const clean = '/' + configured.trim().replace(/^\/+|\/+$/g, '');
-    return clean.endsWith('.php') ? clean : `${clean}/`;
+    return buildAppPath(configured);
   }
-  return '/dashboard/';
+  return buildAppPath('/dashboard/');
+}
+
+export function syncRuntimeConfig(meta?: {
+  app_url?: string;
+  base_path?: string;
+  api_url?: string;
+  login_url?: string;
+  login_path?: string;
+  dashboard_url?: string;
+  dashboard_path?: string;
+  installed?: boolean;
+  db_configured?: boolean;
+}): void {
+  if (typeof window === 'undefined' || !meta) return;
+  const current = window.__CRM_CONFIG__;
+  window.__CRM_CONFIG__ = {
+    appUrl: meta.app_url || current?.appUrl || getAppUrl(),
+    basePath: meta.base_path || current?.basePath || getBasePath(),
+    apiBase: meta.api_url || current?.apiBase || getApiBase(),
+    loginUrl: meta.login_url || current?.loginUrl,
+    loginPath: meta.login_path ? buildAppPath(meta.login_path) : current?.loginPath || buildAppPath('/login/'),
+    dashboardUrl: meta.dashboard_url || current?.dashboardUrl,
+    dashboardPath: meta.dashboard_path ? buildAppPath(meta.dashboard_path) : current?.dashboardPath || buildAppPath('/dashboard/'),
+    installed: typeof meta.installed === 'boolean' ? meta.installed : Boolean(current?.installed),
+    dbPasswordConfigured: typeof meta.db_configured === 'boolean' ? meta.db_configured : Boolean(current?.dbPasswordConfigured),
+  };
 }
 
 export function stripBasePath(rawPath: string): string {
@@ -260,7 +284,7 @@ export function getApiBase(): string {
     rawBase = envBase;
   } else {
     const basePath = getBasePath();
-    rawBase = basePath ? `${basePath}/api` : '/api';
+    rawBase = basePath ? `${basePath}/backend/api` : '/backend/api';
   }
 
   let normalized = rawBase.trim().replace(/\/+$/, '').replace(/(\/api)+$/i, '/api');
@@ -352,7 +376,7 @@ async function request<T>(
   } catch {
     // In Hostinger production, never show Static Preview Mode—report the real API connection error
     throw new ApiError(
-      `Unable to connect to the Hostinger PHP REST API (${url}). Verify public_html/enroll/api/ is deployed, HTTPS is active, and Apache/PHP is responding.`,
+      `Unable to connect to the Hostinger PHP REST API (${url}). Verify public_html/enroll/backend/api/ is deployed, HTTPS is active, and Apache/PHP is responding.`,
       0,
       undefined,
       true,
@@ -365,8 +389,8 @@ async function request<T>(
   if (!contentType.includes('application/json')) {
     const msg =
       res.status === 404
-        ? `Hostinger PHP API endpoint not found (HTTP 404 at ${url}). Verify public_html/enroll/api/ files are uploaded and public_html/enroll/.htaccess does not rewrite /api/ requests.`
-        : `Hostinger PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Inspect public_html/enroll/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
+        ? `Hostinger PHP API endpoint not found (HTTP 404 at ${url}). Verify public_html/enroll/backend/api/ files are uploaded and public_html/enroll/.htaccess does not rewrite /backend/api/ requests.`
+        : `Hostinger PHP API returned a non-JSON response (HTTP ${res.status} at ${url}). Inspect public_html/enroll/backend/storage/logs/php-errors.log and verify PHP 8.2+ with PDO MySQL.`;
     throw new ApiError(msg, res.status, undefined, true, false, url);
   }
 

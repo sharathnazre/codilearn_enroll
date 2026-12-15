@@ -226,7 +226,7 @@ final class Security
     public static function apiUrl(string $endpoint = ''): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $apiBase = rtrim((string)($cfg['api_url'] ?? (self::appUrl() . '/api')), '/');
+        $apiBase = rtrim((string)($cfg['api_url'] ?? (self::appUrl() . '/backend/api')), '/');
         $apiBase = preg_replace('#(/api)+$#i', '/api', $apiBase) ?? $apiBase;
         if ($endpoint === '' || $endpoint === '/') {
             return $apiBase;
@@ -238,24 +238,37 @@ final class Security
         return $clean === '' ? $apiBase : $apiBase . '/' . $clean;
     }
 
+    private static function scopedPath(string $rawPath, string $defaultSegment): string
+    {
+        $basePath = self::basePath();
+        $basePrefix = trim($basePath, '/');
+        $trimmed = trim($rawPath, '/');
+        if ($trimmed === '') {
+            $trimmed = trim($defaultSegment, '/');
+        }
+        if (
+            $basePrefix !== '' &&
+            (strcasecmp($trimmed, $basePrefix) === 0 || str_starts_with(strtolower($trimmed), strtolower($basePrefix) . '/'))
+        ) {
+            $trimmed = ltrim(substr($trimmed, strlen($basePrefix)), '/');
+        }
+        if ($trimmed === '') {
+            $trimmed = trim($defaultSegment, '/');
+        }
+        $suffix = str_ends_with(strtolower($trimmed), '.php') ? '/' . $trimmed : '/' . $trimmed . '/';
+        return $basePath . $suffix;
+    }
+
     public static function loginPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $trimmed = trim((string)($cfg['login_path'] ?? '/login/'), '/');
-        if ($trimmed === '') {
-            return '/login/';
-        }
-        return str_ends_with(strtolower($trimmed), '.php') ? '/' . $trimmed : '/' . $trimmed . '/';
+        return self::scopedPath((string)($cfg['login_path'] ?? '/enroll/login/'), 'login');
     }
 
     public static function dashboardPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $trimmed = trim((string)($cfg['dashboard_path'] ?? '/dashboard/'), '/');
-        if ($trimmed === '') {
-            return '/dashboard/';
-        }
-        return str_ends_with(strtolower($trimmed), '.php') ? '/' . $trimmed : '/' . $trimmed . '/';
+        return self::scopedPath((string)($cfg['dashboard_path'] ?? '/enroll/dashboard/'), 'dashboard');
     }
 
     public static function loginUrl(): string

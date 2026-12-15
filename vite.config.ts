@@ -8,7 +8,7 @@ export default defineConfig(({command, mode}) => {
   const isBuild = command === 'build' || mode === 'production';
   const rawBase = process.env.VITE_BASE_PATH || (isBuild ? '/enroll/' : '/');
   const basePath = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-  const prodApiBase = process.env.VITE_API_BASE || (isBuild ? 'https://codilearn.com/enroll/api' : '');
+  const prodApiBase = process.env.VITE_API_BASE || (isBuild ? 'https://codilearn.com/enroll/backend/api' : '');
 
   return {
     base: basePath,

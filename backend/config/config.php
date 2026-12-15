@@ -128,7 +128,8 @@ if ($parsedAppPath === '') {
 } else {
     $resolvedBasePath = $parsedAppPath;
 }
-$apiBaseUrl = preg_replace('#/api$#i', '', $rawAppUrl) . '/api';
+$defaultApiUrl = preg_replace('#/(backend/)?api$#i', '', $rawAppUrl) . '/backend/api';
+$apiBaseUrl = rtrim($resolveParam('APP_API_URL', 'api_url', $defaultApiUrl), '/');
 $sessionCookiePath = rtrim($resolvedBasePath, '/') . '/';
 
 return [
@@ -149,8 +150,8 @@ return [
         'url' => $rawAppUrl,
         'base_path' => $resolvedBasePath,
         'api_url' => $apiBaseUrl,
-        'login_path' => '/login/',
-        'dashboard_path' => '/dashboard/',
+        'login_path' => $resolvedBasePath . '/login/',
+        'dashboard_path' => $resolvedBasePath . '/dashboard/',
         'timezone' => $resolveParam('APP_TIMEZONE', 'app_timezone', 'Asia/Kolkata'),
         'session_name' => $resolveParam('APP_SESSION_NAME', 'session_name', 'SECRM_SESSID'),
         'session_cookie_path' => $sessionCookiePath,
