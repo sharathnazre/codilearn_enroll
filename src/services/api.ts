@@ -134,7 +134,7 @@ export function getLoginPath(): string {
   if (configured && configured.trim() !== '') {
     return '/' + configured.trim().replace(/^\/+|\/+$/g, '');
   }
-  return '/login';
+  return '/login.php';
 }
 
 export function getDashboardPath(): string {

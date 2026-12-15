@@ -149,7 +149,7 @@ return [
         'url' => $rawAppUrl,
         'base_path' => $resolvedBasePath,
         'api_url' => $apiBaseUrl,
-        'login_path' => '/login',
+        'login_path' => '/login.php',
         'dashboard_path' => '/admin/dashboard',
         'timezone' => $resolveParam('APP_TIMEZONE', 'app_timezone', 'Asia/Kolkata'),
         'session_name' => $resolveParam('APP_SESSION_NAME', 'session_name', 'SECRM_SESSID'),

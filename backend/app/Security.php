@@ -234,8 +234,8 @@ final class Security
     public static function loginPath(): string
     {
         $cfg = Database::getConfig()['app'] ?? [];
-        $path = '/' . trim((string)($cfg['login_path'] ?? '/login'), '/');
-        return $path === '/' ? '/login' : $path;
+        $path = '/' . trim((string)($cfg['login_path'] ?? '/login.php'), '/');
+        return $path === '/' ? '/login.php' : $path;
     }
 
     public static function dashboardPath(): string

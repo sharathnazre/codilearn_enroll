@@ -110,7 +110,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
       is_active: true,
       links: [
         { id: 4, label: 'Submit Enquiry', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
-        { id: 5, label: 'Admin Portal', url: '/login', open_new_tab: false, sort_order: 2, is_active: true },
+        { id: 5, label: 'Admin Portal', url: '/login.php', open_new_tab: false, sort_order: 2, is_active: true },
       ],
     },
   ],

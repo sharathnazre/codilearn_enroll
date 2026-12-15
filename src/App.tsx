@@ -49,13 +49,13 @@ const RouterView: React.FC = () => {
       return;
     }
 
-    // Normalize legacy /admin/login URL to /enroll/login
-    if (route === '/admin/login' && !user) {
+    // Normalize legacy /login or /admin/login URLs to configured /enroll/login.php
+    if ((route === '/admin/login' || (route === '/login' && loginPath !== '/login')) && !user) {
       navigate(loginPath, { replace: true });
       return;
     }
 
-    // Redirect logged-out users attempting to open any protected page to /enroll/login
+    // Redirect logged-out users attempting to open any protected page to /enroll/login.php
     if (isAdminRoute && !user) {
       navigate(loginPath, { replace: true });
       return;

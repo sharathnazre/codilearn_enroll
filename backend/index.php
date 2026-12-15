@@ -46,8 +46,15 @@ if (is_file($spaHtmlFile) && is_readable($spaHtmlFile)) {
     } else {
         $inject = '<script>window.__CRM_CONFIG__=' . json_encode($runtimeConfig, JSON_UNESCAPED_SLASHES) . ';</script>';
         $baseHref = rtrim($basePath, '/') . '/';
-        $baseTag = '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '" />';
-        $html = preg_replace('/<head>/i', "<head>\n    {$baseTag}\n    {$inject}", $html, 1) ?? $html;
+        $baseTag = stripos($html, '<base ') === false
+            ? '<base href="' . htmlspecialchars($baseHref, ENT_QUOTES, 'UTF-8') . '" />' . "\n    "
+            : '';
+        $html = preg_replace_callback(
+            '/<head>/i',
+            static fn (): string => "<head>\n    {$baseTag}{$inject}",
+            $html,
+            1
+        ) ?? $html;
         header('Content-Type: text/html; charset=utf-8');
         header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         echo $html;
