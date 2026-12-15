@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, ApiError, getBasePath } from '../services/api';
+import {
+  api,
+  ApiError,
+  buildAppPath,
+  getLoginPath,
+  setUnauthorizedHandler,
+  stripBasePath,
+} from '../services/api';
 import type { AdminUser, PublicSiteBundle, ThemeSettings, ToastMessage } from '../types/crm';
 import { applyThemeVariables, DEFAULT_CATEGORIES } from '../utils/validation';
 import { ToastContainer } from '../components/ToastContainer';
@@ -103,7 +110,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
       is_active: true,
       links: [
         { id: 4, label: 'Submit Enquiry', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
-        { id: 5, label: 'Admin Portal', url: '/admin/login', open_new_tab: false, sort_order: 2, is_active: true },
+        { id: 5, label: 'Admin Portal', url: '/login', open_new_tab: false, sort_order: 2, is_active: true },
       ],
     },
   ],
@@ -120,7 +127,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
 
 interface AppContextValue {
   route: string;
-  navigate: (path: string) => void;
+  navigate: (path: string, options?: { replace?: boolean }) => void;
   user: AdminUser | null;
   authLoading: boolean;
   apiAvailable: boolean;
@@ -139,16 +146,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 function normalizeRouteFromLocation(): string {
   if (typeof window === 'undefined') return '/';
-  const basePath = getBasePath();
-  let path = window.location.pathname;
-  if (basePath && path.startsWith(basePath)) {
-    path = path.slice(basePath.length) || '/';
-  }
-  if (path.endsWith('/index.php')) {
-    path = path.slice(0, -10) || '/';
-  }
-  if (!path.startsWith('/')) path = '/' + path;
-  return path.replace(/\/+$/, '') || '/';
+  return stripBasePath(window.location.pathname);
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -173,12 +171,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const navigate = useCallback((nextPath: string) => {
-    const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
-    const basePath = getBasePath();
-    const browserUrl = `${basePath}${normalized === '/' ? '/' : normalized}`;
-    window.history.pushState({}, '', browserUrl);
-    setRoute(normalized.replace(/\/+$/, '') || '/');
+  const navigate = useCallback((nextPath: string, options?: { replace?: boolean }) => {
+    const internal = stripBasePath(nextPath);
+    const browserUrl = buildAppPath(internal);
+    if (options?.replace) {
+      window.history.replaceState({}, '', browserUrl);
+    } else {
+      window.history.pushState({}, '', browserUrl);
+    }
+    setRoute(internal);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -187,6 +188,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler((redirectPath) => {
+      setUser(null);
+      const current = normalizeRouteFromLocation();
+      if (current === '/admin' || current.startsWith('/admin/')) {
+        navigate(redirectPath || getLoginPath(), { replace: true });
+      }
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [navigate]);
 
   const refreshAuth = useCallback(async () => {
     setAuthLoading(true);

@@ -76,7 +76,10 @@ if ($action === 'confirm') {
     }
 
     Auth::logActivity($pdo, null, (int)$reset['admin_id'], 'password_reset_completed', 'Password reset completed via token');
-    Response::ok(null, 'Password updated successfully. You may now sign in.');
+    Response::ok([
+        'redirect_url' => Security::loginUrl(),
+        'redirect_path' => Security::loginPath(),
+    ], 'Password updated successfully. You may now sign in.');
 }
 
 Response::error('Unsupported password reset action.', 400);

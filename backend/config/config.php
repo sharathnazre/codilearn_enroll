@@ -116,6 +116,21 @@ if (!$hasValue($resolvedPassword)) {
     }
 }
 
+$rawAppUrl = rtrim($resolveParam('APP_URL', 'app_url', 'https://codilearn.com/enroll'), '/');
+$rawBasePath = '/' . trim($resolveParam('APP_BASE_PATH', 'app_base_path', '/enroll'), '/');
+if ($rawBasePath === '/') {
+    $rawBasePath = '/enroll';
+}
+$parsedAppPath = rtrim((string)(parse_url($rawAppUrl, PHP_URL_PATH) ?? ''), '/');
+if ($parsedAppPath === '') {
+    $rawAppUrl .= $rawBasePath;
+    $resolvedBasePath = $rawBasePath;
+} else {
+    $resolvedBasePath = $parsedAppPath;
+}
+$apiBaseUrl = preg_replace('#/api$#i', '', $rawAppUrl) . '/api';
+$sessionCookiePath = rtrim($resolvedBasePath, '/') . '/';
+
 return [
     'db' => [
         'host' => $resolveParam('DB_HOST', 'db_host', 'srv1408.hstgr.io'),
@@ -131,10 +146,14 @@ return [
     ],
     'app' => [
         'name' => 'Student Enquiry CRM',
-        'url' => rtrim($resolveParam('APP_URL', 'app_url', 'https://codilearn.com/enroll'), '/'),
-        'base_path' => '/enroll',
+        'url' => $rawAppUrl,
+        'base_path' => $resolvedBasePath,
+        'api_url' => $apiBaseUrl,
+        'login_path' => '/login',
+        'dashboard_path' => '/admin/dashboard',
         'timezone' => $resolveParam('APP_TIMEZONE', 'app_timezone', 'Asia/Kolkata'),
         'session_name' => $resolveParam('APP_SESSION_NAME', 'session_name', 'SECRM_SESSID'),
+        'session_cookie_path' => $sessionCookiePath,
         'session_lifetime' => 7200,
         'debug' => false,
         'secret' => $appSecret,

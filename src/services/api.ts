@@ -27,6 +27,7 @@ export class ApiError extends Error {
 }
 
 let csrfTokenMemory = '';
+let unauthorizedHandler: ((redirectPath?: string) => void) | null = null;
 
 export function setCsrfToken(token: string) {
   if (token) {
@@ -38,31 +39,167 @@ export function getCsrfToken(): string {
   return csrfTokenMemory;
 }
 
-export function getApiBase(): string {
-  if (typeof window !== 'undefined' && window.__CRM_CONFIG__?.apiBase) {
-    return window.__CRM_CONFIG__.apiBase.replace(/\/+$/, '');
-  }
-  const envBase = (import.meta as any).env?.VITE_API_BASE;
-  if (envBase && typeof envBase === 'string' && envBase.trim() !== '') {
-    return envBase.replace(/\/+$/, '');
-  }
-  if (typeof window !== 'undefined') {
-    const path = window.location.pathname;
-    if (path.startsWith('/enroll')) {
-      return '/enroll/api';
+export function setUnauthorizedHandler(handler: ((redirectPath?: string) => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+function normalizeBasePathValue(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '/') return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed).pathname.replace(/\/+$/, '');
+      return parsed === '/' ? '' : parsed;
+    } catch {
+      return '';
     }
   }
-  return '/api';
+  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withSlash.replace(/\/+$/, '');
 }
 
 export function getBasePath(): string {
-  if (typeof window !== 'undefined' && window.__CRM_CONFIG__?.basePath !== undefined) {
-    return window.__CRM_CONFIG__.basePath.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const cfgBase = normalizeBasePathValue(window.__CRM_CONFIG__?.basePath);
+    if (cfgBase) return cfgBase;
+
+    const cfgAppPath = normalizeBasePathValue(window.__CRM_CONFIG__?.appUrl);
+    if (cfgAppPath) return cfgAppPath;
+
+    const pathname = window.location.pathname || '';
+    if (/^\/enroll(\/|$)/i.test(pathname)) {
+      return '/enroll';
+    }
+
+    if (typeof document !== 'undefined') {
+      const baseEl = document.querySelector('base[href]');
+      const baseHref = baseEl?.getAttribute('href');
+      const parsedBase = normalizeBasePathValue(baseHref);
+      if (parsedBase) return parsedBase;
+    }
   }
-  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/enroll')) {
-    return '/enroll';
-  }
+
+  const envBase = normalizeBasePathValue((import.meta as any).env?.VITE_BASE_PATH);
+  if (envBase) return envBase;
+
   return '';
+}
+
+export function getAppUrl(): string {
+  if (typeof window !== 'undefined' && window.__CRM_CONFIG__?.appUrl) {
+    return window.__CRM_CONFIG__.appUrl.replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin.replace(/\/+$/, '')}${getBasePath()}`;
+  }
+  return getBasePath() || 'https://codilearn.com/enroll';
+}
+
+export function getLoginPath(): string {
+  const configured = typeof window !== 'undefined' ? window.__CRM_CONFIG__?.loginPath : undefined;
+  if (configured && configured.trim() !== '') {
+    return '/' + configured.trim().replace(/^\/+|\/+$/g, '');
+  }
+  return '/login';
+}
+
+export function getDashboardPath(): string {
+  const configured = typeof window !== 'undefined' ? window.__CRM_CONFIG__?.dashboardPath : undefined;
+  if (configured && configured.trim() !== '') {
+    return '/' + configured.trim().replace(/^\/+|\/+$/g, '');
+  }
+  return '/admin/dashboard';
+}
+
+export function stripBasePath(rawPath: string): string {
+  const basePath = getBasePath();
+  let path = (rawPath || '/').trim();
+  if (/^https?:\/\//i.test(path)) {
+    try {
+      path = new URL(path).pathname;
+    } catch {
+      path = '/';
+    }
+  }
+  if (!path.startsWith('/')) {
+    path = `/${path}`;
+  }
+  if (basePath && (path.toLowerCase() === basePath.toLowerCase() || path.toLowerCase().startsWith(`${basePath.toLowerCase()}/`))) {
+    path = path.slice(basePath.length) || '/';
+  }
+  if (path.endsWith('/index.php')) {
+    path = path.slice(0, -10) || '/';
+  }
+  if (!path.startsWith('/')) {
+    path = `/${path}`;
+  }
+  return path.replace(/\/+$/, '') || '/';
+}
+
+export function buildAppPath(routePath: string): string {
+  const basePath = getBasePath();
+  const internal = stripBasePath(routePath);
+  if (internal === '/') {
+    return basePath ? `${basePath}/` : '/';
+  }
+  return `${basePath}${internal}`;
+}
+
+export function buildAppUrl(routePath = '/'): string {
+  const appUrl = getAppUrl().replace(/\/+$/, '');
+  const internal = stripBasePath(routePath);
+  if (internal === '/') {
+    return `${appUrl}/`;
+  }
+  return `${appUrl}${internal}`;
+}
+
+export function isInternalAppRoute(rawUrl: string): boolean {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || trimmed.startsWith('#') || /^(mailto:|tel:|javascript:|data:|vbscript:)/i.test(trimmed)) {
+    return false;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    const appUrl = getAppUrl().toLowerCase();
+    return trimmed.toLowerCase() === appUrl || trimmed.toLowerCase().startsWith(`${appUrl}/`);
+  }
+  return trimmed.startsWith('/');
+}
+
+export function resolveInternalUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '#';
+  if (/^(javascript:|data:|vbscript:)/i.test(trimmed)) return '#';
+  if (trimmed.startsWith('#') || /^(mailto:|tel:)/i.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) {
+    return buildAppPath(trimmed);
+  }
+  return trimmed;
+}
+
+export function getApiBase(): string {
+  let rawBase = '';
+  if (typeof window !== 'undefined' && window.__CRM_CONFIG__?.apiBase) {
+    rawBase = window.__CRM_CONFIG__.apiBase;
+  } else {
+    const envBase = (import.meta as any).env?.VITE_API_BASE;
+    if (envBase && typeof envBase === 'string' && envBase.trim() !== '') {
+      rawBase = envBase;
+    } else {
+      const basePath = getBasePath();
+      rawBase = basePath ? `${basePath}/api` : '/api';
+    }
+  }
+  // Normalize trailing slashes and prevent accidental /api/api duplicates
+  return rawBase.trim().replace(/\/+$/, '').replace(/(\/api)+$/i, '/api');
+}
+
+export function buildApiUrl(endpoint: string): string {
+  const base = getApiBase();
+  const cleanEndpoint = endpoint.trim().replace(/^\/+/, '').replace(/^api\//i, '');
+  return `${base}/${cleanEndpoint}`;
 }
 
 async function request<T>(
@@ -75,8 +212,7 @@ async function request<T>(
   } = {}
 ): Promise<ApiEnvelope<T>> {
   const { method = 'GET', body, isFormData = false, query } = options;
-  const base = getApiBase();
-  let url = `${base}/${endpoint.replace(/^\/+/, '')}`;
+  let url = buildApiUrl(endpoint);
 
   if (query) {
     const sp = new URLSearchParams();
@@ -150,6 +286,14 @@ async function request<T>(
   }
 
   if (!res.ok || !parsed.success) {
+    const cleanEp = endpoint.replace(/^\/+/, '').replace(/^api\//i, '');
+    if (res.status === 401 && cleanEp !== 'auth/login.php' && unauthorizedHandler) {
+      const serverRedirectPath =
+        parsed?.data && typeof parsed.data === 'object' && 'redirect_path' in (parsed.data as any)
+          ? String((parsed.data as any).redirect_path)
+          : getLoginPath();
+      unauthorizedHandler(serverRedirectPath);
+    }
     throw new ApiError(
       parsed?.message || `Request failed with HTTP ${res.status}.`,
       res.status,
@@ -168,21 +312,35 @@ export const api = {
     csrf_token: string;
     installed: boolean;
     db_configured: boolean;
+    app_url?: string;
+    base_path?: string;
+    api_url?: string;
+    login_url?: string;
+    login_path?: string;
+    dashboard_url?: string;
+    dashboard_path?: string;
     warning?: string;
   }>('auth/status.php'),
   login: (identifier: string, password: string) =>
-    request<{ user: any; csrf_token: string }>('auth/login.php', {
+    request<{ user: any; csrf_token: string; redirect_url?: string; redirect_path?: string }>('auth/login.php', {
       method: 'POST',
       body: { identifier, password },
     }),
-  logout: () => request('auth/logout.php', { method: 'POST', body: {} }),
+  logout: () =>
+    request<{ authenticated: boolean; csrf_token: string; redirect_url?: string; redirect_path?: string }>('auth/logout.php', {
+      method: 'POST',
+      body: {},
+    }),
   getProfile: () => request<{ user: any }>('auth/profile.php'),
   updateProfile: (payload: Record<string, any>) =>
     request<{ user: any }>('auth/profile.php', { method: 'POST', body: payload }),
   requestPasswordReset: (email: string) =>
     request('auth/reset-password.php', { method: 'POST', body: { action: 'request', email } }),
   confirmPasswordReset: (token: string, new_password: string) =>
-    request('auth/reset-password.php', { method: 'POST', body: { action: 'confirm', token, new_password } }),
+    request<{ redirect_url?: string; redirect_path?: string }>('auth/reset-password.php', {
+      method: 'POST',
+      body: { action: 'confirm', token, new_password },
+    }),
 
   // Public site bundle
   getPublicSettings: () => request<any>('settings/public.php'),
@@ -304,7 +462,7 @@ export const api = {
       if (v) sp.set(k, v);
     });
     const qs = sp.toString();
-    return `${getApiBase()}/reports/export-${format}.php${qs ? '?' + qs : ''}`;
+    return `${buildApiUrl(`reports/export-${format}.php`)}${qs ? '?' + qs : ''}`;
   },
 
   // Diagnostics

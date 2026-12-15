@@ -54,7 +54,15 @@ final class Auth
     {
         $user = self::currentUser($pdo);
         if ($user === null) {
-            Response::error('Authentication required. Please sign in to continue.', 401);
+            Response::json(
+                false,
+                'Authentication required. Please sign in to continue.',
+                [
+                    'redirect_url' => Security::loginUrl(),
+                    'redirect_path' => Security::loginPath(),
+                ],
+                401
+            );
         }
         return $user;
     }
@@ -132,15 +140,27 @@ final class Auth
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
-            setcookie(
-                session_name(),
-                '',
-                time() - 42000,
-                $params['path'],
-                $params['domain'],
-                (bool)$params['secure'],
-                (bool)$params['httponly']
-            );
+            $samesite = !empty($params['samesite']) ? (string)$params['samesite'] : 'Lax';
+            $cookiePath = $params['path'] ?: Security::cookiePath();
+            setcookie(session_name(), '', [
+                'expires' => time() - 42000,
+                'path' => $cookiePath,
+                'domain' => (string)$params['domain'],
+                'secure' => (bool)$params['secure'],
+                'httponly' => (bool)$params['httponly'],
+                'samesite' => $samesite,
+            ]);
+            // Also clear any legacy root-path cookie from earlier deployments
+            if ($cookiePath !== '/') {
+                setcookie(session_name(), '', [
+                    'expires' => time() - 42000,
+                    'path' => '/',
+                    'domain' => (string)$params['domain'],
+                    'secure' => (bool)$params['secure'],
+                    'httponly' => (bool)$params['httponly'],
+                    'samesite' => $samesite,
+                ]);
+            }
         }
         session_destroy();
     }

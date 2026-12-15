@@ -18,7 +18,14 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { api, ApiError } from '../services/api';
+import {
+  api,
+  ApiError,
+  getLoginPath,
+  isInternalAppRoute,
+  resolveInternalUrl,
+  stripBasePath,
+} from '../services/api';
 import {
   captureUtmAndReferrer,
   isValidEmail,
@@ -377,13 +384,13 @@ export const PublicEnquiryPage: React.FC = () => {
               {primaryMenuItems.slice(0, 5).map((item, idx) => (
                 <div key={item.id ?? idx} className="relative group">
                   <a
-                    href={item.url}
+                    href={resolveInternalUrl(item.url)}
                     target={item.open_new_tab ? '_blank' : undefined}
                     rel={item.open_new_tab ? 'noopener noreferrer' : undefined}
                     onClick={(e) => {
-                      if (item.url.startsWith('/admin')) {
+                      if (!item.open_new_tab && isInternalAppRoute(item.url)) {
                         e.preventDefault();
-                        navigate(item.url);
+                        navigate(stripBasePath(item.url));
                       }
                     }}
                     className="inline-flex items-center gap-1 py-1 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -397,9 +404,15 @@ export const PublicEnquiryPage: React.FC = () => {
                         {item.children.map((sub, sIdx) => (
                           <a
                             key={sub.id ?? sIdx}
-                            href={sub.url}
+                            href={resolveInternalUrl(sub.url)}
                             target={sub.open_new_tab ? '_blank' : undefined}
                             rel={sub.open_new_tab ? 'noopener noreferrer' : undefined}
+                            onClick={(e) => {
+                              if (!sub.open_new_tab && isInternalAppRoute(sub.url)) {
+                                e.preventDefault();
+                                navigate(stripBasePath(sub.url));
+                              }
+                            }}
                             className="block rounded-md px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                           >
                             {sub.label}
@@ -437,8 +450,16 @@ export const PublicEnquiryPage: React.FC = () => {
                 {primaryMenuItems.map((item, idx) => (
                   <a
                     key={item.id ?? idx}
-                    href={item.url}
-                    onClick={() => setMobileMenuOpen(false)}
+                    href={resolveInternalUrl(item.url)}
+                    target={item.open_new_tab ? '_blank' : undefined}
+                    rel={item.open_new_tab ? 'noopener noreferrer' : undefined}
+                    onClick={(e) => {
+                      setMobileMenuOpen(false);
+                      if (!item.open_new_tab && isInternalAppRoute(item.url)) {
+                        e.preventDefault();
+                        navigate(stripBasePath(item.url));
+                      }
+                    }}
                     className="py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200"
                   >
                     {item.label}
@@ -467,7 +488,7 @@ export const PublicEnquiryPage: React.FC = () => {
             </span>
             <button
               type="button"
-              onClick={() => navigate('/admin/login')}
+              onClick={() => navigate(getLoginPath())}
               className="font-semibold underline underline-offset-2 whitespace-nowrap shrink-0"
             >
               Open Admin Portal
@@ -1296,13 +1317,13 @@ export const PublicEnquiryPage: React.FC = () => {
                       .map((lnk, lIdx) => (
                         <li key={lnk.id ?? lIdx}>
                           <a
-                            href={lnk.url}
+                            href={resolveInternalUrl(lnk.url)}
                             target={lnk.open_new_tab ? '_blank' : undefined}
                             rel={lnk.open_new_tab ? 'noopener noreferrer' : undefined}
                             onClick={(e) => {
-                              if (lnk.url.startsWith('/admin')) {
+                              if (!lnk.open_new_tab && isInternalAppRoute(lnk.url)) {
                                 e.preventDefault();
-                                navigate(lnk.url);
+                                navigate(stripBasePath(lnk.url));
                               }
                             }}
                             className="hover:underline"
@@ -1320,18 +1341,18 @@ export const PublicEnquiryPage: React.FC = () => {
             <span>{footerCfg.footer_copyright || '© 2026 CodiLearn Institute. All rights reserved.'}</span>
             <div className="flex items-center gap-4">
               {footerCfg.privacy_policy_url && (
-                <a href={footerCfg.privacy_policy_url} className="hover:underline">
+                <a href={resolveInternalUrl(footerCfg.privacy_policy_url)} className="hover:underline">
                   Privacy Policy
                 </a>
               )}
               {footerCfg.terms_url && (
-                <a href={footerCfg.terms_url} className="hover:underline">
+                <a href={resolveInternalUrl(footerCfg.terms_url)} className="hover:underline">
                   Terms &amp; Conditions
                 </a>
               )}
               <button
                 type="button"
-                onClick={() => navigate('/admin/login')}
+                onClick={() => navigate(getLoginPath())}
                 className="hover:underline"
               >
                 Staff Login

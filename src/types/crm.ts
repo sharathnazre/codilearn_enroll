@@ -264,6 +264,10 @@ declare global {
       appUrl: string;
       basePath: string;
       apiBase: string;
+      loginPath?: string;
+      dashboardPath?: string;
+      loginUrl?: string;
+      dashboardUrl?: string;
       installed: boolean;
       dbPasswordConfigured: boolean;
     };

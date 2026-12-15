@@ -1,3 +1,4 @@
+DirectoryIndex index.php
 Options -Indexes
 
 # Protect sensitive directories, secret files, and dotfiles
@@ -22,7 +23,7 @@ Options -Indexes
     RewriteEngine On
     RewriteBase /enroll/
 
-    # Enforce HTTPS without redirect loops behind Hostinger proxy
+    # Enforce HTTPS while preserving the full /enroll/ subdirectory URI
     RewriteCond %{HTTPS} !=on
     RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
@@ -30,14 +31,20 @@ Options -Indexes
     # Block direct web access to internal application folders
     RewriteRule ^(app|config|database|vendor|cron|storage/logs)/ - [F,L]
 
-    # Serve existing files and directories directly (including /api/*.php, /install.php, /assets/*)
-    RewriteCond %{REQUEST_FILENAME} -f [OR]
-    RewriteCond %{REQUEST_FILENAME} -d
-    RewriteRule ^ - [L]
+    # Always route index.html through index.php so <base href="/enroll/" /> and window.__CRM_CONFIG__ are injected
+    RewriteRule ^index\.html$ index.php [L]
 
-    # Never rewrite missing /api/ routes to index.php (return real 404 JSON via api handler or Apache 404)
+    # Never rewrite missing /api/ routes to index.php (return real 404 instead of HTML)
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^api/ - [R=404,L]
 
-    # Route all frontend SPA paths (/admin/*, /courses, etc.) to index.php
+    # Serve existing physical files (api/*.php, install.php, assets/*, storage/uploads/*) directly
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    # Serve subdirectory root (/enroll/) via index.php
+    RewriteRule ^$ index.php [L]
+
+    # Route all frontend SPA paths (/login, /login/, /admin/dashboard, /admin/enquiries, etc.) to /enroll/index.php
     RewriteRule ^ index.php [L]
 </IfModule>

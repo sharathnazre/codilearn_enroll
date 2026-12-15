@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
+import { getDashboardPath, getLoginPath } from './services/api';
 import { PublicEnquiryPage } from './pages/PublicEnquiryPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { DashboardPage } from './pages/admin/DashboardPage';
@@ -12,14 +13,53 @@ import { SettingsPage } from './pages/admin/SettingsPage';
 import { DiagnosticsPage } from './pages/admin/DiagnosticsPage';
 
 const RouterView: React.FC = () => {
-  const { route, user, authLoading } = useApp();
+  const { route, navigate, user, authLoading } = useApp();
+  const loginPath = getLoginPath();
+  const dashboardPath = getDashboardPath();
 
-  if (route === '/admin/login') {
+  const isLoginRoute = route === loginPath || route === '/login' || route === '/admin/login';
+  const isAdminRoute = !isLoginRoute && (route === '/admin' || route.startsWith('/admin/'));
+
+  useEffect(() => {
+    if (authLoading) return;
+
+    // Redirect already-authenticated users away from login to /enroll/admin/dashboard
+    if (isLoginRoute && user) {
+      navigate(dashboardPath, { replace: true });
+      return;
+    }
+
+    // Normalize legacy /admin/login URL to /enroll/login
+    if (route === '/admin/login' && !user) {
+      navigate(loginPath, { replace: true });
+      return;
+    }
+
+    // Redirect logged-out users attempting to open any admin page to /enroll/login
+    if (isAdminRoute && !user) {
+      navigate(loginPath, { replace: true });
+      return;
+    }
+
+    // Normalize bare /admin to /enroll/admin/dashboard
+    if (user && route === '/admin') {
+      navigate(dashboardPath, { replace: true });
+    }
+  }, [authLoading, dashboardPath, isAdminRoute, isLoginRoute, loginPath, navigate, route, user]);
+
+  if (isLoginRoute) {
+    if (authLoading) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+          Verifying administrator session...
+        </div>
+      );
+    }
     if (user) return <DashboardPage />;
     return <AdminLoginPage />;
   }
 
-  if (route === '/admin' || route.startsWith('/admin/')) {
+  if (isAdminRoute) {
     if (authLoading) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">

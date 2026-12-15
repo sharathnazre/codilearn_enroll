@@ -261,7 +261,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
             <div class="alert alert-ok">
                 This installation is locked (<code>storage/install.lock</code> exists). Public reinstallation is disabled to protect existing CRM data.
             </div>
-            <p><a class="btn" href="<?= Security::e(Security::appUrl('admin/login')) ?>">Open Admin Login</a></p>
+            <p><a class="btn" href="<?= Security::e(Security::loginUrl()) ?>">Open Admin Login</a></p>
         <?php endif; ?>
     </div>
 

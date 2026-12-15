@@ -22,4 +22,6 @@ Security::startSession();
 Response::ok([
     'authenticated' => false,
     'csrf_token' => Security::getCsrfToken(),
+    'redirect_url' => Security::loginUrl(),
+    'redirect_path' => Security::loginPath(),
 ], 'Signed out successfully.');

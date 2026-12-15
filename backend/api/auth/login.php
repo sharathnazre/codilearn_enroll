@@ -25,4 +25,6 @@ $user = Auth::login($pdo, $identifier, $password);
 Response::ok([
     'user' => $user,
     'csrf_token' => Security::getCsrfToken(),
+    'redirect_url' => Security::dashboardUrl(),
+    'redirect_path' => Security::dashboardPath(),
 ], 'Signed in successfully.');

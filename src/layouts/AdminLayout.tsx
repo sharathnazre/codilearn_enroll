@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { api } from '../services/api';
+import { api, getDashboardPath, getLoginPath } from '../services/api';
 
 interface AdminLayoutProps {
   title: string;
@@ -28,8 +28,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   const { route, navigate, user, setUser, darkMode, toggleDarkMode, hasPermission, toast, publicBundle } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const dashboardPath = getDashboardPath();
+
   const navItems = [
-    { path: '/admin', label: 'Dashboard', icon: BarChart3, show: true },
+    { path: dashboardPath, label: 'Dashboard', icon: BarChart3, show: true },
     { path: '/admin/enquiries', label: 'Enquiries', icon: Inbox, show: true },
     { path: '/admin/followups', label: 'Follow-ups', icon: CalendarClock, show: hasPermission('followups.manage') },
     { path: '/admin/courses', label: 'Courses & Statuses', icon: BookOpen, show: hasPermission('courses.manage') || hasPermission('statuses.manage') },
@@ -39,20 +41,24 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
   ].filter((i) => i.show);
 
   const handleLogout = async () => {
+    let redirectTarget = getLoginPath();
     try {
-      await api.logout();
+      const res = await api.logout();
+      if (res?.data?.redirect_path) {
+        redirectTarget = res.data.redirect_path;
+      }
     } catch {
       // Clear local session state regardless
     }
     setUser(null);
     toast('info', 'Signed Out', 'Your administrator session has ended.');
-    navigate('/admin/login');
+    navigate(redirectTarget, { replace: true });
   };
 
   const adminLogo = publicBundle.media?.admin_logo;
 
   const isActive = (path: string) => {
-    if (path === '/admin') return route === '/admin';
+    if (path === dashboardPath) return route === dashboardPath || route === '/admin';
     return route === path || route.startsWith(`${path}/`);
   };
 
@@ -75,7 +81,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => navigate('/admin')}
+            onClick={() => navigate(dashboardPath)}
             className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 dark:text-white truncate"
           >
             {adminLogo?.url ? (

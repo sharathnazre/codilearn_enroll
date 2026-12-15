@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, KeyRound, Lock, ShieldCheck, User } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { api, ApiError } from '../services/api';
+import { api, ApiError, getDashboardPath, getLoginPath } from '../services/api';
 
 export const AdminLoginPage: React.FC = () => {
   const { navigate, setUser, apiAvailable, apiWarning, toast, publicBundle } = useApp();
@@ -31,7 +31,7 @@ export const AdminLoginPage: React.FC = () => {
       const res = await api.login(identifier.trim(), password);
       setUser(res.data.user);
       toast('success', 'Signed In', `Welcome back, ${res.data.user.full_name}`);
-      navigate('/admin');
+      navigate(res.data.redirect_path || getDashboardPath(), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Sign-in failed. Please try again.');
     } finally {
@@ -66,6 +66,7 @@ export const AdminLoginPage: React.FC = () => {
       setInfo(res.message);
       setMode('login');
       setPassword('');
+      navigate(res.data?.redirect_path || getLoginPath(), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to update password.');
     } finally {

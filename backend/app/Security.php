@@ -17,25 +17,35 @@ final class Security
         }
 
         $cfg = Database::getConfig()['app'];
+        $appUrl = (string)($cfg['url'] ?? 'https://codilearn.com/enroll');
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
-            || ((int)($_SERVER['SERVER_PORT'] ?? 80) === 443);
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https')
+            || (stripos((string)($_SERVER['HTTP_CF_VISITOR'] ?? ''), '"https"') !== false)
+            || ((int)($_SERVER['SERVER_PORT'] ?? 80) === 443)
+            || str_starts_with(strtolower($appUrl), 'https://');
+
+        $cookiePath = self::cookiePath();
+        $lifetime = (int)($cfg['session_lifetime'] ?? 7200);
 
         session_name((string)($cfg['session_name'] ?? 'SECRM_SESSID'));
         session_set_cookie_params([
-            'lifetime' => (int)($cfg['session_lifetime'] ?? 7200),
-            'path' => '/',
+            'lifetime' => $lifetime,
+            'path' => $cookiePath,
+            'domain' => '',
             'secure' => $isHttps,
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
+        ini_set('session.cookie_path', $cookiePath);
+        ini_set('session.cookie_httponly', '1');
+        ini_set('session.cookie_secure', $isHttps ? '1' : '0');
+        ini_set('session.cookie_samesite', 'Lax');
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
         session_start();
 
         // Enforce session idle timeout
-        $timeout = (int)($cfg['session_lifetime'] ?? 7200);
-        if (isset($_SESSION['_last_activity']) && (time() - (int)$_SESSION['_last_activity']) > $timeout) {
+        if (isset($_SESSION['_last_activity']) && (time() - (int)$_SESSION['_last_activity']) > $lifetime) {
             $_SESSION = [];
             session_regenerate_id(true);
         }
@@ -171,13 +181,85 @@ final class Security
         return $clean;
     }
 
+    public static function basePath(): string
+    {
+        $cfg = Database::getConfig()['app'] ?? [];
+        $basePath = trim((string)($cfg['base_path'] ?? ''), '/');
+        if ($basePath === '') {
+            $parsed = trim((string)(parse_url((string)($cfg['url'] ?? 'https://codilearn.com/enroll'), PHP_URL_PATH) ?? ''), '/');
+            $basePath = $parsed !== '' ? $parsed : 'enroll';
+        }
+        return '/' . $basePath;
+    }
+
+    public static function cookiePath(): string
+    {
+        $cfg = Database::getConfig()['app'] ?? [];
+        $raw = (string)($cfg['session_cookie_path'] ?? '');
+        if ($raw !== '') {
+            return '/' . trim($raw, '/') . '/';
+        }
+        return rtrim(self::basePath(), '/') . '/';
+    }
+
     public static function appUrl(string $path = ''): string
     {
         $base = rtrim((string)(Database::getConfig()['app']['url'] ?? 'https://codilearn.com/enroll'), '/');
-        if ($path === '') {
+        if ($path === '' || $path === '/') {
             return $base;
         }
-        return $base . '/' . ltrim($path, '/');
+        $clean = ltrim($path, '/');
+        $basePrefix = trim(self::basePath(), '/');
+        if ($basePrefix !== '' && (strcasecmp($clean, $basePrefix) === 0 || str_starts_with(strtolower($clean), strtolower($basePrefix) . '/'))) {
+            $clean = ltrim(substr($clean, strlen($basePrefix)), '/');
+        }
+        return $clean === '' ? $base : $base . '/' . $clean;
+    }
+
+    public static function apiUrl(string $endpoint = ''): string
+    {
+        $cfg = Database::getConfig()['app'] ?? [];
+        $apiBase = rtrim((string)($cfg['api_url'] ?? (self::appUrl() . '/api')), '/');
+        $apiBase = preg_replace('#(/api)+$#i', '/api', $apiBase) ?? $apiBase;
+        if ($endpoint === '' || $endpoint === '/') {
+            return $apiBase;
+        }
+        $clean = ltrim($endpoint, '/');
+        if (str_starts_with(strtolower($clean), 'api/')) {
+            $clean = ltrim(substr($clean, 4), '/');
+        }
+        return $clean === '' ? $apiBase : $apiBase . '/' . $clean;
+    }
+
+    public static function loginPath(): string
+    {
+        $cfg = Database::getConfig()['app'] ?? [];
+        $path = '/' . trim((string)($cfg['login_path'] ?? '/login'), '/');
+        return $path === '/' ? '/login' : $path;
+    }
+
+    public static function dashboardPath(): string
+    {
+        $cfg = Database::getConfig()['app'] ?? [];
+        $path = '/' . trim((string)($cfg['dashboard_path'] ?? '/admin/dashboard'), '/');
+        return $path === '/' ? '/admin/dashboard' : $path;
+    }
+
+    public static function loginUrl(): string
+    {
+        return self::appUrl(self::loginPath());
+    }
+
+    public static function dashboardUrl(): string
+    {
+        return self::appUrl(self::dashboardPath());
+    }
+
+    public static function redirectTo(string $path = '', int $status = 302): never
+    {
+        $target = self::appUrl($path);
+        header('Location: ' . $target, true, $status);
+        exit;
     }
 
     public static function e(string $value): string
