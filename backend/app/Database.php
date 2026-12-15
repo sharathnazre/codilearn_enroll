@@ -255,6 +255,10 @@ final class Database
         if (!class_exists(Migrations::class) && is_file(__DIR__ . '/Migrations.php')) {
             require_once __DIR__ . '/Migrations.php';
         }
+        if (!class_exists(SchemaInspector::class) && is_file(__DIR__ . '/SchemaInspector.php')) {
+            require_once __DIR__ . '/SchemaInspector.php';
+        }
+
         $readOnly = self::runReadOnlyTest();
         if (!$readOnly['pass']) {
             return [
@@ -263,9 +267,24 @@ final class Database
                 'read_permission_verified' => false,
                 'total_tables' => 0,
                 'existing_tables' => [],
-                'missing_tables' => Migrations::REQUIRED_TABLES,
+                'extra_tables' => [],
+                'table_inventory' => [],
+                'missing_tables' => SchemaInspector::getAllRequiredTables(),
+                'missing_core_tables' => SchemaInspector::CORE_TABLES,
+                'missing_advanced_tables' => SchemaInspector::ADVANCED_TABLES,
                 'missing_columns' => [],
+                'missing_indexes' => [],
+                'missing_foreign_keys' => [],
+                'table_issues' => [],
+                'column_issues' => [],
+                'index_issues' => [],
+                'fk_issues' => [],
+                'tables_pass' => false,
+                'columns_pass' => false,
+                'indexes_pass' => false,
+                'foreign_keys_pass' => false,
                 'record_counts' => [],
+                'payment_tables' => [],
                 'admin_accounts_exist' => false,
                 'enquiries_accessible' => false,
                 'error' => (string)($readOnly['error'] ?? 'Unable to connect to Hostinger MariaDB.'),
@@ -274,49 +293,11 @@ final class Database
 
         try {
             $pdo = self::connection();
-            $existingTables = is_array($readOnly['tables']) ? array_values($readOnly['tables']) : [];
-            sort($existingTables);
+            $schema = SchemaInspector::inspectFullSchema($pdo);
+            $existingTables = $schema['existing_tables'];
             $tableLookup = array_flip($existingTables);
 
-            // 1. Verify expected CRM tables without creating any missing tables
-            $missingTables = [];
-            foreach (Migrations::REQUIRED_TABLES as $reqTable) {
-                if (!isset($tableLookup[$reqTable])) {
-                    $missingTables[] = $reqTable;
-                }
-            }
-
-            // 2. Verify core columns on key existing tables via parameterized INFORMATION_SCHEMA lookup
-            $expectedColumns = [
-                'crm_admins' => ['id', 'role_id', 'username', 'email', 'password_hash', 'is_active'],
-                'crm_roles' => ['id', 'slug', 'name'],
-                'crm_enquiries' => ['id', 'enquiry_code', 'full_name', 'mobile_number', 'status_name', 'created_at'],
-                'crm_courses' => ['id', 'title', 'is_active'],
-                'crm_followups' => ['id', 'enquiry_id', 'followup_date', 'status'],
-                'crm_admissions' => ['id', 'enquiry_id', 'course_id'],
-                'crm_settings' => ['setting_group', 'setting_key', 'setting_value'],
-            ];
-
-            $missingColumns = [];
-            $colStmt = $pdo->prepare(
-                "SELECT COLUMN_NAME
-                 FROM INFORMATION_SCHEMA.COLUMNS
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl"
-            );
-            foreach ($expectedColumns as $tbl => $cols) {
-                if (!isset($tableLookup[$tbl])) {
-                    continue;
-                }
-                $colStmt->execute([':tbl' => $tbl]);
-                $presentCols = array_flip(array_map('strtolower', $colStmt->fetchAll(PDO::FETCH_COLUMN)));
-                foreach ($cols as $col) {
-                    if (!isset($presentCols[strtolower($col)])) {
-                        $missingColumns[] = $tbl . '.' . $col;
-                    }
-                }
-            }
-
-            // 3. Strictly read-only record accessibility checks (counts only; no PII exposed, zero writes)
+            // Strictly read-only record accessibility checks (counts only; no PII exposed, zero writes)
             $safeCount = static function (PDO $db, string $tableName) use ($tableLookup): ?int {
                 if (!isset($tableLookup[$tableName])) {
                     return null;
@@ -329,8 +310,23 @@ final class Database
 
             $adminsTotal = $safeCount($pdo, 'crm_admins');
             $adminsActive = null;
-            if (isset($tableLookup['crm_admins']) && !in_array('crm_admins.is_active', $missingColumns, true)) {
-                $adminsActive = (int)$pdo->query("SELECT COUNT(*) FROM `crm_admins` WHERE is_active = 1 AND deleted_at IS NULL")->fetchColumn();
+            if (isset($tableLookup['crm_admins'])) {
+                $colCheck = $pdo->prepare(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_admins' AND COLUMN_NAME = :c"
+                );
+                $colCheck->execute([':c' => 'is_active']);
+                $hasIsActive = (int)$colCheck->fetchColumn() > 0;
+                $colCheck->execute([':c' => 'deleted_at']);
+                $hasDeletedAt = (int)$colCheck->fetchColumn() > 0;
+
+                if ($hasIsActive && $hasDeletedAt) {
+                    $adminsActive = (int)$pdo->query("SELECT COUNT(*) FROM `crm_admins` WHERE is_active = 1 AND deleted_at IS NULL")->fetchColumn();
+                } elseif ($hasIsActive) {
+                    $adminsActive = (int)$pdo->query("SELECT COUNT(*) FROM `crm_admins` WHERE is_active = 1")->fetchColumn();
+                } else {
+                    $adminsActive = $adminsTotal;
+                }
             }
 
             $recordCounts = [
@@ -342,6 +338,10 @@ final class Database
                 'crm_enquiries' => $safeCount($pdo, 'crm_enquiries'),
                 'crm_followups' => $safeCount($pdo, 'crm_followups'),
                 'crm_admissions' => $safeCount($pdo, 'crm_admissions'),
+                'crm_meetings' => $safeCount($pdo, 'crm_meetings'),
+                'crm_sessions' => $safeCount($pdo, 'crm_sessions'),
+                'crm_tasks' => $safeCount($pdo, 'crm_tasks'),
+                'crm_message_templates' => $safeCount($pdo, 'crm_message_templates'),
                 'crm_settings' => $safeCount($pdo, 'crm_settings'),
             ];
 
@@ -355,7 +355,18 @@ final class Database
 
             $adminAccountsExist = ($adminsActive !== null && $adminsActive > 0) || ($adminsTotal !== null && $adminsTotal > 0);
             $enquiriesAccessible = $recordCounts['crm_enquiries'] !== null;
-            $schemaComplete = empty($missingTables) && empty($missingColumns);
+            $schemaComplete = $schema['tables_pass'] && $schema['columns_pass'];
+
+            $errorParts = [];
+            if (!empty($schema['missing_tables'])) {
+                $errorParts[] = 'Missing tables: ' . implode(', ', $schema['missing_tables']);
+            }
+            if (!empty($schema['missing_columns'])) {
+                $errorParts[] = 'Missing columns: ' . implode(', ', $schema['missing_columns']);
+            }
+            if (!$adminAccountsExist) {
+                $errorParts[] = 'No active administrator accounts found in crm_admins';
+            }
 
             return [
                 'pass' => $schemaComplete && $adminAccountsExist && $enquiriesAccessible,
@@ -364,18 +375,31 @@ final class Database
                 'active_database' => $readOnly['active_database'],
                 'server_version' => $readOnly['server_version'],
                 'connection_charset' => $readOnly['connection_charset'],
-                'total_tables' => count($existingTables),
+                'total_tables' => $schema['total_tables'],
                 'existing_tables' => $existingTables,
-                'required_crm_tables_count' => count(Migrations::REQUIRED_TABLES),
-                'missing_tables' => $missingTables,
-                'missing_columns' => $missingColumns,
+                'extra_tables' => $schema['extra_tables'],
+                'table_inventory' => $schema['table_inventory'],
+                'required_crm_tables_count' => count(SchemaInspector::getAllRequiredTables()),
+                'missing_tables' => $schema['missing_tables'],
+                'missing_core_tables' => $schema['missing_core_tables'],
+                'missing_advanced_tables' => $schema['missing_advanced_tables'],
+                'missing_columns' => $schema['missing_columns'],
+                'missing_indexes' => $schema['missing_indexes'],
+                'missing_foreign_keys' => $schema['missing_foreign_keys'],
+                'matched_aliases' => $schema['matched_aliases'],
+                'table_issues' => $schema['table_issues'],
+                'column_issues' => $schema['column_issues'],
+                'index_issues' => $schema['index_issues'],
+                'fk_issues' => $schema['fk_issues'],
+                'tables_pass' => $schema['tables_pass'],
+                'columns_pass' => $schema['columns_pass'],
+                'indexes_pass' => $schema['indexes_pass'],
+                'foreign_keys_pass' => $schema['foreign_keys_pass'],
                 'record_counts' => $recordCounts,
                 'payment_tables' => $paymentTables,
                 'admin_accounts_exist' => $adminAccountsExist,
                 'enquiries_accessible' => $enquiriesAccessible,
-                'error' => !$schemaComplete
-                    ? 'Missing required tables or columns detected; no automatic schema changes were performed.'
-                    : (!$adminAccountsExist ? 'No active administrator accounts found in crm_admins.' : null),
+                'error' => empty($errorParts) ? null : implode(' | ', $errorParts),
             ];
         } catch (Throwable $e) {
             return [
@@ -384,8 +408,22 @@ final class Database
                 'read_permission_verified' => false,
                 'total_tables' => count($readOnly['tables'] ?? []),
                 'existing_tables' => is_array($readOnly['tables'] ?? null) ? $readOnly['tables'] : [],
+                'extra_tables' => [],
+                'table_inventory' => [],
                 'missing_tables' => [],
+                'missing_core_tables' => [],
+                'missing_advanced_tables' => [],
                 'missing_columns' => [],
+                'missing_indexes' => [],
+                'missing_foreign_keys' => [],
+                'table_issues' => [],
+                'column_issues' => [],
+                'index_issues' => [],
+                'fk_issues' => [],
+                'tables_pass' => false,
+                'columns_pass' => false,
+                'indexes_pass' => false,
+                'foreign_keys_pass' => false,
                 'record_counts' => [],
                 'payment_tables' => [],
                 'admin_accounts_exist' => false,
@@ -397,9 +435,10 @@ final class Database
 
     /**
      * Separate rollback-based diagnostic write test.
-     * Never touches existing business/enquiry tables and leaves zero committed rows behind.
-     * - If crm_database_diagnostics exists, tests transactional INSERT -> SELECT -> ROLLBACK on it.
-     * - Otherwise uses a session-scoped InnoDB TEMPORARY TABLE so no persistent schema changes occur.
+     * Never touches existing business/enquiry/payment tables and leaves zero committed rows behind.
+     * - Uses parameterized INFORMATION_SCHEMA lookup (never SHOW TABLES LIKE ?, avoiding MariaDB Error 1064).
+     * - If crm_database_diagnostics exists with expected columns, runs BEGIN -> INSERT -> SELECT -> ROLLBACK -> VERIFY on it.
+     * - Otherwise uses a session-scoped InnoDB TEMPORARY TABLE so zero persistent schema changes occur.
      */
     public static function runRollbackWriteTest(): array
     {
@@ -410,19 +449,37 @@ final class Database
         try {
             $pdo = self::connection();
 
-            $existsStmt = $pdo->prepare("SHOW TABLES LIKE :tbl");
+            // Parameterized INFORMATION_SCHEMA check works cleanly under native prepares (MariaDB 10.4–12.x & MySQL 8)
+            $existsStmt = $pdo->prepare(
+                "SELECT COUNT(*)
+                 FROM information_schema.TABLES
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :tbl"
+            );
             $existsStmt->execute([':tbl' => 'crm_database_diagnostics']);
-            $hasDiagnosticTable = (bool)$existsStmt->fetchColumn();
+            $hasDiagnosticTable = (int)$existsStmt->fetchColumn() > 0;
 
+            $diagTableUsable = false;
             if ($hasDiagnosticTable) {
+                $colStmt = $pdo->prepare(
+                    "SELECT COUNT(*)
+                     FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE()
+                       AND TABLE_NAME = :tbl
+                       AND COLUMN_NAME IN ('test_token', 'payload')"
+                );
+                $colStmt->execute([':tbl' => 'crm_database_diagnostics']);
+                $diagTableUsable = (int)$colStmt->fetchColumn() === 2;
+            }
+
+            if ($diagTableUsable) {
                 $targetTable = 'crm_database_diagnostics';
-                $mode = 'crm_database_diagnostics (InnoDB rollback)';
+                $mode = 'crm_database_diagnostics (InnoDB transaction rollback)';
             } else {
                 $usedTemporaryTable = true;
                 $targetTable = $tmpTable;
                 $mode = 'session temporary InnoDB table (zero persistent footprint)';
                 $pdo->exec(
-                    "CREATE TEMPORARY TABLE {$tmpTable} (
+                    "CREATE TEMPORARY TABLE `{$tmpTable}` (
                         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                         test_token VARCHAR(120) NOT NULL UNIQUE,
                         payload VARCHAR(255) NOT NULL,
@@ -432,26 +489,36 @@ final class Database
             }
 
             $token = 'diag-' . date('YmdHis') . '-' . bin2hex(random_bytes(8));
-            $payload = 'rollback-check-' . bin2hex(random_bytes(6));
+            $payload = 'CRM_DIAGNOSTIC_' . bin2hex(random_bytes(6));
 
             $pdo->beginTransaction();
-            $ins = $pdo->prepare("INSERT INTO {$targetTable} (test_token, payload) VALUES (:t, :p)");
-            $ins->execute([':t' => $token, ':p' => $payload]);
 
-            $sel = $pdo->prepare("SELECT payload FROM {$targetTable} WHERE test_token = :t LIMIT 1");
-            $sel->execute([':t' => $token]);
+            $ins = $pdo->prepare(
+                "INSERT INTO `{$targetTable}` (test_token, payload) VALUES (:token, :payload)"
+            );
+            $ins->execute([
+                ':token' => $token,
+                ':payload' => $payload,
+            ]);
+
+            $sel = $pdo->prepare(
+                "SELECT payload FROM `{$targetTable}` WHERE test_token = :token LIMIT 1"
+            );
+            $sel->execute([':token' => $token]);
             $stored = (string)$sel->fetchColumn();
             $writeVerified = hash_equals($payload, $stored);
 
             $pdo->rollBack();
 
-            $verify = $pdo->prepare("SELECT COUNT(*) FROM {$targetTable} WHERE test_token = :t");
-            $verify->execute([':t' => $token]);
+            $verify = $pdo->prepare(
+                "SELECT COUNT(*) FROM `{$targetTable}` WHERE test_token = :token"
+            );
+            $verify->execute([':token' => $token]);
             $remaining = (int)$verify->fetchColumn();
             $rollbackVerified = ($remaining === 0);
 
             if ($usedTemporaryTable) {
-                $pdo->exec("DROP TEMPORARY TABLE IF EXISTS {$tmpTable}");
+                $pdo->exec("DROP TEMPORARY TABLE IF EXISTS `{$tmpTable}`");
             }
 
             $elapsedMs = round((microtime(true) - $started) * 1000, 2);
@@ -459,14 +526,15 @@ final class Database
 
             return [
                 'pass' => $pass,
+                'table' => $targetTable,
                 'mode' => $mode,
                 'write_verified' => $writeVerified,
                 'rollback_verified' => $rollbackVerified,
                 'remaining_rows' => $remaining,
                 'latency_ms' => $elapsedMs,
                 'detail' => $pass
-                    ? sprintf('Write & readback verified and rolled back cleanly (%s; 0 rows left; %s ms).', $mode, number_format($elapsedMs, 2))
-                    : sprintf('Diagnostic test mismatch (write=%s, remaining_rows=%d).', $writeVerified ? 'ok' : 'fail', $remaining),
+                    ? sprintf('Transactional INSERT -> SELECT -> ROLLBACK verified on %s (%s; 0 rows remaining; %s ms).', $targetTable, $mode, number_format($elapsedMs, 2))
+                    : sprintf('Diagnostic test mismatch on %s (write=%s, remaining_rows=%d).', $targetTable, $writeVerified ? 'ok' : 'fail', $remaining),
                 'error' => $pass ? null : 'Rollback-based diagnostic write test did not verify cleanly.',
             ];
         } catch (Throwable $e) {
@@ -479,7 +547,7 @@ final class Database
             }
             if ($usedTemporaryTable && self::$pdo instanceof PDO) {
                 try {
-                    self::$pdo->exec("DROP TEMPORARY TABLE IF EXISTS {$tmpTable}");
+                    self::$pdo->exec("DROP TEMPORARY TABLE IF EXISTS `{$tmpTable}`");
                 } catch (Throwable) {
                     // Ignore temporary table cleanup error
                 }
@@ -487,6 +555,7 @@ final class Database
             $elapsedMs = round((microtime(true) - $started) * 1000, 2);
             return [
                 'pass' => false,
+                'table' => $usedTemporaryTable ? $tmpTable : 'crm_database_diagnostics',
                 'mode' => $usedTemporaryTable ? 'session temporary InnoDB table' : 'crm_database_diagnostics',
                 'write_verified' => false,
                 'rollback_verified' => false,

@@ -45,6 +45,13 @@ final class Migrations
         'crm_database_diagnostics',
         'crm_login_attempts',
         'crm_password_resets',
+        'crm_lost_reasons',
+        'crm_meetings',
+        'crm_sessions',
+        'crm_tasks',
+        'crm_message_templates',
+        'crm_communication_logs',
+        'crm_attachments',
     ];
 
     public static function getExistingTables(PDO $pdo): array
@@ -482,6 +489,62 @@ final class Migrations
                         $tplStmt->execute([':ch' => $ch, ':cat' => $cat, ':nm' => $nm, ':sub' => $sub, ':bd' => $bd, ':ord' => $ord]);
                     }
                 }
+            }
+        );
+
+        // Step 7: Idempotent missing-index & diagnostic table verification (v2026_12_15_0007)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_15_0007_schema_indexes_and_validation',
+            'Ensure diagnostic table exists and add missing performance indexes idempotently',
+            static function (PDO $db): void {
+                // Ensure dedicated diagnostic table exists without affecting existing rows
+                $db->exec(
+                    "CREATE TABLE IF NOT EXISTS crm_database_diagnostics (
+                        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                        test_token VARCHAR(120) NOT NULL UNIQUE,
+                        payload VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+
+                // Cross-compatible helper: adds index ONLY if table & target columns exist and index is absent
+                $addIndexIfMissing = static function (string $table, string $indexName, array $columns) use ($db): void {
+                    if (!preg_match('/^[a-zA-Z0-9_]+$/', $table) || !preg_match('/^[a-zA-Z0-9_]+$/', $indexName)) {
+                        return;
+                    }
+                    $colChk = $db->prepare(
+                        "SELECT COUNT(*) FROM information_schema.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+                    );
+                    foreach ($columns as $col) {
+                        if (!preg_match('/^[a-zA-Z0-9_]+$/', $col)) {
+                            return;
+                        }
+                        $colChk->execute([':t' => $table, ':c' => $col]);
+                        if ((int)$colChk->fetchColumn() === 0) {
+                            return;
+                        }
+                    }
+
+                    $idxChk = $db->prepare(
+                        "SELECT COUNT(*) FROM information_schema.STATISTICS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND INDEX_NAME = :i"
+                    );
+                    $idxChk->execute([':t' => $table, ':i' => $indexName]);
+                    if ((int)$idxChk->fetchColumn() > 0) {
+                        return;
+                    }
+
+                    $colList = implode(', ', array_map(static fn (string $c): string => "`{$c}`", $columns));
+                    $db->exec("ALTER TABLE `{$table}` ADD INDEX `{$indexName}` ({$colList})");
+                };
+
+                $addIndexIfMissing('crm_enquiries', 'idx_crm_enq_priority', ['priority']);
+                $addIndexIfMissing('crm_enquiries', 'idx_crm_enq_retention', ['retention_keep_active', 'retention_off_at']);
+                $addIndexIfMissing('crm_enquiries', 'idx_crm_enq_next_fu', ['next_followup_date']);
+                $addIndexIfMissing('crm_enquiries', 'idx_crm_enq_lost_reason', ['lost_reason_id']);
+                $addIndexIfMissing('crm_followups', 'idx_crm_fu_priority', ['priority']);
             }
         );
 

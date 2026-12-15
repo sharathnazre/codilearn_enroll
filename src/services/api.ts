@@ -727,6 +727,11 @@ export const api = {
 
   // Diagnostics
   getDiagnosticsStatus: () => request<any>('diagnostics/status.php'),
+  previewMigrationPlan: () =>
+    request<any>('diagnostics/database-test.php', {
+      method: 'POST',
+      body: { action: 'preview_migration_plan' },
+    }),
   runDatabaseTest: (
     action: 'run_diagnostics' | 'run_migrations' | 'create_test_enquiry' = 'run_diagnostics',
     confirmSchemaMutation = false

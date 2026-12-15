@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-15T22:04:51.345Z",
+  "generated_at": "2026-12-15T22:18:04.359Z",
   "vite_base": "/",
   "production_url": "https://enroll.codilearn.com/",
   "app_url": "https://enroll.codilearn.com",
@@ -10,8 +10,8 @@
   "src_main_tsx_absent": true,
   "legacy_enroll_path_absent": true,
   "htaccess_mime_types_configured": true,
-  "generated_js": "/assets/index-Bxin2qr0.js",
-  "generated_css": "/assets/index-Dt42KFjx.css",
+  "generated_js": "/assets/index-ChPpoiJO.js",
+  "generated_css": "/assets/index-DhABsX06.css",
   "frontend_files": [
     {
       "relative_path": ".htaccess",
@@ -26,22 +26,22 @@
       "sha256": "d24abee54c7560d518d35b2ae368e438347b3dce264dfeb5383971dfca6b7a19"
     },
     {
-      "relative_path": "assets/index-Bxin2qr0.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-Bxin2qr0.js",
-      "bytes": 1163953,
-      "sha256": "688901e8c7ce0bdc106ac84381b7875cd77658d483c4db1c1e831fa8f20fea81"
+      "relative_path": "assets/index-ChPpoiJO.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-ChPpoiJO.js",
+      "bytes": 1174272,
+      "sha256": "ebf1cc017575c2251a9157df8ef89ffb2d2fa7640bc12080b19ef57f5a19ca79"
     },
     {
-      "relative_path": "assets/index-Dt42KFjx.css",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-Dt42KFjx.css",
-      "bytes": 56955,
-      "sha256": "fc73598cc59c257f602d086bcf77ec01ac75fdacc24c06eba160775346918f25"
+      "relative_path": "assets/index-DhABsX06.css",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-DhABsX06.css",
+      "bytes": 58817,
+      "sha256": "2b00c02c406cd75c81767824a1c1796b04822764407c9ffd5bf77e9b72bb4ac4"
     },
     {
       "relative_path": "index.html",
       "hostinger_destination": "<enroll.codilearn.com document root>/index.html",
       "bytes": 1491,
-      "sha256": "fea773d67251511a49262ae1e0713a5da6decef0e9580948165e228b0e84a34c"
+      "sha256": "0fe38402df15491854c325d79052014174fc4625b73c3397472fe37c5f836535"
     }
   ],
   "preserve_existing_on_hostinger": [
