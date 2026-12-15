@@ -26,13 +26,28 @@ return [
 
 *(Backward-compatible fallback: `../secrm-config/db.php` outside `public_html` is also supported if `getenv()`, `$_ENV`, and `config/secrets.php` are unset.)*
 
-## 2. Upload & Extract the Deployment ZIP
+## 2. WordPress Root Isolation & Deployment into `public_html/enroll/`
 
+This server hosts two separate applications on the same domain:
+- **WordPress Root**: `public_html/` (`https://codilearn.com/`) — **do NOT modify** `public_html/.htaccess`, `public_html/index.php`, `wp-config.php`, or any WordPress files.
+- **Student Enquiry CRM**: `public_html/enroll/` (`https://codilearn.com/enroll/`) — isolated via its own `public_html/enroll/.htaccess` (`RewriteBase /enroll/`).
+
+Before uploading:
+1. Back up the current `public_html/enroll/` directory in Hostinger File Manager (or create a `.zip` backup outside `public_html/`).
+2. Never upload the source project root (`src/`, `vite.config.ts`, `node_modules/`), and never extract into `public_html/enroll/dist/`.
+
+### Option A — Frontend-Only Update (Preserves Existing PHP Backend & DB Secrets)
+Use this when `api/`, `app/`, `config/`, `storage/`, `vendor/`, and `config/secrets.php` are already configured on Hostinger:
+1. Remove any stale dev `public_html/enroll/src/` directory if present and replace old `public_html/enroll/assets/`.
+2. Upload `dist-hostinger/frontend-dist-enroll.zip` into `public_html/enroll/` and extract it **directly inside `public_html/enroll/`** so `index.html` and `assets/` sit at `public_html/enroll/index.html` and `public_html/enroll/assets/`.
+3. Ensure `public_html/enroll/.htaccess` matches `backend/.htaccess` (with `RewriteBase /enroll/`, `ErrorDocument 403 default`, `ErrorDocument 404 default`) and `public_html/enroll/index.php` matches `backend/index.php`.
+
+### Option B — Full Initial Deployment
 1. Upload `dist-hostinger/student-enquiry-crm-hostinger.zip` into `public_html/enroll/`.
-2. Extract the archive **directly inside `public_html/enroll/`**.
-3. Verify the extracted layout (confirm there is **no** nested `enroll/enroll/` folder):
+2. Extract the archive **directly inside `public_html/enroll/`** (never overwrite an existing `config/secrets.php`).
+3. Verify the extracted layout (confirm there is **no** nested `enroll/enroll/` or `enroll/dist/` folder):
    - `public_html/enroll/index.php`
-   - `public_html/enroll/index.html`
+   - `public_html/enroll/index.html` (references `/enroll/assets/index-*.js` and `/enroll/assets/index-*.css` only)
    - `public_html/enroll/install.php`
    - `public_html/enroll/.htaccess`
    - `public_html/enroll/assets/`

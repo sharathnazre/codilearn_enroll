@@ -1,5 +1,10 @@
+# Student Enquiry CRM Subdirectory Rules (public_html/enroll/.htaccess)
+# Isolates /enroll/ from root WordPress (public_html/.htaccess) without modifying WordPress.
+
 DirectoryIndex index.php
 Options -Indexes
+ErrorDocument 403 default
+ErrorDocument 404 default
 
 # Protect sensitive directories, secret files, and dotfiles
 <FilesMatch "(^\.|^secrets(\.local)?\.php$|composer\.(json|lock)|schema\.sql|README\.md|\.env)">
@@ -34,7 +39,7 @@ Options -Indexes
     # Always route index.html through index.php so <base href="/enroll/" /> and window.__CRM_CONFIG__ are injected
     RewriteRule ^index\.html$ index.php [L]
 
-    # Never rewrite missing /api/ routes to index.php (return real 404 instead of HTML)
+    # Never rewrite missing /api/ routes to index.php/index.html or parent WordPress (return HTTP 404)
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^api/ - [R=404,L]
 
@@ -42,12 +47,12 @@ Options -Indexes
     RewriteCond %{REQUEST_FILENAME} -f
     RewriteRule ^ - [L]
 
-    # Serve subdirectory root (/enroll/) via index.php
+    # Serve subdirectory root (/enroll/) via public_html/enroll/index.php
     RewriteRule ^$ index.php [L]
 
-    # Exclude existing physical directories from SPA rewrite (Options -Indexes prevents listing)
+    # Exclude existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
     RewriteCond %{REQUEST_FILENAME} !-d
 
-    # Route all frontend SPA paths (/login, /dashboard, /enquiries, /settings, /admin/*) to /enroll/index.php
+    # Route all CRM React SPA paths (/login, /dashboard, /enquiries, /settings, /admin/*) to public_html/enroll/index.php
     RewriteRule ^ index.php [L]
 </IfModule>
