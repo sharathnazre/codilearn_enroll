@@ -1,0 +1,277 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api, ApiError, getBasePath } from '../services/api';
+import type { AdminUser, PublicSiteBundle, ThemeSettings, ToastMessage } from '../types/crm';
+import { applyThemeVariables, DEFAULT_CATEGORIES } from '../utils/validation';
+import { ToastContainer } from '../components/ToastContainer';
+
+export const DEFAULT_THEME: ThemeSettings = {
+  mode: 'light',
+  preset_name: 'corporate-blue',
+  primary_color: '#1d4ed8',
+  secondary_color: '#0f172a',
+  accent_color: '#0284c7',
+  background_color: '#f8fafc',
+  card_background: '#ffffff',
+  heading_color: '#0f172a',
+  body_text_color: '#334155',
+  button_background: '#1d4ed8',
+  button_text_color: '#ffffff',
+  hover_color: '#1e40af',
+  input_border_color: '#cbd5e1',
+  link_color: '#1d4ed8',
+  success_color: '#16a34a',
+  warning_color: '#d97706',
+  error_color: '#dc2626',
+};
+
+const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
+  settings: {
+    general: {
+      institute_name: 'CodiLearn Institute',
+      website_url: 'https://codilearn.com/enroll',
+      contact_email: 'admissions@codilearn.com',
+      contact_phone: '+91 98765 43210',
+      whatsapp_number: '919876543210',
+      address: 'Bengaluru, Karnataka, India',
+    },
+    header: {
+      header_enabled: true,
+      website_name: 'CodiLearn',
+      logo_width: 140,
+      logo_height: 36,
+      header_bg: '#ffffff',
+      header_text_color: '#0f172a',
+      header_height: 72,
+      header_alignment: 'space-between',
+      header_padding: 24,
+      sticky_header: true,
+    },
+    footer: {
+      footer_institute_name: 'CodiLearn Institute',
+      footer_description:
+        'Industry-aligned software engineering, cloud, data science, and career upskilling programs for students and working professionals.',
+      footer_copyright: '© 2026 CodiLearn Institute. All rights reserved.',
+      footer_bg: '#0f172a',
+      footer_text_color: '#e2e8f0',
+      privacy_policy_url: '#privacy',
+      terms_url: '#terms',
+    },
+    enquiry_form: {
+      hero_heading: 'Start Your Learning Journey With Us',
+      hero_subheading:
+        "Tell us what you're interested in. Our team will contact you with the right course details.",
+      submit_button_text: 'Submit My Enquiry',
+      success_message:
+        'Thank you! Your enquiry has been received. Our admissions counsellor will reach out shortly.',
+    },
+    autosave: {
+      autosave_enabled: true,
+      autosave_debounce_ms: 1000,
+    },
+    social: {},
+  },
+  theme: DEFAULT_THEME,
+  menus: [
+    {
+      id: 1,
+      location: 'primary',
+      name: 'Primary Header Menu',
+      items: [
+        { id: 1, label: 'Home', url: '#top', link_type: 'internal', open_new_tab: false, is_active: true, sort_order: 1 },
+        { id: 2, label: 'Courses', url: '#courses', link_type: 'internal', open_new_tab: false, is_active: true, sort_order: 2 },
+        { id: 3, label: 'About Us', url: '#about', link_type: 'internal', open_new_tab: false, is_active: true, sort_order: 3 },
+        { id: 4, label: 'Contact Us', url: '#contact', link_type: 'internal', open_new_tab: false, is_active: true, sort_order: 4 },
+      ],
+    },
+  ],
+  footer_sections: [
+    {
+      id: 1,
+      title: 'Programs',
+      sort_order: 1,
+      is_active: true,
+      links: [
+        { id: 1, label: 'Full Stack Development', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
+        { id: 2, label: 'Data Science & AI', url: '#enquiry-form', open_new_tab: false, sort_order: 2, is_active: true },
+        { id: 3, label: 'Cloud & DevOps', url: '#enquiry-form', open_new_tab: false, sort_order: 3, is_active: true },
+      ],
+    },
+    {
+      id: 2,
+      title: 'Admissions',
+      sort_order: 2,
+      is_active: true,
+      links: [
+        { id: 4, label: 'Submit Enquiry', url: '#enquiry-form', open_new_tab: false, sort_order: 1, is_active: true },
+        { id: 5, label: 'Admin Portal', url: '/admin/login', open_new_tab: false, sort_order: 2, is_active: true },
+      ],
+    },
+  ],
+  media: {},
+  categories: DEFAULT_CATEGORIES.map((name, idx) => ({
+    id: idx + 1,
+    slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    name,
+    sort_order: idx + 1,
+    is_active: 1,
+  })),
+  courses: [],
+};
+
+interface AppContextValue {
+  route: string;
+  navigate: (path: string) => void;
+  user: AdminUser | null;
+  authLoading: boolean;
+  apiAvailable: boolean;
+  apiWarning: string | null;
+  publicBundle: PublicSiteBundle;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
+  refreshAuth: () => Promise<void>;
+  refreshPublicBundle: () => Promise<void>;
+  setUser: (u: AdminUser | null) => void;
+  hasPermission: (perm: string) => boolean;
+  toast: (type: ToastMessage['type'], title: string, description?: string) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+function normalizeRouteFromLocation(): string {
+  if (typeof window === 'undefined') return '/';
+  const basePath = getBasePath();
+  let path = window.location.pathname;
+  if (basePath && path.startsWith(basePath)) {
+    path = path.slice(basePath.length) || '/';
+  }
+  if (path.endsWith('/index.php')) {
+    path = path.slice(0, -10) || '/';
+  }
+  if (!path.startsWith('/')) path = '/' + path;
+  return path.replace(/\/+$/, '') || '/';
+}
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [route, setRoute] = useState<string>(() => normalizeRouteFromLocation());
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [apiAvailable, setApiAvailable] = useState(true);
+  const [apiWarning, setApiWarning] = useState<string | null>(null);
+  const [publicBundle, setPublicBundle] = useState<PublicSiteBundle>(FALLBACK_PUBLIC_BUNDLE);
+  const [darkMode, setDarkMode] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const toast = useCallback((type: ToastMessage['type'], title: string, description?: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-4), { id, type, title, description }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 5000);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const navigate = useCallback((nextPath: string) => {
+    const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
+    const basePath = getBasePath();
+    const browserUrl = `${basePath}${normalized === '/' ? '/' : normalized}`;
+    window.history.pushState({}, '', browserUrl);
+    setRoute(normalized.replace(/\/+$/, '') || '/');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setRoute(normalizeRouteFromLocation());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const refreshAuth = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      const res = await api.authStatus();
+      setApiAvailable(true);
+      setApiWarning(res.data?.warning || null);
+      setUser(res.data?.authenticated ? res.data.user : null);
+    } catch (err) {
+      if (err instanceof ApiError && err.isBackendUnavailable) {
+        setApiAvailable(false);
+        setApiWarning(err.message);
+      } else if (err instanceof Error) {
+        setApiWarning(err.message);
+      }
+      setUser(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const refreshPublicBundle = useCallback(async () => {
+    try {
+      const res = await api.getPublicSettings();
+      if (res.data) {
+        setPublicBundle(res.data);
+        const theme = res.data.theme || DEFAULT_THEME;
+        setDarkMode(theme.mode === 'dark');
+        applyThemeVariables(theme, theme.mode === 'dark');
+      }
+    } catch {
+      // Keep UI structural defaults when PHP backend is not running in static preview
+      applyThemeVariables(DEFAULT_THEME, false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAuth();
+    refreshPublicBundle();
+  }, [refreshAuth, refreshPublicBundle]);
+
+  const toggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      applyThemeVariables(publicBundle.theme || DEFAULT_THEME, next);
+      return next;
+    });
+  }, [publicBundle.theme]);
+
+  const hasPermission = useCallback(
+    (perm: string) => {
+      if (!user) return false;
+      if (user.role_slug === 'super_admin') return true;
+      return Array.isArray(user.permissions) && user.permissions.includes(perm);
+    },
+    [user]
+  );
+
+  return (
+    <AppContext.Provider
+      value={{
+        route,
+        navigate,
+        user,
+        authLoading,
+        apiAvailable,
+        apiWarning,
+        publicBundle,
+        darkMode,
+        toggleDarkMode,
+        refreshAuth,
+        refreshPublicBundle,
+        setUser,
+        hasPermission,
+        toast,
+      }}
+    >
+      {children}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </AppContext.Provider>
+  );
+};
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

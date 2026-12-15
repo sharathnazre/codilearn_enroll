@@ -1,0 +1,68 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --crm-primary: #1d4ed8;
+  --crm-primary-hover: #1e40af;
+  --crm-secondary: #0f172a;
+  --crm-accent: #0284c7;
+  --crm-bg: #f8fafc;
+  --crm-card: #ffffff;
+  --crm-heading: #0f172a;
+  --crm-body: #334155;
+  --crm-muted: #64748b;
+  --crm-border: #e2e8f0;
+  --crm-btn-bg: #1d4ed8;
+  --crm-btn-text: #ffffff;
+  --crm-input-border: #cbd5e1;
+  --crm-link: #1d4ed8;
+  --crm-success: #16a34a;
+  --crm-warning: #d97706;
+  --crm-error: #dc2626;
+}
+
+.dark {
+  --crm-bg: #0b1120;
+  --crm-card: #111827;
+  --crm-heading: #f8fafc;
+  --crm-body: #cbd5e1;
+  --crm-muted: #94a3b8;
+  --crm-border: #1e293b;
+  --crm-input-border: #334155;
+}
+
+@layer base {
+  html {
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--crm-bg);
+    color: var(--crm-body);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--crm-heading);
+    text-wrap: balance;
+  }
+
+  .font-display {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

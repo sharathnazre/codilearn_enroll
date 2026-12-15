@@ -1,0 +1,1116 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Mail, Plus, Save, Trash2, Upload } from 'lucide-react';
+import { AdminLayout } from '../../layouts/AdminLayout';
+import { DEFAULT_THEME, useApp } from '../../contexts/AppContext';
+import { api, ApiError } from '../../services/api';
+import type { FooterSection, MenuItem, ThemeSettings } from '../../types/crm';
+import { applyThemeVariables, formatDateTime } from '../../utils/validation';
+import { DiagnosticsPanel } from './DiagnosticsPage';
+
+const SETTINGS_TABS = [
+  { id: 'general', label: 'General Settings' },
+  { id: 'header', label: 'Header Settings' },
+  { id: 'menu', label: 'Menu Management' },
+  { id: 'footer', label: 'Footer Settings' },
+  { id: 'logos', label: 'Logo Management' },
+  { id: 'theme', label: 'Theme Customization' },
+  { id: 'enquiry_form', label: 'Enquiry Form Settings' },
+  { id: 'autosave', label: 'Autosave Settings' },
+  { id: 'email', label: 'Email Settings' },
+  { id: 'social', label: 'Social Media Settings' },
+  { id: 'users', label: 'User Management' },
+  { id: 'diagnostics', label: 'Database Diagnostics' },
+] as const;
+
+type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
+
+const THEME_PRESETS: Array<{ id: string; label: string; values: Partial<ThemeSettings> }> = [
+  {
+    id: 'corporate-blue',
+    label: 'Corporate Blue',
+    values: { mode: 'light', primary_color: '#1d4ed8', accent_color: '#0284c7', button_background: '#1d4ed8', hover_color: '#1e40af', link_color: '#1d4ed8' },
+  },
+  {
+    id: 'emerald-academic',
+    label: 'Academic Emerald',
+    values: { mode: 'light', primary_color: '#047857', accent_color: '#0d9488', button_background: '#047857', hover_color: '#065f46', link_color: '#047857' },
+  },
+  {
+    id: 'slate-executive',
+    label: 'Executive Slate',
+    values: { mode: 'light', primary_color: '#0f172a', accent_color: '#334155', button_background: '#0f172a', hover_color: '#1e293b', link_color: '#0f172a' },
+  },
+  {
+    id: 'midnight-dark',
+    label: 'Midnight Dark',
+    values: { mode: 'dark', primary_color: '#2563eb', accent_color: '#38bdf8', button_background: '#2563eb', hover_color: '#1d4ed8', link_color: '#60a5fa' },
+  },
+];
+
+const MEDIA_SLOTS = [
+  { slot: 'main_logo', label: 'Main Header Logo', hint: 'PNG, WebP, or sanitized SVG (max 2 MB)' },
+  { slot: 'footer_logo', label: 'Footer Logo', hint: 'Light/monochrome version for dark footer' },
+  { slot: 'admin_logo', label: 'Admin Dashboard Logo', hint: 'Sidebar brand mark' },
+  { slot: 'mobile_logo', label: 'Mobile Logo', hint: 'Compact icon for mobile header' },
+  { slot: 'favicon', label: 'Browser Favicon', hint: 'PNG or ICO (32x32 / 64x64)' },
+];
+
+export const SettingsPage: React.FC = () => {
+  const { hasPermission, toast, refreshPublicBundle } = useApp();
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('general');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [groups, setGroups] = useState<Record<string, Record<string, any>>>({});
+  const [theme, setTheme] = useState<ThemeSettings>(DEFAULT_THEME);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [footerSections, setFooterSections] = useState<FooterSection[]>([]);
+  const [media, setMedia] = useState<Record<string, any>>({});
+
+  // Email testing & logs
+  const [testEmailTo, setTestEmailTo] = useState('');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [emailLogs, setEmailLogs] = useState<any[]>([]);
+
+  // Users & Roles
+  const [users, setUsers] = useState<any[]>([]);
+  const [roles, setRoles] = useState<any[]>([]);
+  const [permissions, setPermissions] = useState<any[]>([]);
+  const [userForm, setUserForm] = useState({
+    id: 0,
+    full_name: '',
+    username: '',
+    email: '',
+    phone: '',
+    role_id: 2,
+    password: '',
+    is_active: true,
+  });
+
+  const loadSettings = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.getAdminSettings();
+      setGroups(res.data.settings || {});
+      setTheme(res.data.theme || DEFAULT_THEME);
+      setMedia(res.data.media || {});
+
+      // Flatten/nest primary menu items cleanly
+      const rawItems: MenuItem[] = res.data.menus?.[0]?.items || [];
+      const roots = rawItems.filter((i) => !i.parent_id);
+      setMenuItems(
+        roots.map((r) => ({
+          ...r,
+          children: rawItems.filter((c) => c.parent_id && c.parent_id === r.id),
+        }))
+      );
+      setFooterSections(res.data.footer_sections || []);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load CRM settings.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
+
+  useEffect(() => {
+    if (activeTab === 'email') {
+      api.getEmailLogs().then((r) => setEmailLogs(r.data.logs || [])).catch(() => null);
+    }
+    if (activeTab === 'users' && hasPermission('users.manage')) {
+      Promise.all([api.listUsers(false), api.getRolesMatrix()])
+        .then(([uRes, rRes]) => {
+          setUsers(uRes.data.users || []);
+          setRoles(rRes.data.roles || []);
+          setPermissions(rRes.data.permissions || []);
+        })
+        .catch(() => null);
+    }
+  }, [activeTab, hasPermission]);
+
+  const setGroupField = (group: string, key: string, value: any) => {
+    setGroups((prev) => ({
+      ...prev,
+      [group]: { ...(prev[group] || {}), [key]: value },
+    }));
+  };
+
+  const handleSaveGroup = async (group: string) => {
+    setSaving(true);
+    try {
+      await api.updateSettingsGroup(group, groups[group] || {});
+      toast('success', 'Settings Saved', `Updated ${group.replace('_', ' ')} settings in MySQL.`);
+      refreshPublicBundle();
+    } catch (err) {
+      toast('error', 'Save Failed', err instanceof Error ? err.message : 'Unable to save settings');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveMenu = async () => {
+    setSaving(true);
+    try {
+      await api.saveMenus(menuItems);
+      toast('success', 'Navigation Menu Saved');
+      refreshPublicBundle();
+    } catch (err) {
+      toast('error', 'Save Failed', err instanceof Error ? err.message : 'Unable to save menu');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveFooterAll = async () => {
+    setSaving(true);
+    try {
+      await api.updateSettingsGroup('footer', groups.footer || {});
+      await api.saveFooter(footerSections);
+      toast('success', 'Footer Settings & Columns Saved');
+      refreshPublicBundle();
+    } catch (err) {
+      toast('error', 'Save Failed', err instanceof Error ? err.message : 'Unable to save footer');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveTheme = async () => {
+    setSaving(true);
+    try {
+      await api.saveTheme(theme);
+      applyThemeVariables(theme, theme.mode === 'dark');
+      toast('success', 'Theme Applied & Saved');
+      refreshPublicBundle();
+    } catch (err) {
+      toast('error', 'Save Failed', err instanceof Error ? err.message : 'Unable to save theme');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMediaUpload = async (slot: string, file?: File) => {
+    if (!file) return;
+    setSaving(true);
+    try {
+      const res = await api.uploadMedia(slot, file);
+      setMedia(res.data.media || {});
+      toast('success', 'Media Uploaded', `Updated ${slot.replace('_', ' ')}`);
+      refreshPublicBundle();
+    } catch (err) {
+      toast('error', 'Upload Failed', err instanceof Error ? err.message : 'Unable to upload asset');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMediaRemove = async (slot: string) => {
+    setSaving(true);
+    try {
+      const res = await api.removeMedia(slot);
+      setMedia(res.data.media || {});
+      toast('info', 'Media Removed');
+      refreshPublicBundle();
+    } catch (err) {
+      toast('error', 'Remove Failed', err instanceof Error ? err.message : 'Unable to remove asset');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSendTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testEmailTo.trim()) return;
+    setSendingTest(true);
+    try {
+      const res = await api.sendTestEmail(testEmailTo.trim());
+      toast('success', 'Test Email Sent', res.message);
+      api.getEmailLogs().then((r) => setEmailLogs(r.data.logs || [])).catch(() => null);
+    } catch (err) {
+      toast('error', 'SMTP Test Failed', err instanceof Error ? err.message : 'Email failed');
+      api.getEmailLogs().then((r) => setEmailLogs(r.data.logs || [])).catch(() => null);
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
+  const handleSaveUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api.saveUser(userForm);
+      toast('success', userForm.id > 0 ? 'User Updated' : 'Administrator Created');
+      setUserForm({ id: 0, full_name: '', username: '', email: '', phone: '', role_id: roles[1]?.id || 2, password: '', is_active: true });
+      const uRes = await api.listUsers(false);
+      setUsers(uRes.data.users || []);
+    } catch (err) {
+      toast('error', 'User Save Failed', err instanceof Error ? err.message : 'Unable to save user');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleRolePerm = async (roleId: number, permId: number, currentIds: number[]) => {
+    const next = currentIds.includes(permId)
+      ? currentIds.filter((id) => id !== permId)
+      : [...currentIds, permId];
+    try {
+      await api.saveRolePermissions(roleId, next);
+      setRoles((prev) => prev.map((r) => (r.id === roleId ? { ...r, permission_ids: next } : r)));
+      toast('success', 'Role Permissions Updated');
+    } catch (err) {
+      toast('error', 'Permission Update Failed', err instanceof Error ? err.message : 'Error');
+    }
+  };
+
+  const moveItem = <T,>(arr: T[], idx: number, dir: -1 | 1): T[] => {
+    const target = idx + dir;
+    if (target < 0 || target >= arr.length) return arr;
+    const copy = [...arr];
+    const tmp = copy[idx];
+    copy[idx] = copy[target];
+    copy[target] = tmp;
+    return copy;
+  };
+
+  const g = (grp: string) => groups[grp] || {};
+
+  return (
+    <AdminLayout title="Website & System Settings" breadcrumb="Settings">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left Vertical Tab Navigation */}
+        <aside className="lg:col-span-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
+            {SETTINGS_TABS.filter((t) => {
+              if (t.id === 'users') return hasPermission('users.manage');
+              if (t.id === 'diagnostics') return hasPermission('diagnostics.view');
+              return hasPermission('settings.manage');
+            }).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
+                  activeTab === t.id
+                    ? 'bg-blue-50 text-[var(--crm-primary)] dark:bg-blue-950/40 dark:text-blue-300'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        {/* Right Active Tab Content */}
+        <div className="lg:col-span-9">
+          {error && activeTab !== 'diagnostics' && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+              {error}
+            </div>
+          )}
+
+          {loading && activeTab !== 'diagnostics' ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-400 dark:border-slate-800 dark:bg-slate-900">
+              Loading settings from MySQL...
+            </div>
+          ) : (
+            <>
+              {/* 1. General Settings */}
+              {activeTab === 'general' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">General Institute Settings</h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {[
+                      ['institute_name', 'Institute Name'],
+                      ['website_url', 'Website URL'],
+                      ['contact_email', 'Contact Email'],
+                      ['contact_phone', 'Contact Phone'],
+                      ['whatsapp_number', 'WhatsApp Number (digits with country code)'],
+                      ['address', 'Address'],
+                    ].map(([k, lbl]) => (
+                      <div key={k}>
+                        <label className="block text-xs font-medium mb-1">{lbl}</label>
+                        <input
+                          value={g('general')[k] ?? ''}
+                          onChange={(e) => setGroupField('general', k, e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSaveGroup('general')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save General Settings
+                  </button>
+                </div>
+              )}
+
+              {/* 2. Header Settings */}
+              {activeTab === 'header' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Public Header Configuration</h2>
+                  <div className="flex flex-wrap gap-6">
+                    <label className="inline-flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(g('header').header_enabled ?? true)}
+                        onChange={(e) => setGroupField('header', 'header_enabled', e.target.checked)}
+                      />
+                      Enable Public Header
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(g('header').sticky_header ?? true)}
+                        onChange={(e) => setGroupField('header', 'sticky_header', e.target.checked)}
+                      />
+                      Sticky Header
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Website Brand Text</label>
+                      <input
+                        value={g('header').website_name ?? ''}
+                        onChange={(e) => setGroupField('header', 'website_name', e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Logo Width (px)</label>
+                      <input
+                        type="number"
+                        value={g('header').logo_width ?? 140}
+                        onChange={(e) => setGroupField('header', 'logo_width', Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Logo Height (px)</label>
+                      <input
+                        type="number"
+                        value={g('header').logo_height ?? 36}
+                        onChange={(e) => setGroupField('header', 'logo_height', Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Header Height (px)</label>
+                      <input
+                        type="number"
+                        value={g('header').header_height ?? 72}
+                        onChange={(e) => setGroupField('header', 'header_height', Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Background Color</label>
+                      <input
+                        type="color"
+                        value={g('header').header_bg || '#ffffff'}
+                        onChange={(e) => setGroupField('header', 'header_bg', e.target.value)}
+                        className="h-9 w-full rounded border border-slate-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Text Color</label>
+                      <input
+                        type="color"
+                        value={g('header').header_text_color || '#0f172a'}
+                        onChange={(e) => setGroupField('header', 'header_text_color', e.target.value)}
+                        className="h-9 w-full rounded border border-slate-300"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSaveGroup('header')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save Header Settings
+                  </button>
+                </div>
+              )}
+
+              {/* 3. Menu Management */}
+              {activeTab === 'menu' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">Header Menu Management</h2>
+                      <p className="text-xs text-slate-500">Add, edit, reorder, enable/disable navigation links and dropdown submenus.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMenuItems((prev) => [
+                          ...prev,
+                          { label: 'New Link', url: '#enquiry-form', link_type: 'internal', open_new_tab: false, is_active: true, sort_order: prev.length + 1, children: [] },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Item
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {menuItems.map((item, idx) => (
+                      <div key={idx} className="rounded-lg border border-slate-200 p-3 space-y-2 dark:border-slate-800">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 items-center">
+                          <input
+                            value={item.label}
+                            onChange={(e) => setMenuItems((prev) => prev.map((m, i) => (i === idx ? { ...m, label: e.target.value } : m)))}
+                            placeholder="Label"
+                            className="sm:col-span-3 rounded border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                          <input
+                            value={item.url}
+                            onChange={(e) => setMenuItems((prev) => prev.map((m, i) => (i === idx ? { ...m, url: e.target.value } : m)))}
+                            placeholder="#courses or https://..."
+                            className="sm:col-span-4 rounded border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                          <label className="sm:col-span-2 inline-flex items-center gap-1 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={item.open_new_tab}
+                              onChange={(e) => setMenuItems((prev) => prev.map((m, i) => (i === idx ? { ...m, open_new_tab: e.target.checked } : m)))}
+                            />
+                            New Tab
+                          </label>
+                          <div className="sm:col-span-3 flex items-center justify-end gap-1">
+                            <button type="button" onClick={() => setMenuItems((prev) => moveItem(prev, idx, -1))} className="rounded border border-slate-200 p-1 dark:border-slate-700"><ArrowUp className="h-3.5 w-3.5" /></button>
+                            <button type="button" onClick={() => setMenuItems((prev) => moveItem(prev, idx, 1))} className="rounded border border-slate-200 p-1 dark:border-slate-700"><ArrowDown className="h-3.5 w-3.5" /></button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMenuItems((prev) =>
+                                  prev.map((m, i) =>
+                                    i === idx
+                                      ? { ...m, children: [...(m.children || []), { label: 'Submenu Item', url: '#courses', link_type: 'internal', open_new_tab: false, is_active: true, sort_order: (m.children?.length || 0) + 1 }] }
+                                      : m
+                                  )
+                                )
+                              }
+                              className="rounded border border-slate-200 px-2 py-1 text-[11px] dark:border-slate-700"
+                            >
+                              + Sub
+                            </button>
+                            <button type="button" onClick={() => setMenuItems((prev) => prev.filter((_, i) => i !== idx))} className="rounded p-1 text-red-600 hover:bg-red-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                          </div>
+                        </div>
+
+                        {item.children && item.children.length > 0 && (
+                          <div className="ml-6 space-y-1.5 border-l border-slate-200 pl-3 dark:border-slate-800">
+                            {item.children.map((sub, sIdx) => (
+                              <div key={sIdx} className="flex items-center gap-2">
+                                <input
+                                  value={sub.label}
+                                  onChange={(e) =>
+                                    setMenuItems((prev) =>
+                                      prev.map((m, i) =>
+                                        i === idx
+                                          ? { ...m, children: m.children!.map((c, j) => (j === sIdx ? { ...c, label: e.target.value } : c)) }
+                                          : m
+                                      )
+                                    )
+                                  }
+                                  className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                                />
+                                <input
+                                  value={sub.url}
+                                  onChange={(e) =>
+                                    setMenuItems((prev) =>
+                                      prev.map((m, i) =>
+                                        i === idx
+                                          ? { ...m, children: m.children!.map((c, j) => (j === sIdx ? { ...c, url: e.target.value } : c)) }
+                                          : m
+                                      )
+                                    )
+                                  }
+                                  className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setMenuItems((prev) =>
+                                      prev.map((m, i) =>
+                                        i === idx ? { ...m, children: m.children!.filter((_, j) => j !== sIdx) } : m
+                                      )
+                                    )
+                                  }
+                                  className="text-red-600 p-1"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleSaveMenu}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save Navigation Menu
+                  </button>
+                </div>
+              )}
+
+              {/* 4. Footer Settings */}
+              {activeTab === 'footer' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Footer Settings &amp; Columns</h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Institute Footer Heading</label>
+                      <input value={g('footer').footer_institute_name ?? ''} onChange={(e) => setGroupField('footer', 'footer_institute_name', e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Copyright Notice</label>
+                      <input value={g('footer').footer_copyright ?? ''} onChange={(e) => setGroupField('footer', 'footer_copyright', e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium mb-1">Description</label>
+                      <textarea rows={2} value={g('footer').footer_description ?? ''} onChange={(e) => setGroupField('footer', 'footer_description', e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Privacy Policy URL</label>
+                      <input value={g('footer').privacy_policy_url ?? ''} onChange={(e) => setGroupField('footer', 'privacy_policy_url', e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Terms &amp; Conditions URL</label>
+                      <input value={g('footer').terms_url ?? ''} onChange={(e) => setGroupField('footer', 'terms_url', e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Footer Background</label>
+                      <input type="color" value={g('footer').footer_bg || '#0f172a'} onChange={(e) => setGroupField('footer', 'footer_bg', e.target.value)} className="h-9 w-full rounded border border-slate-300" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Footer Text Color</label>
+                      <input type="color" value={g('footer').footer_text_color || '#e2e8f0'} onChange={(e) => setGroupField('footer', 'footer_text_color', e.target.value)} className="h-9 w-full rounded border border-slate-300" />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-200 pt-4 space-y-3 dark:border-slate-800">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold">Footer Link Columns</h3>
+                      <button
+                        type="button"
+                        onClick={() => setFooterSections((prev) => [...prev, { title: 'New Column', sort_order: prev.length + 1, is_active: true, links: [] }])}
+                        className="rounded border border-slate-300 px-2.5 py-1 text-xs dark:border-slate-700"
+                      >
+                        + Add Column
+                      </button>
+                    </div>
+                    {footerSections.map((sec, sIdx) => (
+                      <div key={sIdx} className="rounded-lg border border-slate-200 p-3 space-y-2 dark:border-slate-800">
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            value={sec.title}
+                            onChange={(e) => setFooterSections((prev) => prev.map((s, i) => (i === sIdx ? { ...s, title: e.target.value } : s)))}
+                            className="rounded border border-slate-300 px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFooterSections((prev) =>
+                                  prev.map((s, i) =>
+                                    i === sIdx ? { ...s, links: [...s.links, { label: 'Link', url: '#', open_new_tab: false, sort_order: s.links.length + 1, is_active: true }] } : s
+                                  )
+                                )
+                              }
+                              className="rounded border border-slate-200 px-2 py-1 text-[11px] dark:border-slate-700"
+                            >
+                              + Link
+                            </button>
+                            <button type="button" onClick={() => setFooterSections((prev) => prev.filter((_, i) => i !== sIdx))} className="text-red-600 p-1">
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        {sec.links.map((lnk, lIdx) => (
+                          <div key={lIdx} className="flex items-center gap-2">
+                            <input
+                              value={lnk.label}
+                              onChange={(e) => setFooterSections((prev) => prev.map((s, i) => (i === sIdx ? { ...s, links: s.links.map((l, j) => (j === lIdx ? { ...l, label: e.target.value } : l)) } : s)))}
+                              className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                            />
+                            <input
+                              value={lnk.url}
+                              onChange={(e) => setFooterSections((prev) => prev.map((s, i) => (i === sIdx ? { ...s, links: s.links.map((l, j) => (j === lIdx ? { ...l, url: e.target.value } : l)) } : s)))}
+                              className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setFooterSections((prev) => prev.map((s, i) => (i === sIdx ? { ...s, links: s.links.filter((_, j) => j !== lIdx) } : s)))}
+                              className="text-red-600 p-1"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  <button type="button" disabled={saving} onClick={handleSaveFooterAll} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                    <Save className="h-3.5 w-3.5" />
+                    Save Footer Configuration
+                  </button>
+                </div>
+              )}
+
+              {/* 5. Logo & Media Management */}
+              {activeTab === 'logos' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Logo &amp; Brand Media Management</h2>
+                  <p className="text-xs text-slate-500">Supports PNG, JPG, JPEG, WebP, ICO, and server-sanitized SVG up to 2 MB.</p>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {MEDIA_SLOTS.map((m) => {
+                      const asset = media[m.slot];
+                      return (
+                        <div key={m.slot} className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white">{m.label}</div>
+                          <div className="text-xs text-slate-500">{m.hint}</div>
+                          <div className="my-3 flex h-16 items-center justify-center rounded bg-slate-50 p-2 dark:bg-slate-950">
+                            {asset?.url ? (
+                              <img src={asset.url} alt={m.label} referrerPolicy="no-referrer" className="max-h-12 object-contain" />
+                            ) : (
+                              <span className="text-xs text-slate-400">No asset uploaded</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
+                              <Upload className="h-3.5 w-3.5" />
+                              {asset ? 'Replace' : 'Upload'}
+                              <input
+                                type="file"
+                                accept=".png,.jpg,.jpeg,.webp,.svg,.ico"
+                                onChange={(e) => handleMediaUpload(m.slot, e.target.files?.[0])}
+                                className="hidden"
+                              />
+                            </label>
+                            {asset && (
+                              <button
+                                type="button"
+                                onClick={() => handleMediaRemove(m.slot)}
+                                className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 6. Theme Customization */}
+              {activeTab === 'theme' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">Visual Theme Editor</h2>
+                      <p className="text-xs text-slate-500">Changes preview immediately via CSS variables and persist in MySQL.</p>
+                    </div>
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                      {(['light', 'dark', 'custom'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            const next = { ...theme, mode: m };
+                            setTheme(next);
+                            applyThemeVariables(next, m === 'dark');
+                          }}
+                          className={`rounded px-3 py-1 text-xs font-medium capitalize ${
+                            theme.mode === m ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {THEME_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          const next = { ...theme, ...p.values, preset_name: p.id };
+                          setTheme(next);
+                          applyThemeVariables(next, next.mode === 'dark');
+                        }}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:border-[var(--crm-primary)] dark:border-slate-700"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                    {([
+                      ['primary_color', 'Primary'],
+                      ['secondary_color', 'Secondary'],
+                      ['accent_color', 'Accent'],
+                      ['background_color', 'Background'],
+                      ['card_background', 'Card Surface'],
+                      ['heading_color', 'Heading Text'],
+                      ['body_text_color', 'Body Text'],
+                      ['button_background', 'Button Fill'],
+                      ['button_text_color', 'Button Text'],
+                      ['hover_color', 'Button Hover'],
+                      ['input_border_color', 'Input Border'],
+                      ['link_color', 'Link Color'],
+                      ['success_color', 'Success'],
+                      ['warning_color', 'Warning'],
+                      ['error_color', 'Error'],
+                    ] as const).map(([key, label]) => (
+                      <div key={key} className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                          {label}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={theme[key]}
+                            onChange={(e) => {
+                              const next = { ...theme, [key]: e.target.value };
+                              setTheme(next);
+                              applyThemeVariables(next, next.mode === 'dark');
+                            }}
+                            className="h-7 w-9 cursor-pointer rounded border border-slate-300"
+                          />
+                          <span className="font-mono-tabular text-[11px]">{theme[key]}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button type="button" disabled={saving} onClick={handleSaveTheme} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                    <Save className="h-3.5 w-3.5" />
+                    Save Theme Settings
+                  </button>
+                </div>
+              )}
+
+              {/* 7. Enquiry Form Settings */}
+              {activeTab === 'enquiry_form' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Enquiry Form Copy &amp; Messages</h2>
+                  {[
+                    ['hero_heading', 'Hero Main Heading'],
+                    ['hero_subheading', 'Hero Subheading'],
+                    ['submit_button_text', 'Submit Button Label'],
+                    ['success_message', 'Confirmation Message'],
+                  ].map(([k, lbl]) => (
+                    <div key={k}>
+                      <label className="block text-xs font-medium mb-1">{lbl}</label>
+                      <input
+                        value={g('enquiry_form')[k] ?? ''}
+                        onChange={(e) => setGroupField('enquiry_form', k, e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                      />
+                    </div>
+                  ))}
+                  <button type="button" disabled={saving} onClick={() => handleSaveGroup('enquiry_form')} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                    <Save className="h-3.5 w-3.5" />
+                    Save Form Settings
+                  </button>
+                </div>
+              )}
+
+              {/* 8. Autosave Settings */}
+              {activeTab === 'autosave' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Automatic Enquiry Autosave Settings</h2>
+                  <label className="inline-flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(g('autosave').autosave_enabled ?? true)}
+                      onChange={(e) => setGroupField('autosave', 'autosave_enabled', e.target.checked)}
+                    />
+                    Enable automatic partial enquiry saving once Name + valid Indian Mobile are entered
+                  </label>
+                  <div className="max-w-xs">
+                    <label className="block text-xs font-medium mb-1">AJAX Debounce Delay (800–2000 ms)</label>
+                    <input
+                      type="number"
+                      min={800}
+                      max={2000}
+                      value={g('autosave').autosave_debounce_ms ?? 1000}
+                      onChange={(e) => setGroupField('autosave', 'autosave_debounce_ms', Number(e.target.value))}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  </div>
+                  <button type="button" disabled={saving} onClick={() => handleSaveGroup('autosave')} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                    <Save className="h-3.5 w-3.5" />
+                    Save Autosave Settings
+                  </button>
+                </div>
+              )}
+
+              {/* 9. Email / SMTP Settings & Logs */}
+              {activeTab === 'email' && (
+                <div className="space-y-6">
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">SMTP Email Notifications (PHPMailer)</h2>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {[
+                        ['smtp_host', 'SMTP Host (e.g. smtp.hostinger.com)', 'text'],
+                        ['smtp_port', 'SMTP Port (465 SSL / 587 TLS)', 'number'],
+                        ['smtp_username', 'SMTP Username', 'text'],
+                        ['smtp_password', 'SMTP Password (leave masked to keep existing)', 'password'],
+                        ['sender_name', 'Sender Display Name', 'text'],
+                        ['sender_email', 'Sender Email Address', 'email'],
+                        ['admin_notification_email', 'Admin Notification Email', 'email'],
+                      ].map(([k, lbl, type]) => (
+                        <div key={k}>
+                          <label className="block text-xs font-medium mb-1">{lbl}</label>
+                          <input
+                            type={type}
+                            value={g('email')[k] ?? ''}
+                            onChange={(e) => setGroupField('email', k, type === 'number' ? Number(e.target.value) : e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      ))}
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Encryption</label>
+                        <select
+                          value={g('email').smtp_encryption ?? 'ssl'}
+                          onChange={(e) => setGroupField('email', 'smtp_encryption', e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="ssl">SSL (Port 465)</option>
+                          <option value="tls">STARTTLS (Port 587)</option>
+                          <option value="none">None</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+                      <button type="button" disabled={saving} onClick={() => handleSaveGroup('email')} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                        <Save className="h-3.5 w-3.5" />
+                        Save SMTP Settings
+                      </button>
+
+                      <form onSubmit={handleSendTestEmail} className="flex items-center gap-2">
+                        <input
+                          type="email"
+                          required
+                          value={testEmailTo}
+                          onChange={(e) => setTestEmailTo(e.target.value)}
+                          placeholder="Test recipient email..."
+                          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        <button type="submit" disabled={sendingTest} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-slate-700">
+                          <Mail className="h-3.5 w-3.5" />
+                          {sendingTest ? 'Sending...' : 'Send Test Email'}
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Recent Email Delivery Logs</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                            <th className="py-2">Recipient</th>
+                            <th className="py-2">Type / Subject</th>
+                            <th className="py-2">Status</th>
+                            <th className="py-2">Timestamp</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {emailLogs.length === 0 ? (
+                            <tr><td colSpan={4} className="py-6 text-center text-slate-400">No email logs recorded yet.</td></tr>
+                          ) : (
+                            emailLogs.map((l) => (
+                              <tr key={l.id}>
+                                <td className="py-2">{l.recipient_email}</td>
+                                <td className="py-2">
+                                  <div className="font-medium">{l.subject}</div>
+                                  {l.error_message && <div className="text-red-600">{l.error_message}</div>}
+                                </td>
+                                <td className={`py-2 font-semibold ${l.status === 'Sent' ? 'text-emerald-600' : 'text-red-600'}`}>{l.status}</td>
+                                <td className="py-2 font-mono-tabular text-slate-500">{formatDateTime(l.created_at)}</td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 10. Social Media Settings */}
+              {activeTab === 'social' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">Social Media Links</h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {[
+                      ['instagram_url', 'Instagram URL'],
+                      ['facebook_url', 'Facebook URL'],
+                      ['linkedin_url', 'LinkedIn URL'],
+                      ['youtube_url', 'YouTube URL'],
+                    ].map(([k, lbl]) => (
+                      <div key={k}>
+                        <label className="block text-xs font-medium mb-1">{lbl}</label>
+                        <input
+                          type="url"
+                          value={g('social')[k] ?? ''}
+                          onChange={(e) => setGroupField('social', k, e.target.value)}
+                          placeholder="https://..."
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" disabled={saving} onClick={() => handleSaveGroup('social')} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                    <Save className="h-3.5 w-3.5" />
+                    Save Social Links
+                  </button>
+                </div>
+              )}
+
+              {/* 11. User Management & Role Permissions */}
+              {activeTab === 'users' && (
+                <div className="space-y-6">
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white mb-4">
+                      {userForm.id > 0 ? 'Edit Administrator / Counsellor' : 'Create Administrator / Counsellor'}
+                    </h2>
+                    <form onSubmit={handleSaveUser} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <input required placeholder="Full Name *" value={userForm.full_name} onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                      <input required placeholder="Username *" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                      <input required type="email" placeholder="Email *" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                      <select value={userForm.role_id} onChange={(e) => setUserForm({ ...userForm, role_id: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950">
+                        {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                      </select>
+                      <input type="password" placeholder={userForm.id > 0 ? 'New Password (optional)' : 'Password (min 8 chars) *'} required={userForm.id === 0} minLength={8} value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
+                      <button type="submit" disabled={saving} className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                        {userForm.id > 0 ? 'Update User' : 'Create User'}
+                      </button>
+                    </form>
+
+                    <div className="mt-6 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                            <th className="py-2">Name</th>
+                            <th className="py-2">Username / Email</th>
+                            <th className="py-2">Role</th>
+                            <th className="py-2">Status</th>
+                            <th className="py-2 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {users.map((u) => (
+                            <tr key={u.id}>
+                              <td className="py-2.5 font-medium text-slate-900 dark:text-white">{u.full_name}</td>
+                              <td className="py-2.5">{u.username} · {u.email}</td>
+                              <td className="py-2.5">{u.role_name}</td>
+                              <td className="py-2.5">{u.is_active ? 'Active' : 'Inactive'}</td>
+                              <td className="py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setUserForm({
+                                      id: u.id,
+                                      full_name: u.full_name,
+                                      username: u.username,
+                                      email: u.email,
+                                      phone: u.phone || '',
+                                      role_id: u.role_id,
+                                      password: '',
+                                      is_active: Boolean(u.is_active),
+                                    })
+                                  }
+                                  className="text-[var(--crm-primary)] hover:underline"
+                                >
+                                  Edit
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Role Permission Matrix */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Role-Based Permission Matrix</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                            <th className="py-2">Permission</th>
+                            {roles.map((r) => <th key={r.id} className="py-2 text-center">{r.name}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {permissions.map((p) => (
+                            <tr key={p.id}>
+                              <td className="py-2">{p.name}</td>
+                              {roles.map((r) => {
+                                const checked = r.slug === 'super_admin' || (r.permission_ids || []).includes(p.id);
+                                return (
+                                  <td key={r.id} className="py-2 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={r.slug === 'super_admin'}
+                                      onChange={() => handleToggleRolePerm(r.id, p.id, r.permission_ids || [])}
+                                    />
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 12. Database Diagnostics */}
+              {activeTab === 'diagnostics' && <DiagnosticsPanel />}
+            </>
+          )}
+        </div>
+      </div>
+    </AdminLayout>
+  );
+};

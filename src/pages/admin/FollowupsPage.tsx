@@ -1,0 +1,274 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Calendar, CheckCircle2, Clock } from 'lucide-react';
+import { AdminLayout } from '../../layouts/AdminLayout';
+import { useApp } from '../../contexts/AppContext';
+import { api, ApiError } from '../../services/api';
+import type { FollowUpItem } from '../../types/crm';
+import { formatDateOnly } from '../../utils/validation';
+
+export const FollowupsPage: React.FC = () => {
+  const { navigate, toast } = useApp();
+  const [bucket, setBucket] = useState<'today' | 'overdue' | 'upcoming' | 'completed' | 'all'>('today');
+  const [items, setItems] = useState<FollowUpItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [completeTarget, setCompleteTarget] = useState<FollowUpItem | null>(null);
+  const [outcome, setOutcome] = useState('');
+  const [rescheduleTarget, setRescheduleTarget] = useState<FollowUpItem | null>(null);
+  const [newDate, setNewDate] = useState('');
+  const [newTime, setNewTime] = useState('11:00');
+  const [newNotes, setNewNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.listFollowups({ bucket });
+      setItems(res.data.items || []);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load follow-ups.');
+    } finally {
+      setLoading(false);
+    }
+  }, [bucket]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completeTarget) return;
+    setSaving(true);
+    try {
+      await api.completeFollowup(completeTarget.id, outcome.trim());
+      toast('success', 'Follow-up Completed');
+      setCompleteTarget(null);
+      setOutcome('');
+      load();
+    } catch (err) {
+      toast('error', 'Failed', err instanceof Error ? err.message : 'Unable to complete follow-up');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReschedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rescheduleTarget || !newDate) return;
+    setSaving(true);
+    try {
+      await api.updateFollowup({
+        id: rescheduleTarget.id,
+        scheduled_date: newDate,
+        scheduled_time: newTime,
+        notes: newNotes,
+        status: 'Pending',
+      });
+      toast('success', 'Follow-up Rescheduled');
+      setRescheduleTarget(null);
+      load();
+    } catch (err) {
+      toast('error', 'Failed', err instanceof Error ? err.message : 'Unable to reschedule');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <AdminLayout title="Follow-up Management" breadcrumb="Follow-ups">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+          {(['today', 'overdue', 'upcoming', 'completed', 'all'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setBucket(tab)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                bucket === tab
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Optional Hostinger Cron: <code className="font-mono-tabular">cron/followup_reminders.php</code>
+        </p>
+      </div>
+
+      {error && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
+                <th className="px-4 py-3 font-medium">Student &amp; Ref</th>
+                <th className="px-3 py-3 font-medium">Schedule</th>
+                <th className="px-3 py-3 font-medium">Channel</th>
+                <th className="px-3 py-3 font-medium">Counsellor</th>
+                <th className="px-3 py-3 font-medium">Notes / Outcome</th>
+                <th className="px-3 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
+                    Loading follow-ups...
+                  </td>
+                </tr>
+              ) : items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
+                    No follow-ups in this queue. Schedule follow-ups from any enquiry detail page.
+                  </td>
+                </tr>
+              ) : (
+                items.map((f) => (
+                  <tr key={f.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/admin/enquiries/${f.enquiry_id}`)}
+                        className="font-medium text-slate-900 hover:text-[var(--crm-primary)] dark:text-white"
+                      >
+                        {f.full_name}
+                      </button>
+                      <div className="font-mono-tabular text-xs text-slate-500">
+                        {f.enquiry_code} · {f.mobile_number}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 font-mono-tabular text-xs whitespace-nowrap">
+                      <div>{formatDateOnly(f.scheduled_date)}</div>
+                      <div className="text-slate-500">{f.scheduled_time || 'Anytime'}</div>
+                    </td>
+                    <td className="px-3 py-3 text-xs">{f.followup_type}</td>
+                    <td className="px-3 py-3 text-xs">{f.counsellor_name || 'Unassigned'}</td>
+                    <td className="px-3 py-3 text-xs max-w-xs">
+                      <div>{f.notes || '—'}</div>
+                      {f.outcome && (
+                        <div className="mt-0.5 text-emerald-700 dark:text-emerald-400">Outcome: {f.outcome}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-xs font-medium">{f.status}</td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {f.status !== 'Completed' && (
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCompleteTarget(f)}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Complete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRescheduleTarget(f);
+                              setNewDate(f.scheduled_date);
+                              setNewTime(f.scheduled_time || '11:00');
+                              setNewNotes(f.notes || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            Reschedule
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Complete Modal */}
+      {completeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Complete Follow-up</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {completeTarget.full_name} ({completeTarget.enquiry_code})
+            </p>
+            <form onSubmit={handleComplete} className="mt-4 space-y-3">
+              <textarea
+                rows={3}
+                required
+                value={outcome}
+                onChange={(e) => setOutcome(e.target.value)}
+                placeholder="Summarize call outcome or student decision..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setCompleteTarget(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-700">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">
+                  {saving ? 'Saving...' : 'Mark Complete'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reschedule Modal */}
+      {rescheduleTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+              <Calendar className="h-4 w-4 text-[var(--crm-primary)]" />
+              Reschedule Follow-up
+            </h2>
+            <form onSubmit={handleReschedule} className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  type="date"
+                  required
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+                <input
+                  type="time"
+                  value={newTime}
+                  onChange={(e) => setNewTime(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={newNotes}
+                onChange={(e) => setNewNotes(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setRescheduleTarget(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-700">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving} className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-sm font-semibold text-white">
+                  {saving ? 'Updating...' : 'Save Schedule'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </AdminLayout>
+  );
+};

@@ -1,0 +1,187 @@
+<?php
+declare(strict_types=1);
+
+namespace App;
+
+use PDO;
+
+/**
+ * Security utilities: sessions, CSRF, rate limiting, autosave tokens, upload sanitization, URL helper.
+ */
+final class Security
+{
+    public static function startSession(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            return;
+        }
+
+        $cfg = Database::getConfig()['app'];
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+            || ((int)($_SERVER['SERVER_PORT'] ?? 80) === 443);
+
+        session_name((string)($cfg['session_name'] ?? 'SECRM_SESSID'));
+        session_set_cookie_params([
+            'lifetime' => (int)($cfg['session_lifetime'] ?? 7200),
+            'path' => '/',
+            'secure' => $isHttps,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        session_start();
+
+        // Enforce session idle timeout
+        $timeout = (int)($cfg['session_lifetime'] ?? 7200);
+        if (isset($_SESSION['_last_activity']) && (time() - (int)$_SESSION['_last_activity']) > $timeout) {
+            $_SESSION = [];
+            session_regenerate_id(true);
+        }
+        $_SESSION['_last_activity'] = time();
+
+        if (empty($_SESSION['_csrf_token'])) {
+            $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+        }
+    }
+
+    public static function getCsrfToken(): string
+    {
+        self::startSession();
+        return (string)$_SESSION['_csrf_token'];
+    }
+
+    public static function verifyCsrfToken(?string $token = null): void
+    {
+        self::startSession();
+        $provided = $token
+            ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)
+            ?? ($_POST['_csrf_token'] ?? null);
+
+        if (!is_string($provided) || $provided === '' || !hash_equals((string)$_SESSION['_csrf_token'], $provided)) {
+            Response::error('Invalid or missing CSRF security token. Please refresh and try again.', 403);
+        }
+    }
+
+    public static function requireMethod(string|array $methods): void
+    {
+        $allowed = is_array($methods) ? $methods : [$methods];
+        $current = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+        if (!in_array($current, $allowed, true)) {
+            header('Allow: ' . implode(', ', $allowed));
+            Response::error('HTTP method not allowed for this endpoint.', 405);
+        }
+    }
+
+    public static function getJsonBody(): array
+    {
+        $raw = file_get_contents('php://input');
+        if ($raw === false || trim($raw) === '') {
+            return $_POST ?: [];
+        }
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            Response::error('Invalid JSON request payload.', 400);
+        }
+        return $decoded;
+    }
+
+    public static function clientIp(): string
+    {
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+        return substr((string)$ip, 0, 45);
+    }
+
+    public static function generateAutosaveToken(): array
+    {
+        $plain = bin2hex(random_bytes(32));
+        $hash = self::hashAutosaveToken($plain);
+        return ['token' => $plain, 'hash' => $hash];
+    }
+
+    public static function hashAutosaveToken(string $plain): string
+    {
+        $secret = (string)(Database::getConfig()['app']['secret'] ?? '');
+        if ($secret !== '') {
+            return hash_hmac('sha256', $plain, $secret);
+        }
+        return hash('sha256', $plain);
+    }
+
+    public static function verifyAutosaveToken(string $plain, ?string $storedHash): bool
+    {
+        if ($plain === '' || $storedHash === null || $storedHash === '') {
+            return false;
+        }
+        return hash_equals($storedHash, self::hashAutosaveToken($plain));
+    }
+
+    public static function checkLoginRateLimit(PDO $pdo, string $identifier, int $maxAttempts = 8, int $windowMinutes = 15): void
+    {
+        $ip = self::clientIp();
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM crm_login_attempts
+             WHERE (identifier = :ident OR ip_address = :ip)
+               AND attempted_at >= DATE_SUB(NOW(), INTERVAL :mins MINUTE)"
+        );
+        $stmt->bindValue(':ident', strtolower(trim($identifier)), PDO::PARAM_STR);
+        $stmt->bindValue(':ip', $ip, PDO::PARAM_STR);
+        $stmt->bindValue(':mins', $windowMinutes, PDO::PARAM_INT);
+        $stmt->execute();
+        $count = (int)$stmt->fetchColumn();
+
+        if ($count >= $maxAttempts) {
+            Response::error(
+                'Too many failed login attempts. Please wait 15 minutes before trying again.',
+                429
+            );
+        }
+    }
+
+    public static function recordFailedLogin(PDO $pdo, string $identifier): void
+    {
+        $stmt = $pdo->prepare(
+            "INSERT INTO crm_login_attempts (identifier, ip_address) VALUES (:ident, :ip)"
+        );
+        $stmt->execute([
+            ':ident' => strtolower(trim($identifier)),
+            ':ip' => self::clientIp(),
+        ]);
+    }
+
+    public static function clearLoginAttempts(PDO $pdo, string $identifier): void
+    {
+        $stmt = $pdo->prepare(
+            "DELETE FROM crm_login_attempts WHERE identifier = :ident AND ip_address = :ip"
+        );
+        $stmt->execute([
+            ':ident' => strtolower(trim($identifier)),
+            ':ip' => self::clientIp(),
+        ]);
+    }
+
+    public static function sanitizeSvg(string $svgContent): string
+    {
+        // Strip scripts, foreignObject, event handlers, and javascript: URIs from SVG
+        $clean = preg_replace('/<script\b[^>]*>.*?<\/script>/is', '', $svgContent) ?? '';
+        $clean = preg_replace('/<foreignObject\b[^>]*>.*?<\/foreignObject>/is', '', $clean) ?? '';
+        $clean = preg_replace('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $clean) ?? '';
+        $clean = preg_replace('/(href|xlink:href)\s*=\s*["\']?\s*javascript:[^"\'>\s]*/i', '', $clean) ?? '';
+        return $clean;
+    }
+
+    public static function appUrl(string $path = ''): string
+    {
+        $base = rtrim((string)(Database::getConfig()['app']['url'] ?? 'https://codilearn.com/enroll'), '/');
+        if ($path === '') {
+            return $base;
+        }
+        return $base . '/' . ltrim($path, '/');
+    }
+
+    public static function e(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+}

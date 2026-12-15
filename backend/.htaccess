@@ -1,0 +1,43 @@
+Options -Indexes
+
+# Protect sensitive directories and dotfiles
+<FilesMatch "(^\.|composer\.(json|lock)|schema\.sql|README\.md|\.env)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /enroll/
+
+    # Enforce HTTPS without redirect loops behind Hostinger proxy
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block direct web access to internal application folders
+    RewriteRule ^(app|config|database|vendor|cron|storage/logs)/ - [F,L]
+
+    # Serve existing files and directories directly (including /api/*.php, /install.php, /assets/*)
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Never rewrite missing /api/ routes to index.php (return real 404 JSON via api handler or Apache 404)
+    RewriteRule ^api/ - [R=404,L]
+
+    # Route all frontend SPA paths (/admin/*, /courses, etc.) to index.php
+    RewriteRule ^ index.php [L]
+</IfModule>
