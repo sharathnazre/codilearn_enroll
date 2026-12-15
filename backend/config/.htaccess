@@ -1,3 +1,6 @@
+Options -Indexes
+
+# Block direct public web access to all files in config/ including secrets.php and config.php
 <IfModule mod_authz_core.c>
     Require all denied
 </IfModule>
@@ -5,3 +8,13 @@
     Order allow,deny
     Deny from all
 </IfModule>
+
+<FilesMatch "(?i)(^secrets(\.local|\.example)?\.php$|^config\.php$|^db\.example\.php$|\.(php|inc|env|ini|json|log|bak)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

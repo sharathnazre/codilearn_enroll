@@ -14,9 +14,8 @@ $pdo = crm_db();
 Auth::requirePermission($pdo, 'diagnostics.view');
 
 $meta = Database::getSafeMeta();
-$version = (string)$pdo->query("SELECT VERSION()")->fetchColumn();
-$charset = (string)$pdo->query("SELECT @@character_set_database")->fetchColumn();
-$existingTables = Migrations::getExistingTables($pdo);
+$readOnly = Database::runReadOnlyTest();
+$existingTables = is_array($readOnly['tables']) ? $readOnly['tables'] : Migrations::getExistingTables($pdo);
 $appliedMigrations = Migrations::getAppliedVersions($pdo);
 
 $tableStatus = [];
@@ -33,10 +32,12 @@ $installed = is_file((string)Database::getConfig()['paths']['install_lock']);
 
 Response::ok([
     'configuration' => $meta,
-    'connection_status' => 'Connected',
-    'server_version' => $version,
-    'latency_ms' => Database::getLastConnectMs(),
-    'charset' => $charset,
+    'connection_status' => $readOnly['pass'] ? 'Connected' : 'Error',
+    'server_version' => (string)($readOnly['server_version'] ?? ''),
+    'latency_ms' => $readOnly['connect_ms'] ?? Database::getLastConnectMs(),
+    'read_latency_ms' => $readOnly['read_ms'],
+    'charset' => (string)($readOnly['connection_charset'] ?? 'utf8mb4'),
+    'database_charset' => (string)($readOnly['database_charset'] ?? 'utf8mb4'),
     'total_tables_in_database' => count($existingTables),
     'required_tables_count' => count(Migrations::REQUIRED_TABLES),
     'missing_tables' => $missingTables,

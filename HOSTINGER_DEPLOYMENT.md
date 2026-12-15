@@ -4,28 +4,27 @@ Target URL: `https://codilearn.com/enroll/`
 Deployment Directory: `public_html/enroll/`  
 Database: `u732498060_enroll` on `srv1408.hstgr.io:3306`
 
-## 1. Prepare Protected Database Credentials (Outside `public_html`)
+## 1. Configure Protected Database Credentials
 
 Never hardcode the database password inside `public_html/enroll/config/config.php`.
 
-1. In Hostinger hPanel -> **File Manager** (or SSH), navigate one level **above** `public_html` (e.g., `/home/u732498060/domains/codilearn.com/`).
-2. Create folder `secrm-config/` with permissions `0700`.
-3. Create file `secrm-config/db.php` with permissions `0600` using `config/db.example.php`:
+`config/config.php` resolves `DB_PASSWORD`, `APP_SECRET`, and `CRON_SECRET` in the following strict priority order:
+1. `getenv('DB_PASSWORD')`
+2. `$_ENV['DB_PASSWORD']`
+3. Protected `public_html/enroll/config/secrets.php` (blocked from HTTP access by both `config/.htaccess` and root `.htaccess`, and never overwritten when extracting the deployment ZIP)
+
+Create `public_html/enroll/config/secrets.php` with permissions `0600` (or `0640`) using `config/secrets.example.php`:
 
 ```php
 <?php
 return [
-    'db_host' => 'srv1408.hstgr.io',
-    'db_port' => '3306',
-    'db_name' => 'u732498060_enroll',
-    'db_user' => 'u732498060_enadmin',
-    'db_password' => 'YOUR_ROTATED_HOSTINGER_DB_PASSWORD',
-    'app_secret' => 'REPLACE_WITH_64_CHAR_RANDOM_HEX',
-    'cron_secret' => 'REPLACE_WITH_RANDOM_TOKEN',
+    'DB_PASSWORD' => 'YOUR_ROTATED_HOSTINGER_DB_PASSWORD',
+    'APP_SECRET'  => 'REPLACE_WITH_64_CHAR_RANDOM_HEX',
+    'CRON_SECRET' => 'REPLACE_WITH_RANDOM_TOKEN',
 ];
 ```
 
-*(Alternative: Configure `DB_PASSWORD` via Hostinger environment variables or `SetEnv DB_PASSWORD "..."` in an Apache config protected from web access.)*
+*(Backward-compatible fallback: `../secrm-config/db.php` outside `public_html` is also supported if `getenv()`, `$_ENV`, and `config/secrets.php` are unset.)*
 
 ## 2. Upload & Extract the Deployment ZIP
 

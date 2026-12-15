@@ -1,7 +1,7 @@
 Options -Indexes
 
-# Protect sensitive directories and dotfiles
-<FilesMatch "(^\.|composer\.(json|lock)|schema\.sql|README\.md|\.env)">
+# Protect sensitive directories, secret files, and dotfiles
+<FilesMatch "(^\.|^secrets(\.local)?\.php$|composer\.(json|lock)|schema\.sql|README\.md|\.env)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

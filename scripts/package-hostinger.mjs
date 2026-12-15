@@ -20,8 +20,8 @@ function addDirectoryToZip(dirPath, zipPrefix = '') {
   for (const entry of entries) {
     const abs = path.join(dirPath, entry.name);
     const rel = zipPrefix ? `${zipPrefix}/${entry.name}` : entry.name;
-    // Never bundle local secret files or install locks
-    if (entry.name === 'secrets.local.php' || entry.name === 'install.lock' || entry.name.endsWith('.log')) {
+    // Never bundle local secret files or install locks (preserves existing Hostinger config/secrets.php on extract)
+    if (entry.name === 'secrets.php' || entry.name === 'secrets.local.php' || entry.name === 'install.lock' || entry.name.endsWith('.log')) {
       continue;
     }
     if (entry.isDirectory()) {

@@ -8,7 +8,7 @@
 | Port | `3306` |
 | Database | `u732498060_enroll` |
 | Username | `u732498060_enadmin` |
-| Password | Loaded at runtime from `../secrm-config/db.php` or `DB_PASSWORD` env var |
+| Password | Loaded via priority: `getenv('DB_PASSWORD')` -> `$_ENV['DB_PASSWORD']` -> protected `config/secrets.php` |
 | Character Set | `utf8mb4` (`utf8mb4_unicode_ci`) |
 | Session Timezone | `+05:30` (`Asia/Kolkata`) |
 | Table Prefix | `crm_` |

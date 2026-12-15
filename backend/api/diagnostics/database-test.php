@@ -41,83 +41,36 @@ if ($action === 'create_test_enquiry') {
     ], 'Explicit real test enquiry committed to MySQL.');
 }
 
-// Default: Non-destructive live transaction Read/Write/Rollback test on crm_database_diagnostics
 $checks = [];
 
-// 1. Config check
+// 1. Safe parameter & password configuration check
 $meta = Database::getSafeMeta();
+$paramCheck = Database::verifyConnectionParameters();
 $checks[] = [
-    'name' => 'Configuration Availability',
-    'status' => $meta['password_configured'] ? 'PASS' : 'FAIL',
-    'detail' => $meta['password_configured']
-        ? "Host {$meta['host']} / DB {$meta['database']} / Source: {$meta['password_source']}"
-        : 'Database password missing',
+    'name' => 'Configuration & DB_PASSWORD Availability',
+    'status' => ($paramCheck['pass'] && $meta['password_configured']) ? 'PASS' : 'FAIL',
+    'detail' => ($paramCheck['pass'] && $meta['password_configured'])
+        ? "{$paramCheck['summary']} | Password Source: {$meta['password_source']}"
+        : ($meta['config_error'] ?? 'Database configuration incomplete'),
 ];
 
-// 2. Live PDO Read Test
-$readStart = microtime(true);
-try {
-    $ver = (string)$pdo->query("SELECT VERSION()")->fetchColumn();
-    $readMs = round((microtime(true) - $readStart) * 1000, 2);
-    $checks[] = ['name' => 'Live PDO Read Permission', 'status' => 'PASS', 'detail' => "Server {$ver} responded in {$readMs} ms"];
-} catch (\Throwable $e) {
-    $checks[] = ['name' => 'Live PDO Read Permission', 'status' => 'FAIL', 'detail' => $e->getMessage()];
-}
+// 2. Read-only Hostinger MySQL test (MariaDB version, active DB, utf8mb4, table count)
+$readOnly = Database::runReadOnlyTest();
+$checks[] = [
+    'name' => 'Read-Only Database & MariaDB Version Test',
+    'status' => $readOnly['pass'] ? 'PASS' : 'FAIL',
+    'detail' => (string)$readOnly['detail'],
+];
 
-// 3. Ensure dedicated diagnostic table exists (never uses crm_enquiries)
-try {
-    $pdo->exec(
-        "CREATE TABLE IF NOT EXISTS crm_database_diagnostics (
-            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            test_token VARCHAR(120) NOT NULL UNIQUE,
-            payload VARCHAR(255) NOT NULL,
-            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-    );
-    $checks[] = ['name' => 'Dedicated Diagnostic Table', 'status' => 'PASS', 'detail' => 'crm_database_diagnostics verified'];
-} catch (\Throwable $e) {
-    $checks[] = ['name' => 'Dedicated Diagnostic Table', 'status' => 'FAIL', 'detail' => $e->getMessage()];
-}
+// 3. Separate rollback-based diagnostic write test (preserves all existing tables and records)
+$rollback = Database::runRollbackWriteTest();
+$checks[] = [
+    'name' => 'Separate Rollback-Based Diagnostic Write Test',
+    'status' => $rollback['pass'] ? 'PASS' : 'FAIL',
+    'detail' => (string)$rollback['detail'],
+];
 
-// 4. Transactional Write -> Read -> Verify -> Rollback test
-$token = 'diag-' . date('YmdHis') . '-' . bin2hex(random_bytes(8));
-$payload = 'verified-payload-' . bin2hex(random_bytes(6));
-
-try {
-    $pdo->beginTransaction();
-    $ins = $pdo->prepare("INSERT INTO crm_database_diagnostics (test_token, payload) VALUES (:t, :p)");
-    $ins->execute([':t' => $token, ':p' => $payload]);
-
-    $sel = $pdo->prepare("SELECT payload FROM crm_database_diagnostics WHERE test_token = :t LIMIT 1");
-    $sel->execute([':t' => $token]);
-    $stored = (string)$sel->fetchColumn();
-
-    $matched = hash_equals($payload, $stored);
-    $pdo->rollBack();
-
-    // Verify rollback removed the temporary diagnostic record
-    $verify = $pdo->prepare("SELECT COUNT(*) FROM crm_database_diagnostics WHERE test_token = :t");
-    $verify->execute([':t' => $token]);
-    $remaining = (int)$verify->fetchColumn();
-
-    $checks[] = [
-        'name' => 'Database Write & Readback Permission',
-        'status' => $matched ? 'PASS' : 'FAIL',
-        'detail' => $matched ? 'Inserted and verified unique token payload inside transaction.' : 'Stored payload mismatch.',
-    ];
-    $checks[] = [
-        'name' => 'Transaction Rollback Support (InnoDB)',
-        'status' => $remaining === 0 ? 'PASS' : 'FAIL',
-        'detail' => $remaining === 0 ? 'Transaction rolled back cleanly; 0 test rows left behind.' : 'Rollback did not remove test row.',
-    ];
-} catch (\Throwable $e) {
-    if ($pdo->inTransaction()) {
-        $pdo->rollBack();
-    }
-    $checks[] = ['name' => 'Database Write & Transaction Test', 'status' => 'FAIL', 'detail' => $e->getMessage()];
-}
-
-Auth::logActivity($pdo, null, (int)$user['id'], 'database_diagnostic_run', 'Executed live database read/write/rollback diagnostics');
+Auth::logActivity($pdo, null, (int)$user['id'], 'database_diagnostic_run', 'Executed live read-only and rollback-based database diagnostics');
 
 $allPassed = true;
 foreach ($checks as $c) {
@@ -129,5 +82,7 @@ foreach ($checks as $c) {
 Response::ok([
     'overall_status' => $allPassed ? 'PASS' : 'FAIL',
     'checks' => $checks,
+    'read_only_test' => $readOnly,
+    'rollback_write_test' => $rollback,
     'tested_at' => date('Y-m-d H:i:s'),
 ], $allPassed ? 'All live database diagnostic checks passed.' : 'One or more database checks failed.');

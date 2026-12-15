@@ -4,80 +4,147 @@ declare(strict_types=1);
 /**
  * Centralized Hostinger Production Configuration.
  *
- * Database password resolution priority (NEVER hardcode passwords in this file):
- *  1. Protected external secrets file outside public_html (recommended on Hostinger):
- *     - dirname(__DIR__, 2) . '/secrm-config/db.php'   (e.g. /home/u732498060/domains/codilearn.com/secrm-config/db.php)
- *     - dirname(__DIR__, 3) . '/secrm-config/db.php'   (e.g. /home/u732498060/secrm-config/db.php)
- *  2. Server environment variable DB_PASSWORD (from .htaccess SetEnv or Hostinger hPanel).
- *  3. Protected local secrets file (config/secrets.local.php, excluded from git & blocked by .htaccess).
+ * Secret resolution priority (NEVER hardcode passwords or secrets in this file):
+ *  1. getenv('DB_PASSWORD')
+ *  2. $_ENV['DB_PASSWORD']
+ *  3. Protected config/secrets.php (returning ['DB_PASSWORD' => ..., 'APP_SECRET' => ..., 'CRON_SECRET' => ...])
+ *  4. Backward-compatible fallbacks: $_SERVER['DB_PASSWORD'], external secrm-config/db.php, or config/secrets.local.php
  */
 
-$externalSecrets = [];
-$secretPaths = [
-    dirname(__DIR__, 2) . '/secrm-config/db.php',
-    dirname(__DIR__, 3) . '/secrm-config/db.php',
-    __DIR__ . '/secrets.local.php',
+$hasValue = static function (mixed $val): bool {
+    return is_string($val) && trim($val) !== '';
+};
+
+// Load protected config/secrets.php if present
+$primarySecretsPath = __DIR__ . '/secrets.php';
+$primarySecrets = [];
+$secretsFileExists = is_file($primarySecretsPath);
+$secretsFileReadable = $secretsFileExists && is_readable($primarySecretsPath);
+$secretsFileError = null;
+
+if ($secretsFileExists) {
+    if ($secretsFileReadable) {
+        $loaded = require $primarySecretsPath;
+        if (is_array($loaded)) {
+            $primarySecrets = $loaded;
+        } else {
+            $secretsFileError = 'config/secrets.php must return a PHP array containing DB_PASSWORD, APP_SECRET, and CRON_SECRET.';
+        }
+    } else {
+        $secretsFileError = 'config/secrets.php exists but is not readable by PHP. Verify file permissions (e.g. 0640 or 0600).';
+    }
+}
+
+// Optional backward-compatible fallback secret files (checked only if primary sources are empty)
+$fallbackSecrets = [];
+$fallbackSource = 'missing';
+$fallbackPaths = [
+    dirname(__DIR__, 2) . '/secrm-config/db.php' => 'secrm-config/db.php',
+    dirname(__DIR__, 3) . '/secrm-config/db.php' => 'secrm-config/db.php',
+    __DIR__ . '/secrets.local.php' => 'config/secrets.local.php',
 ];
 
-$passwordSource = 'missing';
-foreach ($secretPaths as $secretPath) {
-    if (is_file($secretPath) && is_readable($secretPath)) {
-        $loaded = require $secretPath;
+foreach ($fallbackPaths as $path => $label) {
+    if (is_file($path) && is_readable($path)) {
+        $loaded = require $path;
         if (is_array($loaded)) {
-            $externalSecrets = $loaded;
-            if (!empty($loaded['db_password'])) {
-                $passwordSource = 'protected_file:' . basename($secretPath);
-            }
+            $fallbackSecrets = $loaded;
+            $fallbackSource = $label;
             break;
         }
     }
 }
 
-$envPassword = getenv('DB_PASSWORD');
-if ($envPassword === false || $envPassword === '') {
-    $envPassword = $_SERVER['DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '';
-}
+$resolveSecret = static function (string $upperKey, string $lowerKey) use (
+    $hasValue,
+    $primarySecrets,
+    $fallbackSecrets,
+    $fallbackSource
+): array {
+    // Priority 1: getenv()
+    $envVal = getenv($upperKey);
+    if ($envVal !== false && $hasValue($envVal)) {
+        return [(string)$envVal, 'getenv(' . $upperKey . ')'];
+    }
 
-$resolvedPassword = '';
-if (!empty($externalSecrets['db_password']) && is_string($externalSecrets['db_password'])) {
-    $resolvedPassword = $externalSecrets['db_password'];
-} elseif (is_string($envPassword) && $envPassword !== '') {
-    $resolvedPassword = $envPassword;
-    $passwordSource = 'environment:DB_PASSWORD';
-}
+    // Priority 2: $_ENV
+    if (isset($_ENV[$upperKey]) && $hasValue($_ENV[$upperKey])) {
+        return [(string)$_ENV[$upperKey], '$_ENV[' . $upperKey . ']'];
+    }
 
-$appSecret = '';
-if (!empty($externalSecrets['app_secret']) && is_string($externalSecrets['app_secret'])) {
-    $appSecret = $externalSecrets['app_secret'];
-} elseif (!empty($_SERVER['APP_SECRET'])) {
-    $appSecret = (string)$_SERVER['APP_SECRET'];
-} elseif (getenv('APP_SECRET')) {
-    $appSecret = (string)getenv('APP_SECRET');
+    // Priority 3: Protected config/secrets.php (supports UPPERCASE and lowercase keys)
+    if (isset($primarySecrets[$upperKey]) && $hasValue($primarySecrets[$upperKey])) {
+        return [(string)$primarySecrets[$upperKey], 'config/secrets.php'];
+    }
+    if (isset($primarySecrets[$lowerKey]) && $hasValue($primarySecrets[$lowerKey])) {
+        return [(string)$primarySecrets[$lowerKey], 'config/secrets.php'];
+    }
+
+    // Fallback: $_SERVER (e.g. Apache SetEnv)
+    if (isset($_SERVER[$upperKey]) && $hasValue($_SERVER[$upperKey])) {
+        return [(string)$_SERVER[$upperKey], '$_SERVER[' . $upperKey . ']'];
+    }
+
+    // Fallback: external secrm-config/db.php or config/secrets.local.php
+    if (isset($fallbackSecrets[$upperKey]) && $hasValue($fallbackSecrets[$upperKey])) {
+        return [(string)$fallbackSecrets[$upperKey], $fallbackSource];
+    }
+    if (isset($fallbackSecrets[$lowerKey]) && $hasValue($fallbackSecrets[$lowerKey])) {
+        return [(string)$fallbackSecrets[$lowerKey], $fallbackSource];
+    }
+
+    return ['', 'missing'];
+};
+
+$resolveParam = static function (string $upperKey, string $lowerKey, string $default) use ($resolveSecret): string {
+    [$val] = $resolveSecret($upperKey, $lowerKey);
+    return $val !== '' ? trim($val) : $default;
+};
+
+[$resolvedPassword, $passwordSource] = $resolveSecret('DB_PASSWORD', 'db_password');
+[$appSecret, $appSecretSource] = $resolveSecret('APP_SECRET', 'app_secret');
+[$cronSecret, $cronSecretSource] = $resolveSecret('CRON_SECRET', 'cron_secret');
+
+$dbConfigError = null;
+if (!$hasValue($resolvedPassword)) {
+    if ($secretsFileError !== null) {
+        $dbConfigError = $secretsFileError;
+    } elseif ($secretsFileExists) {
+        $dbConfigError = 'DB_PASSWORD is missing or empty in getenv(), $_ENV, and config/secrets.php. Ensure config/secrets.php returns [\'DB_PASSWORD\' => \'...\'].';
+    } else {
+        $dbConfigError = 'DB_PASSWORD is not configured. Provide DB_PASSWORD via environment variable or create protected config/secrets.php returning [\'DB_PASSWORD\' => \'...\'].';
+    }
 }
 
 return [
     'db' => [
-        'host' => (string)($externalSecrets['db_host'] ?? (getenv('DB_HOST') ?: 'srv1408.hstgr.io')),
-        'port' => (string)($externalSecrets['db_port'] ?? (getenv('DB_PORT') ?: '3306')),
-        'database' => (string)($externalSecrets['db_name'] ?? (getenv('DB_NAME') ?: 'u732498060_enroll')),
-        'username' => (string)($externalSecrets['db_user'] ?? (getenv('DB_USER') ?: 'u732498060_enadmin')),
+        'host' => $resolveParam('DB_HOST', 'db_host', 'srv1408.hstgr.io'),
+        'port' => $resolveParam('DB_PORT', 'db_port', '3306'),
+        'database' => $resolveParam('DB_NAME', 'db_name', 'u732498060_enroll'),
+        'username' => $resolveParam('DB_USER', 'db_user', 'u732498060_enadmin'),
         'password' => $resolvedPassword,
         'charset' => 'utf8mb4',
         'password_source' => $passwordSource,
+        'secrets_file_exists' => $secretsFileExists,
+        'secrets_file_readable' => $secretsFileReadable,
+        'config_error' => $dbConfigError,
     ],
     'app' => [
         'name' => 'Student Enquiry CRM',
-        'url' => rtrim((string)($externalSecrets['app_url'] ?? (getenv('APP_URL') ?: 'https://codilearn.com/enroll')), '/'),
+        'url' => rtrim($resolveParam('APP_URL', 'app_url', 'https://codilearn.com/enroll'), '/'),
         'base_path' => '/enroll',
-        'timezone' => (string)($externalSecrets['app_timezone'] ?? (getenv('APP_TIMEZONE') ?: 'Asia/Kolkata')),
-        'session_name' => (string)($externalSecrets['session_name'] ?? (getenv('APP_SESSION_NAME') ?: 'SECRM_SESSID')),
+        'timezone' => $resolveParam('APP_TIMEZONE', 'app_timezone', 'Asia/Kolkata'),
+        'session_name' => $resolveParam('APP_SESSION_NAME', 'session_name', 'SECRM_SESSID'),
         'session_lifetime' => 7200,
         'debug' => false,
         'secret' => $appSecret,
-        'cron_secret' => (string)($externalSecrets['cron_secret'] ?? (getenv('CRON_SECRET') ?: '')),
+        'secret_source' => $appSecretSource,
+        'cron_secret' => $cronSecret,
+        'cron_secret_source' => $cronSecretSource,
     ],
     'paths' => [
         'root' => dirname(__DIR__),
+        'config' => __DIR__,
         'storage' => dirname(__DIR__) . '/storage',
         'logs' => dirname(__DIR__) . '/storage/logs',
         'uploads' => dirname(__DIR__) . '/storage/uploads',
