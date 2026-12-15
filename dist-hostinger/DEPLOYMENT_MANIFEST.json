@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-15T21:16:09.119Z",
+  "generated_at": "2026-12-15T21:29:15.905Z",
   "vite_base": "/",
   "production_url": "https://enroll.codilearn.com/",
   "app_url": "https://enroll.codilearn.com",
@@ -9,9 +9,16 @@
   "dashboard_url": "https://enroll.codilearn.com/dashboard/",
   "src_main_tsx_absent": true,
   "legacy_enroll_path_absent": true,
+  "htaccess_mime_types_configured": true,
   "generated_js": "/assets/index-BY6uGmoz.js",
   "generated_css": "/assets/index-Dbp1EDh2.css",
   "frontend_files": [
+    {
+      "relative_path": ".htaccess",
+      "hostinger_destination": "<enroll.codilearn.com document root>/.htaccess",
+      "bytes": 3899,
+      "sha256": "a630d195b06503598ab542999a621a990e8ab14f71a6d208a75bf4e523f522c1"
+    },
     {
       "relative_path": "assets/index-BY6uGmoz.js",
       "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-BY6uGmoz.js",
@@ -35,6 +42,8 @@
     "backend/config/secrets.php",
     "backend/storage/install.lock",
     "backend/storage/uploads/",
+    "backend/ (all working PHP API files)",
+    "login.php, install.php, index.php",
     "Hostinger MariaDB u732498060_enroll (all 55 tables and existing records)"
   ],
   "do_not_modify": [

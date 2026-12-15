@@ -116,6 +116,23 @@ function addDirectoryToZip(zip, dirPath, zipPrefix = '', skipPackagedArtifacts =
   }
 }
 
+// Copy and verify MIME-safe subdomain .htaccess into dist-hostinger/
+const srcHtaccessPath = path.join(BACKEND_DIR, '.htaccess');
+const outHtaccessPath = path.join(OUT_DIR, '.htaccess');
+if (!fs.existsSync(srcHtaccessPath)) {
+  console.error('Error: backend/.htaccess is missing.');
+  process.exit(1);
+}
+const htaccessContent = fs.readFileSync(srcHtaccessPath, 'utf8');
+if (
+  !htaccessContent.includes('AddType application/javascript .js .mjs') ||
+  !htaccessContent.includes('AddType text/css .css')
+) {
+  console.error('Error: backend/.htaccess is missing explicit JS/CSS MIME type declarations.');
+  process.exit(1);
+}
+fs.writeFileSync(outHtaccessPath, htaccessContent, 'utf8');
+
 const buildFiles = collectBuildFiles(OUT_DIR);
 const manifest = {
   generated_at: new Date().toISOString(),
@@ -128,6 +145,7 @@ const manifest = {
   dashboard_url: 'https://enroll.codilearn.com/dashboard/',
   src_main_tsx_absent: !distHtml.includes('/src/main.tsx'),
   legacy_enroll_path_absent: !distHtml.includes('/enroll/'),
+  htaccess_mime_types_configured: true,
   generated_js: `/${referencedJsRel}`,
   generated_css: `/${referencedCssRel}`,
   frontend_files: buildFiles,
@@ -135,6 +153,8 @@ const manifest = {
     'backend/config/secrets.php',
     'backend/storage/install.lock',
     'backend/storage/uploads/',
+    'backend/ (all working PHP API files)',
+    'login.php, install.php, index.php',
     'Hostinger MariaDB u732498060_enroll (all 55 tables and existing records)',
   ],
   do_not_modify: ['public_html/ (WordPress root)', 'public_html/.htaccess'],
@@ -143,7 +163,8 @@ const manifest = {
 const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
 fs.writeFileSync(OUT_MANIFEST, manifestJson, 'utf8');
 
-// Package 1: Frontend-ONLY compiled build (index.html + assets/* + DEPLOYMENT_MANIFEST.json)
+// Package 1: Frontend-ONLY compiled build (index.html + assets/* + .htaccess + DEPLOYMENT_MANIFEST.json)
+// Does NOT contain any PHP files so extracting it preserves the verified Hostinger backend completely.
 const frontendZip = new JSZip();
 addDirectoryToZip(frontendZip, OUT_DIR, '', true);
 frontendZip.file('DEPLOYMENT_MANIFEST.json', manifestJson);

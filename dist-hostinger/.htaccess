@@ -1,0 +1,101 @@
+# Student Enquiry CRM Subdomain Rules (https://enroll.codilearn.com/.htaccess)
+# Dedicated subdomain document root — completely independent from WordPress (public_html/.htaccess).
+
+DirectoryIndex index.html index.php
+Options -Indexes
+ErrorDocument 403 default
+ErrorDocument 404 default
+
+# Explicit MIME types so Hostinger Apache/LiteSpeed never serves ES modules or stylesheets as text/plain
+<IfModule mod_mime.c>
+    AddType application/javascript .js .mjs
+    AddType text/css .css
+    AddType application/json .json
+    AddType image/svg+xml .svg
+    AddType font/woff2 .woff2
+    AddType font/woff .woff
+    AddType application/wasm .wasm
+</IfModule>
+
+# Protect sensitive directories, secret files, and dotfiles
+<FilesMatch "(^\.|^secrets(\.local)?\.php$|composer\.(json|lock)|schema\.sql|README\.md|\.env)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+</IfModule>
+
+# Guarantee valid ES module & stylesheet Content-Type headers on HTTP 200 responses
+<FilesMatch "\.(js|mjs)$">
+    <IfModule mod_headers.c>
+        Header set Content-Type "application/javascript; charset=utf-8"
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "\.css$">
+    <IfModule mod_headers.c>
+        Header set Content-Type "text/css; charset=utf-8"
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </IfModule>
+</FilesMatch>
+
+# Prevent browser/LiteSpeed from caching stale index.html pointing to old asset hashes
+<FilesMatch "^index\.html$">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Enforce HTTPS cleanly (no redirect loops behind proxy/CDN)
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteCond %{HTTP:CF-Visitor} !"https" [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block direct web access to internal application folders and uncompiled source directories
+    RewriteRule ^(backend/)?(app|config|database|vendor|cron|storage/logs)/ - [F,L]
+    RewriteRule ^(src|scripts)/ - [F,L]
+
+    # Never rewrite missing /backend/api/ or /api/ requests to index.html (return HTTP 404)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^(backend/)?api/ - [R=404,L]
+
+    # Serve existing compiled static assets directly without SPA fallback
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^assets/ - [L]
+
+    # Never rewrite missing compiled static assets to index.html (return HTTP 404)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^assets/ - [R=404,L]
+
+    # Serve existing physical files (index.html, backend/api/*.php, login.php, install.php, index.php, backend/storage/uploads/*) directly
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    # Serve subdomain root (/) via compiled production index.html
+    RewriteRule ^$ index.html [L]
+
+    # Route canonical CRM React SPA paths directly to compiled index.html
+    RewriteRule ^(login|dashboard|enquiries|followups|courses|counsellors|reports|settings|diagnostics)(/.*)?$ index.html [L]
+
+    # Exclude other existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Route remaining CRM SPA paths (/admin/*) directly to compiled index.html
+    RewriteRule ^ index.html [L]
+</IfModule>
