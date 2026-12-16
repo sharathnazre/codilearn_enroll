@@ -379,7 +379,7 @@ final class SchemaInspector
     }
 
     /**
-     * Unquote a MySQL/MariaDB identifier (backticks or double quotes) while preserving backslash escapes inside it.
+     * Unquote a MySQL/MariaDB identifier (backticks, double quotes, or single quotes) while preserving backslash escapes inside it.
      */
     private static function unquoteIdentifier(string $ident): string
     {
@@ -390,6 +390,9 @@ final class SchemaInspector
             }
             if ($ident[0] === '"' && $ident[strlen($ident) - 1] === '"') {
                 return str_replace('""', '"', substr($ident, 1, -1));
+            }
+            if ($ident[0] === "'" && $ident[strlen($ident) - 1] === "'") {
+                return str_replace("''", "'", substr($ident, 1, -1));
             }
         }
         return $ident;
@@ -423,7 +426,7 @@ final class SchemaInspector
         $line = trim($grantLine);
         if (
             !preg_match(
-                '/^GRANT\s+(.+?)\s+ON\s+(?:(?:FUNCTION|PROCEDURE)\s+)?(`(?:``|[^`])+`|"(?:""|[^"])+"|[^.\s]+)\.(`(?:``|[^`])+`|"(?:""|[^"])+"|[^\s]+)\s+TO\s+/i',
+                '/^GRANT\s+(.+?)\s+ON\s+(?:(?:FUNCTION|PROCEDURE)\s+)?(`(?:``|[^`])+`|"(?:""|[^"])+"|\'(?:\'\'|[^\'])+\'|[^.\s]+)\.(`(?:``|[^`])+`|"(?:""|[^"])+"|\'(?:\'\'|[^\'])+\'|[^\s]+)\s+TO\s+/i',
                 $line,
                 $m
             )
@@ -711,32 +714,43 @@ final class SchemaInspector
             // Older MySQL versions without roles simply skip
         }
 
-        // 1. Retrieve and parse SHOW GRANTS FOR CURRENT_USER()
-        try {
-            $stmt = $pdo->query("SHOW GRANTS FOR CURRENT_USER()");
-            $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
-            foreach ($rows as $line) {
-                $grantLine = (string)$line;
-                $sanitized = self::sanitizeGrantLine($grantLine);
-                $sanitizedGrants[] = $sanitized;
-
-                $parsed = self::parseGrantLine($grantLine, $activeDb);
-                $parsedGrants[] = [
-                    'grant' => $sanitized,
-                    'scope' => $parsed['scope'],
-                    'schema_pattern' => $parsed['schema_pattern'],
-                    'applies' => $parsed['applies'],
-                    'privileges' => $parsed['privileges'],
-                ];
-
-                if ($parsed['applies']) {
-                    foreach ($parsed['privileges'] as $p) {
-                        $fromShowGrants[$p] = true;
+        // 1. Retrieve and parse SHOW GRANTS FOR CURRENT_USER() and SHOW GRANTS (captures active MariaDB roles too)
+        $grantLinesRaw = [];
+        $seenGrantLines = [];
+        foreach (['SHOW GRANTS FOR CURRENT_USER()', 'SHOW GRANTS'] as $grantSql) {
+            try {
+                $stmt = $pdo->query($grantSql);
+                $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
+                foreach ($rows as $line) {
+                    $grantLine = trim((string)$line);
+                    if ($grantLine !== '' && !isset($seenGrantLines[$grantLine])) {
+                        $seenGrantLines[$grantLine] = true;
+                        $grantLinesRaw[] = $grantLine;
                     }
                 }
+            } catch (Throwable $e) {
+                $grantErrors[] = $grantSql . ' failed: ' . $e->getMessage();
             }
-        } catch (Throwable $e) {
-            $grantErrors[] = 'SHOW GRANTS FOR CURRENT_USER() failed: ' . $e->getMessage();
+        }
+
+        foreach ($grantLinesRaw as $grantLine) {
+            $sanitized = self::sanitizeGrantLine($grantLine);
+            $sanitizedGrants[] = $sanitized;
+
+            $parsed = self::parseGrantLine($grantLine, $activeDb);
+            $parsedGrants[] = [
+                'grant' => $sanitized,
+                'scope' => $parsed['scope'],
+                'schema_pattern' => $parsed['schema_pattern'],
+                'applies' => $parsed['applies'],
+                'privileges' => $parsed['privileges'],
+            ];
+
+            if ($parsed['applies']) {
+                foreach ($parsed['privileges'] as $p) {
+                    $fromShowGrants[$p] = true;
+                }
+            }
         }
 
         // 2. Cross-check INFORMATION_SCHEMA.SCHEMA_PRIVILEGES (database-scoped)

@@ -174,7 +174,7 @@ $checks[] = [
     'issues' => $migrationPerm['issues'] ?? [],
 ];
 
-// 5. Existing Table Validation
+// 6. Existing Table Validation
 $checks[] = [
     'key' => 'existing_table_validation',
     'name' => 'Existing Table Validation',
@@ -194,7 +194,7 @@ $checks[] = [
     'issues' => $audit['table_issues'] ?? [],
 ];
 
-// 6. Existing Column Validation
+// 7. Existing Column Validation
 $checks[] = [
     'key' => 'existing_column_validation',
     'name' => 'Existing Column Validation',
@@ -209,7 +209,7 @@ $checks[] = [
     'issues' => $audit['column_issues'] ?? [],
 ];
 
-// 7. Index Validation
+// 8. Index Validation
 $checks[] = [
     'key' => 'index_validation',
     'name' => 'Index Validation',
@@ -224,7 +224,7 @@ $checks[] = [
     'issues' => $audit['index_issues'] ?? [],
 ];
 
-// 8. Foreign Key Validation
+// 9. Foreign Key Validation
 $checks[] = [
     'key' => 'foreign_key_validation',
     'name' => 'Foreign Key Validation',
@@ -238,7 +238,7 @@ $checks[] = [
     'issues' => $audit['fk_issues'] ?? [],
 ];
 
-// 9. Migration Status
+// 10. Migration Status
 $migPass = !$migrationPlan['requires_migration'];
 $pendingNames = array_column($migrationPlan['pending_migrations'] ?? [], 'version');
 $checks[] = [
@@ -261,7 +261,7 @@ $checks[] = [
     ], $migrationPlan['pending_migrations'] ?? []),
 ];
 
-// 10. Database Version Compatibility
+// 11. Database Version Compatibility
 $checks[] = [
     'key' => 'version_compatibility',
     'name' => 'Database Version Compatibility',

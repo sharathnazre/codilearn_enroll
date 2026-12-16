@@ -31,6 +31,8 @@ Response::ok([
     'server_version' => (string)($readOnly['server_version'] ?? ''),
     'version_compatibility' => $versionCompat,
     'privileges' => $privileges,
+    'runtime_permissions' => $privileges['runtime_permissions'] ?? null,
+    'migration_permissions' => $privileges['migration_permissions'] ?? null,
     'latency_ms' => $readOnly['connect_ms'] ?? Database::getLastConnectMs(),
     'read_latency_ms' => $readOnly['read_ms'],
     'charset' => (string)($readOnly['connection_charset'] ?? 'utf8mb4'),

@@ -134,8 +134,16 @@ export const DiagnosticsPanel: React.FC = () => {
 
   const privilegesAudit = testReport?.privileges || status?.privileges || null;
   const privilegesMap: Record<string, boolean> = privilegesAudit?.privileges || {};
-  const runtimePermissions = privilegesAudit?.runtime_permissions || null;
-  const migrationPermissions = privilegesAudit?.migration_permissions || null;
+  const runtimePermissions =
+    testReport?.runtime_permissions ||
+    privilegesAudit?.runtime_permissions ||
+    status?.runtime_permissions ||
+    null;
+  const migrationPermissions =
+    testReport?.migration_permissions ||
+    privilegesAudit?.migration_permissions ||
+    status?.migration_permissions ||
+    null;
   const hpanelInstructions: string[] = privilegesAudit?.hpanel_instructions || [];
   const rawGrantsSanitized: string[] = privilegesAudit?.raw_grants_sanitized || [];
 
@@ -382,7 +390,7 @@ export const DiagnosticsPanel: React.FC = () => {
         </div>
       )}
 
-      {/* Individual 10-Point Diagnostic Results */}
+      {/* Individual 11-Point Diagnostic Results */}
       {testReport && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
