@@ -152,10 +152,45 @@ if ($action === 'create' || $action === 'convert') {
         }
     }
 
-    // Validate discount rules if user specified a discount
+    // Enforce RBAC permissions for editing fee amounts, discounts, and custom installment schedules
+    $canConfigureFees = Auth::hasPermission($user, 'fees.configure');
+    $canApplyDiscount = Auth::hasAnyPermission($user, ['fees.discounts', 'fees.configure']);
+    $canCustomizeSchedule = Auth::hasAnyPermission($user, ['fees.configure', 'fees.collect']);
+
+    $feeOverrideFields = ['course_fee', 'registration_fee', 'admission_fee', 'additional_charges', 'tax_percent'];
+    if (!$canConfigureFees) {
+        foreach ($feeOverrideFields as $fk) {
+            if (array_key_exists($fk, $body) && $body[$fk] !== null && $body[$fk] !== '') {
+                Response::error('You do not have permission to edit fee structure amounts.', 403);
+            }
+        }
+    }
+
     $requestedDiscount = isset($body['discount_amount']) && is_numeric($body['discount_amount']) ? (float)$body['discount_amount'] : 0.0;
+    if ($requestedDiscount > 0 && !$canApplyDiscount) {
+        Response::error('You do not have permission to apply fee discounts.', 403);
+    }
+
+    $requestedInstallments = isset($body['installments']) && is_array($body['installments']) ? $body['installments'] : [];
+    if (!empty($requestedInstallments) && !$canCustomizeSchedule) {
+        Response::error('You do not have permission to customize installment schedules.', 403);
+    }
+
+    $requestedPlan = Validator::cleanString($body['installment_plan'] ?? 'Full Payment', 40);
+    if (!FeeHelper::isValidInstallmentPlan($requestedPlan)) {
+        Response::error('Invalid installment plan selected.', 422);
+    }
+
+    $structure = FeeHelper::resolveCourseStructure($pdo, $courseId);
+    if ($structure && empty($structure['installments_allowed']) && !$canConfigureFees) {
+        $planCount = FeeHelper::parseInstallmentPlanCount($requestedPlan) ?? count($requestedInstallments);
+        if ($planCount > 1) {
+            Response::error('Installment plans are disabled for the selected course.', 422);
+        }
+    }
+
+    // Validate discount rules if user specified a discount
     if ($requestedDiscount > 0) {
-        $structure = FeeHelper::resolveCourseStructure($pdo, $courseId);
         if ($structure && (int)($structure['discount_eligible'] ?? 1) === 0 && ($user['role_slug'] ?? '') !== 'super_admin') {
             Response::error('Discounts are disabled for the selected course fee structure.', 422);
         }
@@ -244,14 +279,16 @@ if ($action === 'create' || $action === 'convert') {
 
         $studentFeeId = FeeHelper::createStudentFeeAccount($pdo, $enrolmentId, [
             'course_id' => $courseId,
-            'course_fee' => $body['course_fee'] ?? null,
-            'registration_fee' => $body['registration_fee'] ?? null,
-            'admission_fee' => $body['admission_fee'] ?? null,
-            'additional_charges' => $body['additional_charges'] ?? null,
-            'discount_amount' => $requestedDiscount,
-            'tax_percent' => $body['tax_percent'] ?? null,
-            'installment_plan' => $body['installment_plan'] ?? 'Full Payment',
-            'installments' => $body['installments'] ?? [],
+            'course_fee' => $canConfigureFees ? ($body['course_fee'] ?? null) : null,
+            'registration_fee' => $canConfigureFees ? ($body['registration_fee'] ?? null) : null,
+            'admission_fee' => $canConfigureFees ? ($body['admission_fee'] ?? null) : null,
+            'additional_charges' => $canConfigureFees ? ($body['additional_charges'] ?? null) : null,
+            'discount_amount' => $canApplyDiscount ? $requestedDiscount : 0.0,
+            'tax_percent' => $canConfigureFees ? ($body['tax_percent'] ?? null) : null,
+            'installment_plan' => $requestedPlan,
+            'installments' => $canCustomizeSchedule ? $requestedInstallments : [],
+            'installment_start_date' => $canCustomizeSchedule ? ($body['installment_start_date'] ?? $admissionDate) : $admissionDate,
+            'interval_days' => $canCustomizeSchedule ? ($body['interval_days'] ?? 0) : 0,
             'admission_date' => $admissionDate,
             'fee_notes' => $body['fee_notes'] ?? '',
         ], (int)$user['id']);

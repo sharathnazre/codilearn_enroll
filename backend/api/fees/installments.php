@@ -50,21 +50,18 @@ if ($finalPayable <= 0) {
     Response::error('Final payable amount is 0.00; no installments needed.', 422);
 }
 
+$intervalDays = isset($body['interval_days']) && is_numeric($body['interval_days']) ? max(0, min(365, (int)$body['interval_days'])) : 0;
+
 if (empty($installments) && $autoCount >= 1) {
-    $installments = FeeHelper::buildEqualInstallments($finalPayable, $autoCount, $startDate);
-    $plan = match ($autoCount) {
-        1 => 'Full Payment',
-        2 => '2 Installments',
-        3 => '3 Installments',
-        default => 'Custom',
-    };
+    $installments = FeeHelper::buildEqualInstallments($finalPayable, $autoCount, $startDate, $intervalDays);
+    $plan = FeeHelper::formatInstallmentPlanName($autoCount);
 }
 
 if (empty($installments)) {
     Response::error('Provide at least one installment entry or an automatic installment count.', 422);
 }
 
-if (!in_array($plan, ['Full Payment', '2 Installments', '3 Installments', 'Custom'], true)) {
+if (!FeeHelper::isValidInstallmentPlan($plan)) {
     $plan = 'Custom';
 }
 

@@ -1,4 +1,4 @@
-import type { Course } from '../types/crm';
+import type { Course, InstallmentPlanType } from '../types/crm';
 
 export interface TemplateContext {
   learnerName?: string | null;
@@ -137,3 +137,106 @@ export function buildCourseDetailsMessage(course: Course, learnerName: string, g
   ].filter(Boolean);
   return lines.join('\n');
 }
+
+export interface InstallmentPlanOption {
+  count: number;
+  value: InstallmentPlanType;
+  label: string;
+}
+
+export const INSTALLMENT_PLAN_OPTIONS: InstallmentPlanOption[] = [
+  { count: 1, value: 'Full Payment', label: 'Full Payment (1 Installment)' },
+  { count: 2, value: '2 Installments', label: '2 Equal Installments' },
+  { count: 3, value: '3 Installments', label: '3 Equal Installments' },
+  { count: 4, value: '4 Installments', label: '4 Equal Installments' },
+  { count: 5, value: '5 Installments', label: '5 Equal Installments' },
+  { count: 6, value: '6 Installments', label: '6 Equal Installments' },
+  { count: 7, value: '7 Installments', label: '7 Equal Installments' },
+  { count: 8, value: '8 Installments', label: '8 Equal Installments' },
+  { count: 9, value: '9 Installments', label: '9 Equal Installments' },
+  { count: 10, value: '10 Installments', label: '10 Equal Installments' },
+  { count: 11, value: '11 Installments', label: '11 Equal Installments' },
+  { count: 12, value: '12 Installments', label: '12 Equal Installments' },
+];
+
+export function parseInstallmentPlanCount(plan: string): number {
+  if (plan === 'Full Payment') return 1;
+  const match = plan.match(/^(\d+)\s+Installments?$/i);
+  if (match) {
+    return Math.max(1, Math.min(12, Number(match[1])));
+  }
+  return 1;
+}
+
+export function formatInstallmentPlanValue(count: number): InstallmentPlanType {
+  const clamped = Math.max(1, Math.min(12, Math.round(count || 1)));
+  if (clamped === 1) return 'Full Payment';
+  return `${clamped} Installments` as InstallmentPlanType;
+}
+
+export function addMonthsIso(isoDate: string, monthsToAdd: number): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : todayIsoDate();
+  const [yStr, mStr, dStr] = base.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr) - 1;
+  const d = Number(dStr);
+  const targetMonthIndex = m + monthsToAdd;
+  const targetYear = y + Math.floor(targetMonthIndex / 12);
+  const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const maxDayInMonth = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, maxDayInMonth);
+  return `${targetYear}-${String(normalizedMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function addDaysIso(isoDate: string, daysToAdd: number): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : todayIsoDate();
+  const [yStr, mStr, dStr] = base.split('-');
+  const dt = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr)));
+  dt.setUTCDate(dt.getUTCDate() + daysToAdd);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface InstallmentDraftRow {
+  installment_number: number;
+  title: string;
+  amount_due: string;
+  due_date: string;
+  amount_paid: number;
+}
+
+export function buildEqualInstallmentDrafts(
+  finalPayable: number,
+  count: number,
+  startDate: string,
+  intervalMode: 'monthly' | 'custom_days' = 'monthly',
+  customIntervalDays = 30
+): InstallmentDraftRow[] {
+  const safeCount = Math.max(1, Math.min(12, Math.round(count || 1)));
+  const safeTotal = Math.max(0, Number(finalPayable || 0));
+  const totalPaise = Math.round(safeTotal * 100);
+  const basePaise = Math.floor(totalPaise / safeCount);
+  const remainderPaise = totalPaise - basePaise * safeCount;
+  const stepDays = Math.max(1, Math.min(365, Math.round(customIntervalDays || 30)));
+  const cleanStart = /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? startDate : todayIsoDate();
+
+  const rows: InstallmentDraftRow[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    const paise = i === safeCount - 1 ? basePaise + remainderPaise : basePaise;
+    const dueDate =
+      intervalMode === 'custom_days'
+        ? addDaysIso(cleanStart, i * stepDays)
+        : addMonthsIso(cleanStart, i);
+    rows.push({
+      installment_number: i + 1,
+      title: safeCount === 1 ? 'Full Payment' : `Installment ${i + 1}`,
+      amount_due: (paise / 100).toFixed(2),
+      due_date: dueDate,
+      amount_paid: 0,
+    });
+  }
+  return rows;
+}
+

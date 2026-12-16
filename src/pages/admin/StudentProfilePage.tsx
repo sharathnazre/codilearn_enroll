@@ -1714,11 +1714,12 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       onChange={(e) => setInstAutoCount(Number(e.target.value))}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                     >
-                      <option value={1}>1 (Full Payment)</option>
-                      <option value={2}>2 Equal Installments</option>
-                      <option value={3}>3 Equal Installments</option>
-                      <option value={4}>4 Equal Installments</option>
-                      <option value={6}>6 Monthly Installments</option>
+                      <option value={1}>Full Payment (1 Installment)</option>
+                      {[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+                        <option key={n} value={n}>
+                          {n} Equal Installments
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div>

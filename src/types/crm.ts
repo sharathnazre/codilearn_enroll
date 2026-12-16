@@ -558,6 +558,21 @@ export type FeeStatusType =
   | 'Refunded'
   | 'Cancelled';
 
+export type InstallmentPlanType =
+  | 'Full Payment'
+  | '2 Installments'
+  | '3 Installments'
+  | '4 Installments'
+  | '5 Installments'
+  | '6 Installments'
+  | '7 Installments'
+  | '8 Installments'
+  | '9 Installments'
+  | '10 Installments'
+  | '11 Installments'
+  | '12 Installments'
+  | 'Custom';
+
 export interface EnrolmentSummary {
   id: number;
   admission_number: string;
@@ -663,7 +678,7 @@ export interface StudentFeeAccount {
   total_refunded: number | string;
   outstanding_balance: number | string;
   fee_status: FeeStatusType;
-  installment_plan: 'Full Payment' | '2 Installments' | '3 Installments' | 'Custom';
+  installment_plan: InstallmentPlanType;
   notes?: string | null;
   next_due_date?: string | null;
   overdue_installments_count?: number;

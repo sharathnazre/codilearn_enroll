@@ -147,7 +147,7 @@ final class FeeHelper
 
         $calc = self::computeBreakdown($courseFee, $regFee, $admFee, $addFee, $discount, $taxPercent);
         $plan = Validator::cleanString($input['installment_plan'] ?? 'Full Payment', 40);
-        if (!in_array($plan, ['Full Payment', '2 Installments', '3 Installments', 'Custom'], true)) {
+        if (!self::isValidInstallmentPlan($plan)) {
             $plan = 'Full Payment';
         }
         $notes = Validator::cleanString($input['fee_notes'] ?? '', 1000);
@@ -223,32 +223,77 @@ final class FeeHelper
         $admissionDate = !empty($input['admission_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$input['admission_date'])
             ? (string)$input['admission_date']
             : date('Y-m-d');
+        $installmentStartDate = !empty($input['installment_start_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$input['installment_start_date'])
+            ? (string)$input['installment_start_date']
+            : $admissionDate;
+        $intervalDays = isset($input['interval_days']) && is_numeric($input['interval_days'])
+            ? max(0, min(365, (int)$input['interval_days']))
+            : 0;
 
         if ($calc['final_payable'] > 0) {
             if (!empty($customInstallments)) {
                 self::saveInstallmentSchedule($pdo, $studentFeeId, $customInstallments, $calc['final_payable']);
-            } elseif ($plan === '2 Installments' || $plan === '3 Installments') {
-                $count = $plan === '2 Installments' ? 2 : 3;
-                $generated = self::buildEqualInstallments($calc['final_payable'], $count, $admissionDate);
-                self::saveInstallmentSchedule($pdo, $studentFeeId, $generated, $calc['final_payable']);
             } else {
-                self::saveInstallmentSchedule(
-                    $pdo,
-                    $studentFeeId,
-                    [[
-                        'title' => 'Full Fee Payment',
-                        'amount_due' => $calc['final_payable'],
-                        'due_date' => $admissionDate,
-                    ]],
-                    $calc['final_payable']
-                );
+                $count = self::parseInstallmentPlanCount($plan) ?? 1;
+                $generated = self::buildEqualInstallments($calc['final_payable'], $count, $installmentStartDate, $intervalDays);
+                self::saveInstallmentSchedule($pdo, $studentFeeId, $generated, $calc['final_payable']);
             }
         }
 
         return $studentFeeId;
     }
 
-    public static function buildEqualInstallments(float $total, int $count, string $startDate): array
+    public static function isValidInstallmentPlan(string $plan): bool
+    {
+        if ($plan === 'Full Payment' || $plan === 'Custom') {
+            return true;
+        }
+        return preg_match('/^([2-9]|1[0-2])\s+Installments$/', $plan) === 1;
+    }
+
+    public static function parseInstallmentPlanCount(string $plan): ?int
+    {
+        if ($plan === 'Full Payment') {
+            return 1;
+        }
+        if (preg_match('/^([2-9]|1[0-2])\s+Installments$/', $plan, $m) === 1) {
+            return (int)$m[1];
+        }
+        return null;
+    }
+
+    public static function formatInstallmentPlanName(int $count): string
+    {
+        $clamped = max(1, min(12, $count));
+        return $clamped === 1 ? 'Full Payment' : "{$clamped} Installments";
+    }
+
+    public static function addMonthsIso(string $isoDate, int $monthsToAdd): string
+    {
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $isoDate, $m)) {
+            $isoDate = date('Y-m-d');
+            preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $isoDate, $m);
+        }
+        $year = (int)$m[1];
+        $month = (int)$m[2];
+        $day = (int)$m[3];
+
+        $totalMonths = ($year * 12) + ($month - 1) + $monthsToAdd;
+        $targetYear = intdiv($totalMonths, 12);
+        $targetMonth = ($totalMonths % 12) + 1;
+        $maxDays = cal_days_in_month(CAL_GREGORIAN, $targetMonth, $targetYear);
+        $clampedDay = min($day, $maxDays);
+
+        return sprintf('%04d-%02d-%02d', $targetYear, $targetMonth, $clampedDay);
+    }
+
+    public static function addDaysIso(string $isoDate, int $daysToAdd): string
+    {
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $isoDate) ?: new \DateTimeImmutable('today');
+        return $dt->modify(($daysToAdd >= 0 ? '+' : '') . $daysToAdd . ' days')->format('Y-m-d');
+    }
+
+    public static function buildEqualInstallments(float $total, int $count, string $startDate, int $intervalDays = 0): array
     {
         $count = max(1, min(12, $count));
         $totalCents = (int)round($total * 100);
@@ -258,11 +303,13 @@ final class FeeHelper
         $rows = [];
         for ($i = 0; $i < $count; $i++) {
             $cents = $baseCents + ($i === $count - 1 ? $remainder : 0);
-            $dueTs = strtotime($startDate . " +{$i} month");
+            $dueDate = $intervalDays > 0
+                ? self::addDaysIso($startDate, $i * $intervalDays)
+                : self::addMonthsIso($startDate, $i);
             $rows[] = [
                 'title' => $count === 1 ? 'Full Payment' : ('Installment ' . ($i + 1)),
                 'amount_due' => round($cents / 100, 2),
-                'due_date' => date('Y-m-d', $dueTs ?: time()),
+                'due_date' => $dueDate,
             ];
         }
         return $rows;
@@ -273,6 +320,10 @@ final class FeeHelper
      */
     public static function saveInstallmentSchedule(PDO $pdo, int $studentFeeId, array $rows, float $finalPayable): void
     {
+        if (count($rows) < 1 || count($rows) > 12) {
+            Response::error('Installment schedule must contain between 1 and 12 installments.', 422);
+        }
+
         $clean = [];
         $sum = 0.0;
         foreach ($rows as $idx => $r) {
@@ -292,7 +343,7 @@ final class FeeHelper
             $sum = self::roundMoney($sum + $amt);
         }
 
-        if ($finalPayable > 0 && abs($sum - self::roundMoney($finalPayable)) > 0.05) {
+        if ($finalPayable > 0 && abs($sum - self::roundMoney($finalPayable)) > 0.01) {
             Response::error(
                 sprintf('Installment total (%.2f) must match Final Payable (%.2f).', $sum, $finalPayable),
                 422

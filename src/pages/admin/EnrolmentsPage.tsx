@@ -7,6 +7,7 @@ import {
   GraduationCap,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   UserCheck,
   X,
@@ -20,9 +21,17 @@ import type {
   EnrolmentSummary,
   EnquirySummary,
   FeeStructure,
+  InstallmentPlanType,
 } from '../../types/crm';
 import { formatDateOnly } from '../../utils/validation';
-import { todayIsoDate } from '../../utils/crmHelpers';
+import {
+  INSTALLMENT_PLAN_OPTIONS,
+  buildEqualInstallmentDrafts,
+  formatInstallmentPlanValue,
+  parseInstallmentPlanCount,
+  todayIsoDate,
+  type InstallmentDraftRow,
+} from '../../utils/crmHelpers';
 
 const ENROLMENT_STATUSES: EnrolmentStatusType[] = [
   'Admission Pending',
@@ -70,6 +79,13 @@ function getPaymentBadgeClass(status?: string | null): string {
 export const EnrolmentsPage: React.FC = () => {
   const { navigate, user, hasPermission, toast } = useApp();
   const canViewFees = hasPermission('fees.view');
+  const canConfigureFees = hasPermission('fees.configure') && user?.role_slug !== 'management_readonly';
+  const canApplyDiscount =
+    (hasPermission('fees.discounts') || hasPermission('fees.configure')) &&
+    user?.role_slug !== 'management_readonly';
+  const canCustomizeSchedule =
+    (hasPermission('fees.configure') || hasPermission('fees.collect')) &&
+    user?.role_slug !== 'management_readonly';
   const canCreate =
     (hasPermission('enrolments.create') || hasPermission('enquiries.convert')) &&
     user?.role_slug !== 'management_readonly';
@@ -126,7 +142,12 @@ export const EnrolmentsPage: React.FC = () => {
   const [additionalCharges, setAdditionalCharges] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('0');
   const [taxPercent, setTaxPercent] = useState('0');
-  const [installmentPlan, setInstallmentPlan] = useState<'Full Payment' | '2 Installments' | '3 Installments'>('Full Payment');
+  const [installmentPlan, setInstallmentPlan] = useState<InstallmentPlanType>('Full Payment');
+  const [intervalMode, setIntervalMode] = useState<'monthly' | 'custom_days'>('monthly');
+  const [customIntervalDays, setCustomIntervalDays] = useState('30');
+  const [installmentStartDate, setInstallmentStartDate] = useState(todayIsoDate());
+  const [startDateEdited, setStartDateEdited] = useState(false);
+  const [installmentRows, setInstallmentRows] = useState<InstallmentDraftRow[]>([]);
 
   // Duplicate check inside modal
   const [duplicates, setDuplicates] = useState<any[]>([]);
@@ -199,12 +220,10 @@ export const EnrolmentsPage: React.FC = () => {
         setAdmissionFee(String(Number(fs.admission_fee || 0)));
         setAdditionalCharges(String(Number(fs.additional_charges || 0)));
         setTaxPercent(String(Number(fs.tax_percent || 0)));
-        const defInst = Number(fs.default_installments || 1);
+        const defInst = Math.max(1, Math.min(12, Number(fs.default_installments || 1)));
         setInstallmentPlan(
-          fs.installments_allowed && defInst === 3
-            ? '3 Installments'
-            : fs.installments_allowed && defInst === 2
-            ? '2 Installments'
+          fs.installments_allowed || canConfigureFees
+            ? formatInstallmentPlanValue(defInst)
             : 'Full Payment'
         );
       } else if (crs) {
@@ -214,8 +233,11 @@ export const EnrolmentsPage: React.FC = () => {
         setAdditionalCharges('0');
         setTaxPercent('0');
       }
+      if (!canApplyDiscount) {
+        setDiscountAmount('0');
+      }
     },
-    [courses, feeStructures]
+    [courses, feeStructures, canConfigureFees, canApplyDiscount]
   );
 
   const handleSelectEnquiry = useCallback(
@@ -285,6 +307,13 @@ export const EnrolmentsPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [modalOpen, mobileNumber, email]);
 
+  const selectedCourseStructure = useMemo(
+    () => feeStructures.find((s) => Number(s.course_id) === Number(courseId)) || null,
+    [feeStructures, courseId]
+  );
+  const installmentsAllowedForCourse =
+    canConfigureFees || !selectedCourseStructure || Boolean(selectedCourseStructure.installments_allowed);
+
   const feePreview = useMemo(() => {
     const cf = Math.max(0, Number(courseFee || 0));
     const rf = Math.max(0, Number(registrationFee || 0));
@@ -299,6 +328,94 @@ export const EnrolmentsPage: React.FC = () => {
     return { gross, disc, net, tax, finalPayable };
   }, [courseFee, registrationFee, admissionFee, additionalCharges, discountAmount, taxPercent]);
 
+  // Keep installment start date synchronized with admission date unless manually edited
+  useEffect(() => {
+    if (!startDateEdited && admissionDate) {
+      setInstallmentStartDate(admissionDate);
+    }
+  }, [admissionDate, startDateEdited]);
+
+  // Automatically recalculate installment schedule when final payable, plan count, start date, or interval changes
+  useEffect(() => {
+    if (feePreview.finalPayable <= 0) {
+      setInstallmentRows([]);
+      return;
+    }
+    const planCount = installmentsAllowedForCourse ? parseInstallmentPlanCount(installmentPlan) : 1;
+    setInstallmentRows(
+      buildEqualInstallmentDrafts(
+        feePreview.finalPayable,
+        planCount,
+        installmentStartDate || admissionDate,
+        intervalMode,
+        Number(customIntervalDays || 30)
+      )
+    );
+  }, [
+    feePreview.finalPayable,
+    installmentPlan,
+    installmentsAllowedForCourse,
+    installmentStartDate,
+    admissionDate,
+    intervalMode,
+    customIntervalDays,
+  ]);
+
+  const scheduleSummary = useMemo(() => {
+    const total = Number(
+      installmentRows.reduce((sum, r) => sum + Math.max(0, Number(r.amount_due || 0)), 0).toFixed(2)
+    );
+    const diff = Number((feePreview.finalPayable - total).toFixed(2));
+    const allRowsValid =
+      installmentRows.length > 0 &&
+      installmentRows.every(
+        (r) => Number(r.amount_due || 0) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(r.due_date)
+      );
+    const isBalanced =
+      feePreview.finalPayable <= 0 || (allRowsValid && Math.abs(diff) <= 0.009);
+    return { total, diff, allRowsValid, isBalanced };
+  }, [installmentRows, feePreview.finalPayable]);
+
+  const handleResetEqualSplit = () => {
+    if (feePreview.finalPayable <= 0) return;
+    const planCount = installmentsAllowedForCourse ? parseInstallmentPlanCount(installmentPlan) : 1;
+    setInstallmentRows(
+      buildEqualInstallmentDrafts(
+        feePreview.finalPayable,
+        planCount,
+        installmentStartDate || admissionDate,
+        intervalMode,
+        Number(customIntervalDays || 30)
+      )
+    );
+  };
+
+  const handleAutoBalanceFinalRow = () => {
+    if (installmentRows.length === 0 || feePreview.finalPayable <= 0) return;
+    const lastIdx = installmentRows.length - 1;
+    const prefixTotal = installmentRows
+      .slice(0, lastIdx)
+      .reduce((sum, r) => sum + Math.max(0, Number(r.amount_due || 0)), 0);
+    const targetLast = Number((feePreview.finalPayable - prefixTotal).toFixed(2));
+    if (targetLast <= 0) {
+      toast('warning', 'Cannot Auto-Balance', 'Earlier installments exceed or equal the Final Payable amount.');
+      return;
+    }
+    setInstallmentRows((prev) =>
+      prev.map((row, idx) => (idx === lastIdx ? { ...row, amount_due: targetLast.toFixed(2) } : row))
+    );
+  };
+
+  const handleUpdateInstallmentRow = (
+    idx: number,
+    field: 'amount_due' | 'due_date' | 'title',
+    value: string
+  ) => {
+    setInstallmentRows((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, [field]: value } : row))
+    );
+  };
+
   const resetModal = () => {
     setSelectedEnquiryId('');
     setFullName('');
@@ -309,7 +426,8 @@ export const EnrolmentsPage: React.FC = () => {
     setCourseId('');
     setBatchName('');
     setTrainingMode('Hybrid');
-    setAdmissionDate(todayIsoDate());
+    const today = todayIsoDate();
+    setAdmissionDate(today);
     setStartDate('');
     setEndDate('');
     setDurationLabel('');
@@ -325,6 +443,11 @@ export const EnrolmentsPage: React.FC = () => {
     setDiscountAmount('0');
     setTaxPercent('0');
     setInstallmentPlan('Full Payment');
+    setIntervalMode('monthly');
+    setCustomIntervalDays('30');
+    setInstallmentStartDate(today);
+    setStartDateEdited(false);
+    setInstallmentRows([]);
     setDuplicates([]);
     setConfirmDuplicate(false);
   };
@@ -349,10 +472,19 @@ export const EnrolmentsPage: React.FC = () => {
       toast('warning', 'Confirm Duplicate', 'Review the duplicate student warning and confirm to proceed.');
       return;
     }
+    if (canCustomizeSchedule && feePreview.finalPayable > 0 && !scheduleSummary.isBalanced) {
+      toast(
+        'warning',
+        'Check Installment Schedule',
+        `Installment amounts must all be positive and sum to ₹${feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const res = await api.saveEnrolment({
+      const effectivePlan: InstallmentPlanType = installmentsAllowedForCourse ? installmentPlan : 'Full Payment';
+      const payload: Record<string, any> = {
         action: mode === 'convert' ? 'convert' : 'create',
         enquiry_id: mode === 'convert' ? Number(selectedEnquiryId) : undefined,
         full_name: fullName.trim(),
@@ -372,15 +504,32 @@ export const EnrolmentsPage: React.FC = () => {
         enrolment_status: enrolStatus,
         admission_number: admissionNumber.trim() || undefined,
         remarks: remarks.trim(),
-        course_fee: Number(courseFee || 0),
-        registration_fee: Number(registrationFee || 0),
-        admission_fee: Number(admissionFee || 0),
-        additional_charges: Number(additionalCharges || 0),
-        discount_amount: Number(discountAmount || 0),
-        tax_percent: Number(taxPercent || 0),
-        installment_plan: installmentPlan,
+        installment_plan: effectivePlan,
         confirm_duplicate: confirmDuplicate,
-      });
+      };
+
+      if (canConfigureFees) {
+        payload.course_fee = Number(courseFee || 0);
+        payload.registration_fee = Number(registrationFee || 0);
+        payload.admission_fee = Number(admissionFee || 0);
+        payload.additional_charges = Number(additionalCharges || 0);
+        payload.tax_percent = Number(taxPercent || 0);
+      }
+      if (canApplyDiscount) {
+        payload.discount_amount = Number(discountAmount || 0);
+      }
+      if (canCustomizeSchedule && feePreview.finalPayable > 0 && installmentRows.length > 0) {
+        payload.installment_start_date = installmentStartDate || admissionDate;
+        payload.interval_days = intervalMode === 'custom_days' ? Math.max(1, Number(customIntervalDays || 30)) : 0;
+        payload.installments = installmentRows.map((r, idx) => ({
+          installment_number: idx + 1,
+          title: r.title.trim() || (installmentRows.length === 1 ? 'Full Payment' : `Installment ${idx + 1}`),
+          amount_due: Number(Number(r.amount_due || 0).toFixed(2)),
+          due_date: r.due_date,
+        }));
+      }
+
+      const res = await api.saveEnrolment(payload);
 
       toast('success', 'Student Enrolled', `Admission #${res.data.admission_number || ''} created.`);
       setModalOpen(false);
@@ -1050,9 +1199,16 @@ export const EnrolmentsPage: React.FC = () => {
               </div>
 
               {/* Fee Account Initialization */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div className="font-bold text-slate-900 dark:text-white">Initial Fee Account &amp; Installment Plan</div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4 dark:border-slate-800 dark:bg-slate-950/50">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-slate-900 dark:text-white">Initial Fee Account &amp; Installment Plan</div>
+                    {!canConfigureFees && (
+                      <div className="text-[11px] text-slate-500">
+                        Fee structure amounts are managed by authorized fee administrators.
+                      </div>
+                    )}
+                  </div>
                   <div className="font-mono-tabular font-bold text-[var(--crm-primary)]">
                     Final Payable: ₹{feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   </div>
@@ -1064,9 +1220,10 @@ export const EnrolmentsPage: React.FC = () => {
                       type="number"
                       min="0"
                       step="0.01"
+                      disabled={!canConfigureFees}
                       value={courseFee}
                       onChange={(e) => setCourseFee(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     />
                   </div>
                   <div>
@@ -1075,9 +1232,10 @@ export const EnrolmentsPage: React.FC = () => {
                       type="number"
                       min="0"
                       step="0.01"
+                      disabled={!canConfigureFees}
                       value={registrationFee}
                       onChange={(e) => setRegistrationFee(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     />
                   </div>
                   <div>
@@ -1086,9 +1244,10 @@ export const EnrolmentsPage: React.FC = () => {
                       type="number"
                       min="0"
                       step="0.01"
+                      disabled={!canConfigureFees}
                       value={admissionFee}
                       onChange={(e) => setAdmissionFee(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     />
                   </div>
                   <div>
@@ -1097,9 +1256,10 @@ export const EnrolmentsPage: React.FC = () => {
                       type="number"
                       min="0"
                       step="0.01"
+                      disabled={!canConfigureFees}
                       value={additionalCharges}
                       onChange={(e) => setAdditionalCharges(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     />
                   </div>
                   <div>
@@ -1108,9 +1268,10 @@ export const EnrolmentsPage: React.FC = () => {
                       type="number"
                       min="0"
                       step="0.01"
+                      disabled={!canApplyDiscount}
                       value={discountAmount}
                       onChange={(e) => setDiscountAmount(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     />
                   </div>
                   <div>
@@ -1120,24 +1281,273 @@ export const EnrolmentsPage: React.FC = () => {
                       min="0"
                       max="100"
                       step="0.01"
+                      disabled={!canConfigureFees}
                       value={taxPercent}
                       onChange={(e) => setTaxPercent(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     />
                   </div>
                   <div className="col-span-2">
                     <label className="block text-[11px] text-slate-500 mb-1">Installment Plan</label>
                     <select
-                      value={installmentPlan}
-                      onChange={(e) => setInstallmentPlan(e.target.value as any)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                      value={installmentsAllowedForCourse ? installmentPlan : 'Full Payment'}
+                      disabled={!installmentsAllowedForCourse}
+                      onChange={(e) => setInstallmentPlan(e.target.value as InstallmentPlanType)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     >
-                      <option value="Full Payment">Full Payment (1 Installment)</option>
-                      <option value="2 Installments">2 Equal Installments</option>
-                      <option value="3 Installments">3 Equal Installments</option>
+                      {INSTALLMENT_PLAN_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
+
+                {/* Dynamic Installment Schedule Section */}
+                {feePreview.finalPayable > 0 && installmentRows.length > 0 && (
+                  <div className="border-t border-slate-200 pt-3.5 space-y-3 dark:border-slate-800">
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          Installment Schedule ({installmentRows.length}{' '}
+                          {installmentRows.length === 1 ? 'Installment' : 'Installments'})
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {canCustomizeSchedule
+                            ? 'Adjust individual amounts, due dates, or intervals before saving.'
+                            : 'Auto-calculated schedule based on selected installment plan.'}
+                        </div>
+                      </div>
+
+                      {canCustomizeSchedule && (
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">First Due Date</label>
+                            <input
+                              type="date"
+                              value={installmentStartDate}
+                              onChange={(e) => {
+                                setStartDateEdited(true);
+                                setInstallmentStartDate(e.target.value);
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Payment Interval</label>
+                            <select
+                              value={intervalMode}
+                              onChange={(e) => setIntervalMode(e.target.value as 'monthly' | 'custom_days')}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              <option value="monthly">Monthly</option>
+                              <option value="custom_days">Custom Interval (Days)</option>
+                            </select>
+                          </div>
+                          {intervalMode === 'custom_days' && (
+                            <div>
+                              <label className="block text-[10px] text-slate-500 mb-0.5">Every (Days)</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={365}
+                                value={customIntervalDays}
+                                onChange={(e) => setCustomIntervalDays(e.target.value)}
+                                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                              />
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleResetEqualSplit}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Reset Equal Split
+                          </button>
+                          {!scheduleSummary.isBalanced && (
+                            <button
+                              type="button"
+                              onClick={handleAutoBalanceFinalRow}
+                              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                            >
+                              Auto-Balance Last
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Desktop Schedule Table */}
+                    <div className="hidden sm:block overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                            <th className="px-3 py-2 font-medium">#</th>
+                            <th className="px-3 py-2 font-medium">Installment Amount</th>
+                            <th className="px-3 py-2 font-medium">Due Date</th>
+                            <th className="px-3 py-2 font-medium">Status</th>
+                            <th className="px-3 py-2 text-right font-medium">Paid</th>
+                            <th className="px-3 py-2 text-right font-medium">Remaining</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {installmentRows.map((row, idx) => {
+                            const amtNum = Math.max(0, Number(row.amount_due || 0));
+                            const remaining = Math.max(0, Number((amtNum - row.amount_paid).toFixed(2)));
+                            const isOverdue = row.due_date && row.due_date < todayIsoDate();
+                            return (
+                              <tr key={row.installment_number}>
+                                <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                  <span className="font-mono-tabular">{row.installment_number}.</span> {row.title}
+                                </td>
+                                <td className="px-3 py-1.5">
+                                  {canCustomizeSchedule ? (
+                                    <input
+                                      type="number"
+                                      min="0.01"
+                                      step="0.01"
+                                      value={row.amount_due}
+                                      onChange={(e) => handleUpdateInstallmentRow(idx, 'amount_due', e.target.value)}
+                                      aria-label={`Installment ${row.installment_number} amount`}
+                                      className="w-28 rounded border border-slate-300 bg-white px-2 py-1 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-950"
+                                    />
+                                  ) : (
+                                    <span className="font-mono-tabular font-semibold">
+                                      ₹{amtNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-1.5">
+                                  {canCustomizeSchedule ? (
+                                    <input
+                                      type="date"
+                                      value={row.due_date}
+                                      onChange={(e) => handleUpdateInstallmentRow(idx, 'due_date', e.target.value)}
+                                      aria-label={`Installment ${row.installment_number} due date`}
+                                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                                    />
+                                  ) : (
+                                    <span>{formatDateOnly(row.due_date)}</span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2">
+                                  <span
+                                    className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      isOverdue
+                                        ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300'
+                                        : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    {isOverdue ? 'Overdue' : 'Pending'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono-tabular text-slate-500">
+                                  ₹{row.amount_paid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                                  ₹{remaining.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Responsive Schedule Cards */}
+                    <div className="space-y-2 sm:hidden">
+                      {installmentRows.map((row, idx) => {
+                        const amtNum = Math.max(0, Number(row.amount_due || 0));
+                        const remaining = Math.max(0, Number((amtNum - row.amount_paid).toFixed(2)));
+                        const isOverdue = row.due_date && row.due_date < todayIsoDate();
+                        return (
+                          <div
+                            key={row.installment_number}
+                            className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 dark:border-slate-800 dark:bg-slate-900"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                #{row.installment_number} · {row.title}
+                              </span>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  isOverdue
+                                    ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300'
+                                    : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
+                                }`}
+                              >
+                                {isOverdue ? 'Overdue' : 'Pending'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <div className="text-[10px] text-slate-500 mb-0.5">Amount (₹)</div>
+                                {canCustomizeSchedule ? (
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="0.01"
+                                    value={row.amount_due}
+                                    onChange={(e) => handleUpdateInstallmentRow(idx, 'amount_due', e.target.value)}
+                                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-950"
+                                  />
+                                ) : (
+                                  <div className="font-mono-tabular font-semibold">
+                                    ₹{amtNum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                  </div>
+                                )}
+                              </div>
+                              <div>
+                                <div className="text-[10px] text-slate-500 mb-0.5">Due Date</div>
+                                {canCustomizeSchedule ? (
+                                  <input
+                                    type="date"
+                                    value={row.due_date}
+                                    onChange={(e) => handleUpdateInstallmentRow(idx, 'due_date', e.target.value)}
+                                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                                  />
+                                ) : (
+                                  <div>{formatDateOnly(row.due_date)}</div>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100 dark:border-slate-800">
+                              <span>Paid: ₹{row.amount_paid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                              <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
+                                Remaining: ₹{remaining.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Schedule Total Reconciliation */}
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px] ${
+                        scheduleSummary.isBalanced
+                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+                          : 'border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'
+                      }`}
+                    >
+                      <span className="font-medium">
+                        {scheduleSummary.isBalanced
+                          ? 'Schedule balanced: installment sum matches Final Payable exactly.'
+                          : !scheduleSummary.allRowsValid
+                          ? 'Every installment requires a positive amount and valid due date.'
+                          : `Installment sum differs from Final Payable by ${
+                              scheduleSummary.diff > 0 ? '+' : '-'
+                            }₹${Math.abs(scheduleSummary.diff).toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`}
+                      </span>
+                      <span className="font-mono-tabular font-bold">
+                        Scheduled: ₹{scheduleSummary.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })} / ₹
+                        {feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1161,7 +1571,7 @@ export const EnrolmentsPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || (canCustomizeSchedule && feePreview.finalPayable > 0 && !scheduleSummary.isBalanced)}
                   className="rounded-lg bg-[var(--crm-btn-bg)] px-5 py-2 text-xs font-semibold text-white disabled:opacity-50"
                 >
                   {submitting ? 'Creating Enrolment...' : 'Confirm Student Enrolment'}
