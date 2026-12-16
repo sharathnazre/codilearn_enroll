@@ -8,6 +8,7 @@ use App\Auth;
 use App\ReportQuery;
 use App\Response;
 use App\Security;
+use App\Settings;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
@@ -15,6 +16,8 @@ $user = Auth::requirePermission($pdo, 'reports.export');
 
 $result = ReportQuery::fetchFilteredEnquiries($pdo, $user, $_GET);
 $rows = $result['rows'];
+$branding = Settings::getBranding($pdo);
+$crmTitle = (string)($branding['crm_name'] ?: 'Student Enquiry CRM');
 
 Auth::logActivity($pdo, null, (int)$user['id'], 'report_exported_xlsx', 'Exported ' . count($rows) . ' enquiries to XLSX');
 
@@ -46,7 +49,7 @@ if (class_exists(\PhpOffice\PhpSpreadsheet\Spreadsheet::class)) {
         }
     }
     $summary->fromArray([
-        ['Student Enquiry CRM — Export Summary'],
+        [$crmTitle . ' — Export Summary'],
         ['Generated At (IST)', date('Y-m-d H:i:s')],
         ['Total Enquiries', count($rows)],
         ['Complete Enquiries', $complete],

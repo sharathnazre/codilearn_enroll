@@ -13,6 +13,7 @@ import {
 } from '../services/api';
 import type { AdminUser, PublicSiteBundle, ThemeSettings, ToastMessage } from '../types/crm';
 import { applyThemeVariables, DEFAULT_CATEGORIES } from '../utils/validation';
+import { DEFAULT_BRANDING } from '../utils/branding';
 import { ToastContainer } from '../components/ToastContainer';
 
 export const DEFAULT_THEME: ThemeSettings = {
@@ -45,6 +46,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
       whatsapp_number: '919876543210',
       address: 'Bengaluru, Karnataka, India',
     },
+    branding: { ...DEFAULT_BRANDING },
     header: {
       header_enabled: true,
       website_name: 'CodiLearn',
@@ -310,6 +312,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const mergedBundle: PublicSiteBundle = {
           settings: {
             general: asPlainObject((rawSettings as any).general, FALLBACK_PUBLIC_BUNDLE.settings.general),
+            branding: asPlainObject((rawSettings as any).branding, FALLBACK_PUBLIC_BUNDLE.settings.branding),
             header: asPlainObject((rawSettings as any).header, FALLBACK_PUBLIC_BUNDLE.settings.header),
             footer: asPlainObject((rawSettings as any).footer, FALLBACK_PUBLIC_BUNDLE.settings.footer),
             enquiry_form: asPlainObject((rawSettings as any).enquiry_form, FALLBACK_PUBLIC_BUNDLE.settings.enquiry_form),

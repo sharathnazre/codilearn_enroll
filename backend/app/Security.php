@@ -173,12 +173,17 @@ final class Security
 
     public static function sanitizeSvg(string $svgContent): string
     {
-        // Strip scripts, foreignObject, event handlers, and javascript: URIs from SVG
-        $clean = preg_replace('/<script\b[^>]*>.*?<\/script>/is', '', $svgContent) ?? '';
-        $clean = preg_replace('/<foreignObject\b[^>]*>.*?<\/foreignObject>/is', '', $clean) ?? '';
-        $clean = preg_replace('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $clean) ?? '';
-        $clean = preg_replace('/(href|xlink:href)\s*=\s*["\']?\s*javascript:[^"\'>\s]*/i', '', $clean) ?? '';
-        return $clean;
+        // Strip XML DOCTYPE/ENTITY declarations and dangerous active SVG/HTML elements
+        $clean = preg_replace('/<!(?:DOCTYPE|ENTITY)\b[^>]*>/is', '', $svgContent) ?? '';
+        $dangerousTags = ['script', 'foreignObject', 'iframe', 'object', 'embed', 'applet', 'handler', 'listener'];
+        foreach ($dangerousTags as $tag) {
+            $clean = preg_replace('/<' . $tag . '\b[^>]*>.*?<\/' . $tag . '>/is', '', $clean) ?? '';
+            $clean = preg_replace('/<' . $tag . '\b[^>]*\/?>/is', '', $clean) ?? '';
+        }
+        // Strip inline event handlers and unsafe href / xlink:href targets (javascript:, vbscript:, data:text/html, external URLs)
+        $clean = preg_replace('/\son[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/is', '', $clean) ?? '';
+        $clean = preg_replace('/\s(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html|https?:|\/\/)[^"]*"|\'\s*(?:javascript|vbscript|data:text\/html|https?:|\/\/)[^\']*\'|(?:javascript|vbscript|data:text\/html)[^\s>]*)/is', '', $clean) ?? '';
+        return trim($clean);
     }
 
     public static function basePath(): string

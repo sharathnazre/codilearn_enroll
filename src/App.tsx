@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect } from 'react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { getDashboardPath, getLoginPath, stripBasePath } from './services/api';
+import { applyFavicon, buildRouteTitle, resolveBranding } from './utils/branding';
 import { PublicEnquiryPage } from './pages/PublicEnquiryPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 
@@ -85,10 +86,16 @@ function isProtectedShortRoute(route: string): boolean {
 }
 
 const RouterView: React.FC = () => {
-  const { route, navigate, user, authLoading } = useApp();
+  const { route, navigate, user, authLoading, publicBundle } = useApp();
   const loginPath = getLoginPath();
   const dashboardPath = getDashboardPath();
   const normalizedLoginRoute = stripBasePath(loginPath);
+
+  useEffect(() => {
+    const resolved = resolveBranding(publicBundle);
+    document.title = buildRouteTitle(route, resolved, normalizedLoginRoute);
+    applyFavicon(resolved.faviconUrl);
+  }, [normalizedLoginRoute, publicBundle, route]);
 
   const isLoginRoute =
     route === normalizedLoginRoute ||

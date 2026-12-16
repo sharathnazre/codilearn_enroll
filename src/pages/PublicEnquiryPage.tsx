@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { resolveBranding } from '../utils/branding';
+import { BrandMark } from '../components/BrandMark';
 import {
   api,
   ApiError,
@@ -348,7 +350,7 @@ export const PublicEnquiryPage: React.FC = () => {
     { num: 5, label: 'Review & Submit' },
   ];
 
-  const mainLogo = publicBundle.media?.main_logo;
+  const branding = resolveBranding(publicBundle);
   const footerLogo = publicBundle.media?.footer_logo;
 
   return (
@@ -360,26 +362,13 @@ export const PublicEnquiryPage: React.FC = () => {
             headerCfg.sticky_header !== false ? 'sticky top-0 z-30' : ''
           } border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95`}
         >
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-3.5">
             {/* Zone 1: Single Brand Wordmark / Logo */}
             <a
               href="#top"
-              className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+              className="flex min-w-0 max-w-[260px] sm:max-w-[320px] items-center shrink-0"
             >
-              {mainLogo?.url ? (
-                <img
-                  src={mainLogo.url}
-                  alt={general.institute_name || 'Institute Logo'}
-                  referrerPolicy="no-referrer"
-                  style={{
-                    maxHeight: `${Number(headerCfg.logo_height) || 36}px`,
-                    maxWidth: `${Number(headerCfg.logo_width) || 140}px`,
-                  }}
-                  className="object-contain"
-                />
-              ) : (
-                <span>{headerCfg.website_name || general.institute_name || 'CodiLearn'}</span>
-              )}
+              <BrandMark branding={branding} variant="header" showTagline={Boolean(branding.tagline)} />
             </a>
 
             {/* Zone 2: Clean Single-Line Nav Links */}
@@ -535,7 +524,7 @@ export const PublicEnquiryPage: React.FC = () => {
             <div className="lg:col-span-5 space-y-6">
               <div>
                 <p className="text-sm font-semibold text-[var(--crm-primary)]">
-                  {general.institute_name || 'CodiLearn Institute'} · Admissions Counselling
+                  {general.institute_name || branding.crmName} · Admissions Counselling
                 </p>
                 <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-[42px] lg:leading-[1.15] dark:text-white">
                   {formCfg.hero_heading || 'Start Your Learning Journey With Us'}
@@ -1254,7 +1243,7 @@ export const PublicEnquiryPage: React.FC = () => {
           <div id="contact" className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-6 md:grid-cols-2">
             <div>
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                About {general.institute_name || 'CodiLearn Institute'}
+                About {general.institute_name || branding.crmName}
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
                 {footerCfg.footer_description ||
@@ -1298,16 +1287,24 @@ export const PublicEnquiryPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-8 md:grid-cols-4">
             <div className="md:col-span-2 space-y-3">
               {footerLogo?.url ? (
-                <img
-                  src={footerLogo.url}
-                  alt={footerCfg.footer_institute_name || 'Footer Logo'}
-                  referrerPolicy="no-referrer"
-                  className="h-8 object-contain"
-                />
-              ) : (
-                <div className="text-base font-bold text-white">
-                  {footerCfg.footer_institute_name || general.institute_name || 'CodiLearn Institute'}
+                <div className="flex items-center gap-3">
+                  <img
+                    src={footerLogo.url}
+                    alt={footerCfg.footer_institute_name || branding.crmName}
+                    referrerPolicy="no-referrer"
+                    style={{
+                      maxWidth: `${branding.logoMaxWidth}px`,
+                      maxHeight: `${branding.logoMaxHeight}px`,
+                      objectFit: branding.logoDisplayMode,
+                    }}
+                    className="shrink-0"
+                  />
+                  <div className="text-base font-bold text-white truncate">
+                    {footerCfg.footer_institute_name || branding.crmName}
+                  </div>
                 </div>
+              ) : (
+                <BrandMark branding={branding} variant="footer" darkSurface />
               )}
               <p className="max-w-md text-sm opacity-80 leading-relaxed">
                 {footerCfg.footer_description}
@@ -1368,7 +1365,7 @@ export const PublicEnquiryPage: React.FC = () => {
           </div>
 
           <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6 text-xs opacity-75">
-            <span>{footerCfg.footer_copyright || '© 2026 CodiLearn Institute. All rights reserved.'}</span>
+            <span>{footerCfg.footer_copyright || `© 2026 ${branding.crmName}. All rights reserved.`}</span>
             <div className="flex items-center gap-4">
               {footerCfg.privacy_policy_url && (
                 <a href={resolveInternalUrl(footerCfg.privacy_policy_url)} className="hover:underline">

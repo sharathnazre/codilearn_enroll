@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowLeft, KeyRound, Lock, RefreshCw, ShieldCheck, User } from 'lucide-react';
+import { ArrowLeft, KeyRound, Lock, RefreshCw, User } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { resolveBranding } from '../utils/branding';
+import { BrandMark } from '../components/BrandMark';
 import {
   api,
   ApiError,
@@ -23,7 +25,7 @@ export const AdminLoginPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  const instituteName = publicBundle.settings.general?.institute_name || 'Student Enquiry CRM';
+  const branding = resolveBranding(publicBundle);
 
   const ensureCsrfReady = async () => {
     if (!getCsrfToken()) {
@@ -130,20 +132,17 @@ export const AdminLoginPage: React.FC = () => {
 
         <div className="rounded-xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-6">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--crm-primary)]">
-              <ShieldCheck className="h-4 w-4" />
-              <span>{instituteName}</span>
-            </div>
+            <BrandMark branding={branding} variant="login" showTagline className="mb-3" />
             <h1 className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
               {mode === 'login'
-                ? 'Administrator Sign In'
+                ? branding.loginPageTitle || 'Administrator Sign In'
                 : mode === 'reset-request'
                 ? 'Reset Administrator Password'
                 : 'Confirm Password Reset'}
             </h1>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               {mode === 'login'
-                ? 'Authenticate with your Hostinger MySQL CRM credentials.'
+                ? `Sign in to ${branding.crmName} admissions & lead portal.`
                 : 'Protected by rate limiting and expiring SHA-256 reset tokens.'}
             </p>
           </div>

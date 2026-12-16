@@ -10,10 +10,15 @@ use App\Settings;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
-Auth::requirePermission($pdo, 'settings.manage');
+$user = Auth::requireAnyPermission($pdo, ['settings.manage', 'branding.manage']);
+
+$settings = Settings::getAll($pdo, false);
+if (!Auth::hasPermission($user, 'settings.manage')) {
+    unset($settings['email']);
+}
 
 Response::ok([
-    'settings' => Settings::getAll($pdo, false),
+    'settings' => $settings,
     'theme' => Settings::getTheme($pdo),
     'menus' => Settings::getMenus($pdo),
     'footer_sections' => Settings::getFooter($pdo),

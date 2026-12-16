@@ -228,11 +228,72 @@ final class Settings
         return $result;
     }
 
+    public static function getBranding(PDO $pdo): array
+    {
+        $all = self::getAll($pdo, false);
+        $branding = $all['branding'] ?? [];
+        $general = $all['general'] ?? [];
+        $header = $all['header'] ?? [];
+        $media = self::getMedia($pdo);
+
+        $crmName = trim((string)($branding['crm_name'] ?? ''));
+        if ($crmName === '') {
+            $crmName = trim((string)($general['institute_name'] ?? $header['website_name'] ?? 'Student Enquiry CRM'));
+        }
+        if ($crmName === '') {
+            $crmName = 'Student Enquiry CRM';
+        }
+
+        $browserTabTitle = trim((string)($branding['browser_tab_title'] ?? ''));
+        if ($browserTabTitle === '') {
+            $browserTabTitle = $crmName;
+        }
+
+        $defaultPageTitle = trim((string)($branding['default_page_title'] ?? ''));
+        if ($defaultPageTitle === '') {
+            $defaultPageTitle = $crmName . ' — Student Enquiry & Admissions';
+        }
+
+        $loginPageTitle = trim((string)($branding['login_page_title'] ?? ''));
+        if ($loginPageTitle === '') {
+            $loginPageTitle = 'Administrator Sign In';
+        }
+
+        $mainLogoUrl = (string)($media['main_logo']['url'] ?? '');
+        $adminLogoUrl = (string)($media['admin_logo']['url'] ?? $mainLogoUrl);
+        $loginLogoUrl = (string)($media['login_logo']['url'] ?? $mainLogoUrl);
+        $footerLogoUrl = (string)($media['footer_logo']['url'] ?? $mainLogoUrl);
+        $faviconUrl = (string)($media['favicon']['url'] ?? '');
+
+        return [
+            'crm_name' => $crmName,
+            'browser_tab_title' => $browserTabTitle,
+            'default_page_title' => $defaultPageTitle,
+            'login_page_title' => $loginPageTitle,
+            'tagline' => trim((string)($branding['tagline'] ?? '')),
+            'logo_width' => max(20, min(400, (int)($branding['logo_width'] ?? $header['logo_width'] ?? 140))),
+            'logo_height' => max(16, min(200, (int)($branding['logo_height'] ?? $header['logo_height'] ?? 36))),
+            'logo_max_width' => max(20, min(500, (int)($branding['logo_max_width'] ?? 200))),
+            'logo_max_height' => max(16, min(240, (int)($branding['logo_max_height'] ?? 48))),
+            'logo_display_mode' => in_array((string)($branding['logo_display_mode'] ?? 'contain'), ['contain', 'cover'], true)
+                ? (string)$branding['logo_display_mode']
+                : 'contain',
+            'logo_alignment' => in_array((string)($branding['logo_alignment'] ?? 'left'), ['left', 'center', 'right'], true)
+                ? (string)$branding['logo_alignment']
+                : 'left',
+            'main_logo_url' => $mainLogoUrl,
+            'admin_logo_url' => $adminLogoUrl,
+            'login_logo_url' => $loginLogoUrl,
+            'footer_logo_url' => $footerLogoUrl,
+            'favicon_url' => $faviconUrl,
+        ];
+    }
+
     public static function getPublicBundle(PDO $pdo): array
     {
         $all = self::getAll($pdo, false);
         // Expose ONLY public-safe settings (never SMTP/email credentials)
-        $publicGroups = ['general', 'header', 'footer', 'enquiry_form', 'autosave', 'social'];
+        $publicGroups = ['general', 'branding', 'header', 'footer', 'enquiry_form', 'autosave', 'social'];
         $safeSettings = [];
         foreach ($publicGroups as $grp) {
             $groupValues = $all[$grp] ?? [];

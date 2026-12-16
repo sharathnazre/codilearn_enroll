@@ -13,15 +13,53 @@ Security::requireMethod('POST');
 Security::verifyCsrfToken();
 
 $pdo = crm_db();
-$user = Auth::requirePermission($pdo, 'settings.manage');
-$body = Security::getJsonBody();
+$user = Auth::requireAnyPermission($pdo, ['settings.manage', 'branding.manage']);
+if (Auth::isReadOnlyRole($user)) {
+    Response::error('Read-only accounts cannot modify CRM settings.', 403);
+}
 
+$body = Security::getJsonBody();
 $group = Validator::cleanString($body['group'] ?? '', 64);
 $values = isset($body['values']) && is_array($body['values']) ? $body['values'] : null;
 
-$allowedGroups = ['general', 'header', 'footer', 'enquiry_form', 'autosave', 'email', 'social', 'admissions'];
+$allowedGroups = ['general', 'branding', 'header', 'footer', 'enquiry_form', 'autosave', 'email', 'social', 'admissions'];
 if (!in_array($group, $allowedGroups, true) || $values === null) {
     Response::error('Valid settings group and values object are required.', 422);
+}
+
+if (!Auth::hasPermission($user, 'settings.manage') && $group !== 'branding') {
+    Response::error('You only have permission to update branding settings.', 403);
+}
+
+if ($group === 'branding') {
+    $crmName = Validator::cleanString($values['crm_name'] ?? '', 120);
+    if ($crmName === '') {
+        Response::error('CRM / Website Name cannot be empty.', 422);
+    }
+    $logoWidth = max(20, min(400, (int)($values['logo_width'] ?? 140)));
+    $logoHeight = max(16, min(200, (int)($values['logo_height'] ?? 36)));
+    $logoMaxWidth = max($logoWidth, max(20, min(500, (int)($values['logo_max_width'] ?? 200))));
+    $logoMaxHeight = max($logoHeight, max(16, min(240, (int)($values['logo_max_height'] ?? 48))));
+    $displayMode = in_array((string)($values['logo_display_mode'] ?? 'contain'), ['contain', 'cover'], true)
+        ? (string)$values['logo_display_mode']
+        : 'contain';
+    $alignment = in_array((string)($values['logo_alignment'] ?? 'left'), ['left', 'center', 'right'], true)
+        ? (string)$values['logo_alignment']
+        : 'left';
+
+    $values = [
+        'crm_name' => $crmName,
+        'browser_tab_title' => Validator::cleanString($values['browser_tab_title'] ?? $crmName, 140) ?: $crmName,
+        'default_page_title' => Validator::cleanString($values['default_page_title'] ?? ($crmName . ' — Student Enquiry & Admissions'), 160),
+        'login_page_title' => Validator::cleanString($values['login_page_title'] ?? 'Administrator Sign In', 120) ?: 'Administrator Sign In',
+        'tagline' => Validator::cleanString($values['tagline'] ?? '', 180),
+        'logo_width' => $logoWidth,
+        'logo_height' => $logoHeight,
+        'logo_max_width' => $logoMaxWidth,
+        'logo_max_height' => $logoMaxHeight,
+        'logo_display_mode' => $displayMode,
+        'logo_alignment' => $alignment,
+    ];
 }
 
 // Validate URL fields cleanly
@@ -34,6 +72,11 @@ foreach (['website_url', 'privacy_policy_url', 'terms_url', 'instagram_url', 'fa
 Settings::upsertMany($pdo, $group, $values, (int)$user['id']);
 Auth::logActivity($pdo, null, (int)$user['id'], 'settings_updated', "Updated {$group} settings");
 
+$allSettings = Settings::getAll($pdo, false);
+if (!Auth::hasPermission($user, 'settings.manage')) {
+    unset($allSettings['email']);
+}
+
 Response::ok([
-    'settings' => Settings::getAll($pdo, false),
+    'settings' => $allSettings,
 ], 'Settings saved successfully.');

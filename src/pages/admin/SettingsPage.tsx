@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Mail, Plus, Save, Shield, Trash2, Upload, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Eye, Mail, Plus, RotateCcw, Save, Shield, Trash2, Upload, X } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { DEFAULT_THEME, useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
 import type { FooterSection, MenuItem, ThemeSettings } from '../../types/crm';
 import { applyThemeVariables, formatDateTime } from '../../utils/validation';
+import { DEFAULT_BRANDING, resolveBranding } from '../../utils/branding';
+import { BrandMark } from '../../components/BrandMark';
 import { DiagnosticsPanel } from './DiagnosticsPage';
 
 const SETTINGS_TABS = [
   { id: 'general', label: 'General Settings' },
+  { id: 'branding', label: 'Branding & Identity' },
   { id: 'header', label: 'Header Settings' },
   { id: 'menu', label: 'Menu Management' },
   { id: 'footer', label: 'Footer Settings' },
@@ -48,20 +51,43 @@ const THEME_PRESETS: Array<{ id: string; label: string; values: Partial<ThemeSet
 ];
 
 const MEDIA_SLOTS = [
-  { slot: 'main_logo', label: 'Main Header Logo', hint: 'PNG, WebP, or sanitized SVG (max 2 MB)' },
+  { slot: 'main_logo', label: 'Main Header Logo', hint: 'PNG, JPG, WebP, or sanitized SVG (max 2 MB)' },
+  { slot: 'login_logo', label: 'Login Page Logo', hint: 'Optional; defaults to Main Logo when unset' },
+  { slot: 'admin_logo', label: 'Sidebar Logo', hint: 'Optional admin navigation mark; defaults to Main Logo' },
   { slot: 'footer_logo', label: 'Footer Logo', hint: 'Light/monochrome version for dark footer' },
-  { slot: 'admin_logo', label: 'Admin Dashboard Logo', hint: 'Sidebar brand mark' },
   { slot: 'mobile_logo', label: 'Mobile Logo', hint: 'Compact icon for mobile header' },
-  { slot: 'favicon', label: 'Browser Favicon', hint: 'PNG or ICO (32x32 / 64x64)' },
+  { slot: 'favicon', label: 'Browser Favicon', hint: 'PNG, SVG, or ICO (32x32 / 64x64)' },
 ];
 
+const BRANDING_LOGO_SLOTS = [
+  { slot: 'main_logo', label: 'Main Logo', hint: 'Used in public header, receipts & fallback across CRM (PNG, JPG, WebP, SVG · max 2 MB)', accept: '.png,.jpg,.jpeg,.webp,.svg' },
+  { slot: 'login_logo', label: 'Login Page Logo (Optional)', hint: 'Shown on Sign In page; falls back to Main Logo', accept: '.png,.jpg,.jpeg,.webp,.svg' },
+  { slot: 'admin_logo', label: 'Sidebar Logo (Optional)', hint: 'Shown in admin navigation sidebar; falls back to Main Logo', accept: '.png,.jpg,.jpeg,.webp,.svg' },
+  { slot: 'favicon', label: 'Browser Favicon', hint: 'Displayed in browser tab (PNG, SVG, ICO · max 2 MB)', accept: '.png,.svg,.ico' },
+] as const;
+
+type BrandingSlot = (typeof BRANDING_LOGO_SLOTS)[number]['slot'];
+
 export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initialTab = 'general' }) => {
-  const { hasPermission, toast, refreshPublicBundle } = useApp();
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const { user, publicBundle, hasPermission, toast, refreshPublicBundle } = useApp();
+  const canManageAllSettings = hasPermission('settings.manage');
+  const canManageBranding = canManageAllSettings || hasPermission('branding.manage');
+  const isReadOnly = user?.role_slug === 'management_readonly';
+
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
+    if (initialTab === 'general' && !canManageAllSettings && canManageBranding) {
+      return 'branding';
+    }
+    return initialTab;
+  });
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    if (initialTab === 'general' && !canManageAllSettings && canManageBranding) {
+      setActiveTab('branding');
+    } else {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, canManageAllSettings, canManageBranding]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +97,19 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [footerSections, setFooterSections] = useState<FooterSection[]>([]);
   const [media, setMedia] = useState<Record<string, any>>({});
+
+  // Branding local staged files/removals for real-time pre-save preview
+  const [pendingLogoFiles, setPendingLogoFiles] = useState<Partial<Record<BrandingSlot, File>>>({});
+  const [pendingLogoPreviews, setPendingLogoPreviews] = useState<Partial<Record<BrandingSlot, string>>>({});
+  const [pendingLogoRemovals, setPendingLogoRemovals] = useState<Partial<Record<BrandingSlot, boolean>>>({});
+  const [previewSurface, setPreviewSurface] = useState<'light' | 'dark'>('light');
+  const previewUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    return () => {
+      previewUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, []);
 
   // Email testing & logs
   const [testEmailTo, setTestEmailTo] = useState('');
@@ -110,6 +149,10 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
       const loadedSettings = res.data.settings || {};
       setGroups({
         ...loadedSettings,
+        branding: {
+          ...DEFAULT_BRANDING,
+          ...(loadedSettings.branding || {}),
+        },
         admissions: {
           require_advance_for_enrolment: false,
           auto_confirm_on_advance_payment: true,
@@ -165,6 +208,10 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
   };
 
   const handleSaveGroup = async (group: string) => {
+    if (isReadOnly) {
+      toast('error', 'Permission Denied', 'Read-only roles cannot modify settings.');
+      return;
+    }
     setSaving(true);
     try {
       await api.updateSettingsGroup(group, groups[group] || {});
@@ -176,6 +223,154 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
       setSaving(false);
     }
   };
+
+  const clearPendingBrandingMedia = () => {
+    Object.values(pendingLogoPreviews).forEach((url) => {
+      if (url && url.startsWith('blob:')) {
+        URL.revokeObjectURL(url);
+      }
+    });
+    setPendingLogoFiles({});
+    setPendingLogoPreviews({});
+    setPendingLogoRemovals({});
+  };
+
+  const handleStageBrandingFile = (slot: BrandingSlot, file?: File) => {
+    if (!file || isReadOnly) return;
+    if (file.size > 2 * 1024 * 1024) {
+      toast('error', 'File Too Large', 'Logo files must be 2 MB or smaller.');
+      return;
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const allowed = slot === 'favicon' ? ['png', 'svg', 'ico'] : ['png', 'jpg', 'jpeg', 'webp', 'svg'];
+    if (!allowed.includes(ext)) {
+      toast('error', 'Unsupported Format', `Please upload ${allowed.join(', ').toUpperCase()} for this slot.`);
+      return;
+    }
+    const prevUrl = pendingLogoPreviews[slot];
+    if (prevUrl && prevUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    const objectUrl = URL.createObjectURL(file);
+    previewUrlsRef.current.push(objectUrl);
+    setPendingLogoFiles((prev) => ({ ...prev, [slot]: file }));
+    setPendingLogoPreviews((prev) => ({ ...prev, [slot]: objectUrl }));
+    setPendingLogoRemovals((prev) => {
+      const copy = { ...prev };
+      delete copy[slot];
+      return copy;
+    });
+  };
+
+  const handleStageBrandingRemove = (slot: BrandingSlot) => {
+    if (isReadOnly) return;
+    const prevUrl = pendingLogoPreviews[slot];
+    if (prevUrl && prevUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    setPendingLogoFiles((prev) => {
+      const copy = { ...prev };
+      delete copy[slot];
+      return copy;
+    });
+    setPendingLogoPreviews((prev) => {
+      const copy = { ...prev };
+      delete copy[slot];
+      return copy;
+    });
+    setPendingLogoRemovals((prev) => ({ ...prev, [slot]: true }));
+  };
+
+  const handleSaveBranding = async () => {
+    if (isReadOnly) {
+      toast('error', 'Permission Denied', 'Read-only roles cannot modify CRM branding.');
+      return;
+    }
+    const brandingPayload = { ...DEFAULT_BRANDING, ...(groups.branding || {}) };
+    if (!String(brandingPayload.crm_name || '').trim()) {
+      toast('error', 'CRM Name Required', 'Please enter a valid CRM / Website Name.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      // 1. Process staged removals
+      let latestMedia = { ...media };
+      for (const slot of Object.keys(pendingLogoRemovals) as BrandingSlot[]) {
+        if (pendingLogoRemovals[slot] && latestMedia[slot]) {
+          const rmRes = await api.removeMedia(slot);
+          latestMedia = rmRes.data.media || {};
+        }
+      }
+      // 2. Process staged logo uploads
+      for (const slot of Object.keys(pendingLogoFiles) as BrandingSlot[]) {
+        const file = pendingLogoFiles[slot];
+        if (file) {
+          const upRes = await api.uploadMedia(slot, file);
+          latestMedia = upRes.data.media || {};
+        }
+      }
+      setMedia(latestMedia);
+
+      // 3. Persist branding configuration fields
+      const res = await api.updateSettingsGroup('branding', brandingPayload);
+      const savedSettings = (res.data as { settings?: Record<string, any> } | undefined)?.settings;
+      if (savedSettings?.branding) {
+        setGroups((prev) => ({
+          ...prev,
+          branding: { ...DEFAULT_BRANDING, ...savedSettings.branding },
+        }));
+      }
+      clearPendingBrandingMedia();
+      await refreshPublicBundle();
+      toast('success', 'Branding Updated', 'CRM title, page titles, favicon, and logos updated across the platform.');
+    } catch (err) {
+      toast('error', 'Save Failed', err instanceof Error ? err.message : 'Unable to save branding configuration');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetBrandingDefaults = async () => {
+    if (isReadOnly) return;
+    setGroups((prev) => ({
+      ...prev,
+      branding: { ...DEFAULT_BRANDING },
+    }));
+    clearPendingBrandingMedia();
+    toast('info', 'Reset to Default Values', 'Preview updated to default branding. Click "Save Changes" to persist.');
+  };
+
+  const livePreviewBranding = useMemo(() => {
+    const mediaUrls: Partial<Record<'main_logo' | 'admin_logo' | 'login_logo' | 'footer_logo' | 'favicon', string>> = {};
+    (['main_logo', 'admin_logo', 'login_logo', 'favicon'] as BrandingSlot[]).forEach((slot) => {
+      if (pendingLogoRemovals[slot]) {
+        mediaUrls[slot] = '';
+      } else if (pendingLogoPreviews[slot]) {
+        mediaUrls[slot] = pendingLogoPreviews[slot];
+      } else if (media[slot]?.url) {
+        mediaUrls[slot] = media[slot].url;
+      } else {
+        mediaUrls[slot] = '';
+      }
+    });
+    return resolveBranding(
+      {
+        ...publicBundle,
+        settings: {
+          ...publicBundle.settings,
+          general: groups.general || publicBundle.settings.general,
+          header: groups.header || publicBundle.settings.header,
+          branding: groups.branding || publicBundle.settings.branding,
+        },
+        media,
+      },
+      {
+        branding: groups.branding || DEFAULT_BRANDING,
+        mediaUrls,
+      }
+    );
+  }, [groups.branding, groups.general, groups.header, media, pendingLogoPreviews, pendingLogoRemovals, publicBundle]);
 
   const handleSaveMenu = async () => {
     setSaving(true);
@@ -370,7 +565,8 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
             {SETTINGS_TABS.filter((t) => {
               if (t.id === 'users') return hasPermission('users.manage');
               if (t.id === 'diagnostics') return hasPermission('diagnostics.view');
-              return hasPermission('settings.manage');
+              if (t.id === 'branding' || t.id === 'logos') return canManageBranding;
+              return canManageAllSettings;
             }).map((t) => (
               <button
                 key={t.id}
@@ -505,6 +701,433 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
                       <Save className="h-3.5 w-3.5" />
                       Save Admissions Rules
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 1b. Branding & Identity */}
+              {activeTab === 'branding' && (
+                <div className="space-y-6">
+                  {isReadOnly && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                      Read-only role access: you can preview branding settings, but changes cannot be saved.
+                    </div>
+                  )}
+
+                  {/* Website Identity */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                          Website Identity &amp; Dynamic Titles
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Configure the centralized CRM name, browser tab suffix, public landing title, and login title used across all pages, receipts, and exports.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving || isReadOnly}
+                        onClick={handleResetBrandingDefaults}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Reset to Default
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-medium mb-1">CRM / Website Name</label>
+                        <input
+                          value={g('branding').crm_name ?? ''}
+                          onChange={(e) => setGroupField('branding', 'crm_name', e.target.value)}
+                          placeholder="e.g. Acme Admissions CRM"
+                          disabled={isReadOnly}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Browser Tab Title Suffix</label>
+                        <input
+                          value={g('branding').browser_tab_title ?? ''}
+                          onChange={(e) => setGroupField('branding', 'browser_tab_title', e.target.value)}
+                          placeholder="e.g. Acme Admissions"
+                          disabled={isReadOnly}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Shown after page names (e.g. Dashboard | {g('branding').browser_tab_title || g('branding').crm_name || 'Student Enquiry CRM'})
+                        </p>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Default Public Page Title</label>
+                        <input
+                          value={g('branding').default_page_title ?? ''}
+                          onChange={(e) => setGroupField('branding', 'default_page_title', e.target.value)}
+                          placeholder="e.g. Student Enquiry & Course Admissions"
+                          disabled={isReadOnly}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Login Page Title</label>
+                        <input
+                          value={g('branding').login_page_title ?? ''}
+                          onChange={(e) => setGroupField('branding', 'login_page_title', e.target.value)}
+                          placeholder="Administrator Sign In"
+                          disabled={isReadOnly}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium mb-1">Tagline (Optional)</label>
+                        <input
+                          value={g('branding').tagline ?? ''}
+                          onChange={(e) => setGroupField('branding', 'tagline', e.target.value)}
+                          placeholder="Admissions & Lead Management"
+                          disabled={isReadOnly}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Logo Uploads & Layout Sizing */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-slate-800 dark:bg-slate-900">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Logo Management &amp; Sizing Rules
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Upload logos and preview sizing/alignment changes immediately before clicking Save Changes.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {BRANDING_LOGO_SLOTS.map((slotCfg) => {
+                        const isRemoved = Boolean(pendingLogoRemovals[slotCfg.slot]);
+                        const stagedUrl = pendingLogoPreviews[slotCfg.slot];
+                        const storedAsset = media[slotCfg.slot];
+                        const activeUrl = isRemoved ? '' : stagedUrl || storedAsset?.url || '';
+                        const hasPending = Boolean(stagedUrl) || (isRemoved && Boolean(storedAsset?.url));
+
+                        return (
+                          <div
+                            key={slotCfg.slot}
+                            className="rounded-lg border border-slate-200 p-4 space-y-3 dark:border-slate-800"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                                  {slotCfg.label}
+                                </div>
+                                <div className="text-[11px] text-slate-500">{slotCfg.hint}</div>
+                              </div>
+                              {hasPending && (
+                                <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                  Unsaved
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex h-16 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-950">
+                              {activeUrl ? (
+                                <img
+                                  src={activeUrl}
+                                  alt={slotCfg.label}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-12 max-w-full object-contain"
+                                />
+                              ) : (
+                                <span className="text-xs text-slate-400">
+                                  {slotCfg.slot === 'login_logo' || slotCfg.slot === 'admin_logo'
+                                    ? 'Falls back to Main Logo'
+                                    : 'No asset uploaded'}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label
+                                className={`inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700 ${
+                                  isReadOnly ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <Upload className="h-3.5 w-3.5" />
+                                {activeUrl ? 'Replace' : 'Choose File'}
+                                <input
+                                  type="file"
+                                  accept={slotCfg.accept}
+                                  disabled={isReadOnly}
+                                  onChange={(e) => {
+                                    handleStageBrandingFile(slotCfg.slot, e.target.files?.[0]);
+                                    e.currentTarget.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              {activeUrl && (
+                                <button
+                                  type="button"
+                                  disabled={isReadOnly}
+                                  onClick={() => handleStageBrandingRemove(slotCfg.slot)}
+                                  className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/50 dark:hover:bg-red-950/30"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-4 sm:grid-cols-3 dark:border-slate-800">
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Logo Width (px)</label>
+                        <input
+                          type="number"
+                          min={20}
+                          max={400}
+                          disabled={isReadOnly}
+                          value={g('branding').logo_width ?? 140}
+                          onChange={(e) => setGroupField('branding', 'logo_width', Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Logo Height (px)</label>
+                        <input
+                          type="number"
+                          min={16}
+                          max={200}
+                          disabled={isReadOnly}
+                          value={g('branding').logo_height ?? 36}
+                          onChange={(e) => setGroupField('branding', 'logo_height', Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Logo Display Mode</label>
+                        <select
+                          disabled={isReadOnly}
+                          value={g('branding').logo_display_mode ?? 'contain'}
+                          onChange={(e) => setGroupField('branding', 'logo_display_mode', e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="contain">Contain (Preserve Aspect Ratio)</option>
+                          <option value="cover">Cover (Crop to Box)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Max Logo Width (px)</label>
+                        <input
+                          type="number"
+                          min={20}
+                          max={500}
+                          disabled={isReadOnly}
+                          value={g('branding').logo_max_width ?? 200}
+                          onChange={(e) => setGroupField('branding', 'logo_max_width', Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Max Logo Height (px)</label>
+                        <input
+                          type="number"
+                          min={16}
+                          max={240}
+                          disabled={isReadOnly}
+                          value={g('branding').logo_max_height ?? 48}
+                          onChange={(e) => setGroupField('branding', 'logo_max_height', Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1">Logo Alignment</label>
+                        <select
+                          disabled={isReadOnly}
+                          value={g('branding').logo_alignment ?? 'left'}
+                          onChange={(e) => setGroupField('branding', 'logo_alignment', e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="left">Left Aligned</option>
+                          <option value="center">Center Aligned</option>
+                          <option value="right">Right Aligned</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Interactive Live Preview (Before Saving) */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Eye className="h-4 w-4 text-[var(--crm-primary)]" />
+                        <div>
+                          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                            Live Brand Preview (Real-Time)
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            Shows how your Sidebar, Top Header, Browser Tab, and Login Page will appear before saving.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                        {(['light', 'dark'] as const).map((surf) => (
+                          <button
+                            key={surf}
+                            type="button"
+                            onClick={() => setPreviewSurface(surf)}
+                            className={`rounded px-2.5 py-1 text-xs font-medium capitalize ${
+                              previewSurface === surf
+                                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            {surf} Preview
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Browser Tab Preview */}
+                    <div className="rounded-lg border border-slate-200 bg-slate-100/80 p-3 dark:border-slate-700 dark:bg-slate-950">
+                      <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 mb-2">
+                        Browser Tab &amp; Top Header Preview
+                      </div>
+                      <div className="inline-flex max-w-xs items-center gap-2 rounded-t-lg border border-b-0 border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                        {livePreviewBranding.faviconUrl ? (
+                          <img
+                            src={livePreviewBranding.faviconUrl}
+                            alt="Favicon"
+                            className="h-4 w-4 shrink-0 object-contain"
+                          />
+                        ) : (
+                          <span className="h-3.5 w-3.5 shrink-0 rounded-sm bg-[var(--crm-primary)]" />
+                        )}
+                        <span className="truncate">
+                          Dashboard | {livePreviewBranding.browserTabTitle}
+                        </span>
+                      </div>
+
+                      <div
+                        className={`flex items-center justify-between gap-4 rounded-lg border px-4 py-3 ${
+                          previewSurface === 'dark'
+                            ? 'border-slate-700 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-900'
+                        }`}
+                      >
+                        <div className="min-w-0 max-w-[300px]">
+                          <BrandMark
+                            branding={livePreviewBranding}
+                            variant="header"
+                            showTagline={Boolean(livePreviewBranding.tagline)}
+                            darkSurface={previewSurface === 'dark'}
+                          />
+                        </div>
+                        <div className="hidden sm:flex items-center gap-4 text-xs opacity-75">
+                          <span>Home</span>
+                          <span>Courses</span>
+                          <span>Enquiry</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Sidebar & Login Previews */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {/* Sidebar Preview */}
+                      <div
+                        className={`rounded-lg border p-4 space-y-3 ${
+                          previewSurface === 'dark'
+                            ? 'border-slate-700 bg-slate-900 text-slate-200'
+                            : 'border-slate-200 bg-white text-slate-800'
+                        }`}
+                      >
+                        <div className="text-[11px] font-medium uppercase tracking-wide opacity-60">
+                          Sidebar Preview (256px width)
+                        </div>
+                        <div
+                          className={`mx-auto w-60 rounded-lg border ${
+                            previewSurface === 'dark' ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-slate-50/70'
+                          }`}
+                        >
+                          <div
+                            className={`flex h-16 items-center border-b px-4 ${
+                              previewSurface === 'dark' ? 'border-slate-800' : 'border-slate-200'
+                            }`}
+                          >
+                            <BrandMark
+                              branding={livePreviewBranding}
+                              variant="sidebar"
+                              darkSurface={previewSurface === 'dark'}
+                            />
+                          </div>
+                          <div className="space-y-1 p-3 text-xs">
+                            <div className="rounded bg-blue-600/10 px-2.5 py-1.5 font-semibold text-blue-600 dark:text-blue-400">
+                              Dashboard
+                            </div>
+                            <div className="px-2.5 py-1.5 opacity-70">Student Enquiries</div>
+                            <div className="px-2.5 py-1.5 opacity-70">Student Enrolment</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Login Page Preview */}
+                      <div
+                        className={`rounded-lg border p-4 space-y-3 ${
+                          previewSurface === 'dark'
+                            ? 'border-slate-700 bg-slate-950 text-slate-200'
+                            : 'border-slate-200 bg-slate-50 text-slate-900'
+                        }`}
+                      >
+                        <div className="text-[11px] font-medium uppercase tracking-wide opacity-60">
+                          Login Page Preview
+                        </div>
+                        <div
+                          className={`rounded-lg border p-4 space-y-3 ${
+                            previewSurface === 'dark' ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <BrandMark
+                            branding={livePreviewBranding}
+                            variant="login"
+                            showTagline
+                            darkSurface={previewSurface === 'dark'}
+                          />
+                          <div className="text-sm font-bold">
+                            {livePreviewBranding.loginPageTitle}
+                          </div>
+                          <div className="h-7 rounded border border-slate-300/60 bg-slate-100/60 dark:border-slate-700 dark:bg-slate-950" />
+                          <div className="h-7 rounded bg-[var(--crm-btn-bg)] text-center text-xs font-semibold leading-7 text-white">
+                            Sign In to CRM
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                      <button
+                        type="button"
+                        disabled={saving || isReadOnly}
+                        onClick={handleResetBrandingDefaults}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Reset to Default
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving || isReadOnly}
+                        onClick={handleSaveBranding}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-5 py-2 text-xs font-semibold text-white hover:bg-[var(--crm-primary-hover)] disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {saving ? 'Saving Branding...' : 'Save Changes'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

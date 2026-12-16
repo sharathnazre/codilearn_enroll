@@ -27,7 +27,8 @@ final class Mailer
         $subject = "New Student Enquiry Received - {$code}";
         $courseList = !empty($courses) ? implode(', ', $courses) : 'Not specified';
         $dashboardLink = Security::appUrl('admin/enquiries/' . (int)$enquiry['id']);
-        $instituteName = Security::e((string)($general['institute_name'] ?? 'Student Enquiry CRM'));
+        $branding = Settings::getBranding($pdo);
+        $instituteName = Security::e((string)($general['institute_name'] ?: $branding['crm_name'] ?: 'Student Enquiry CRM'));
 
         $html = "
         <div style=\"font-family:Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden\">
@@ -65,7 +66,8 @@ final class Mailer
         $all = Settings::getAll($pdo, true);
         $emailCfg = $all['email'] ?? [];
         $general = $all['general'] ?? [];
-        $instituteName = (string)($general['institute_name'] ?? 'Student Enquiry CRM');
+        $branding = Settings::getBranding($pdo);
+        $instituteName = (string)($general['institute_name'] ?: $branding['crm_name'] ?: 'Student Enquiry CRM');
         $phone = (string)($general['contact_phone'] ?? '');
         $whatsapp = (string)($general['whatsapp_number'] ?? '');
         $code = (string)$enquiry['enquiry_code'];
@@ -97,8 +99,10 @@ final class Mailer
     {
         $all = Settings::getAll($pdo, true);
         $emailCfg = $all['email'] ?? [];
-        $subject = 'Student Enquiry CRM — SMTP Configuration Test';
-        $html = '<p>This is a live SMTP verification email sent from your Hostinger <strong>Student Enquiry CRM</strong> instance at ' . Security::e(date('Y-m-d H:i:s')) . ' IST.</p>';
+        $branding = Settings::getBranding($pdo);
+        $crmName = (string)($branding['crm_name'] ?: 'Student Enquiry CRM');
+        $subject = $crmName . ' — SMTP Configuration Test';
+        $html = '<p>This is a live SMTP verification email sent from your Hostinger <strong>' . Security::e($crmName) . '</strong> instance at ' . Security::e(date('Y-m-d H:i:s')) . ' IST.</p>';
         return self::deliver($pdo, $emailCfg, $toEmail, 'CRM Administrator', $subject, $html, 'smtp_test', null);
     }
 
@@ -134,7 +138,8 @@ final class Mailer
         $all = Settings::getAll($pdo, true);
         $emailCfg = $all['email'] ?? [];
         $general = $all['general'] ?? [];
-        $instituteName = Security::e((string)($general['institute_name'] ?? 'Student Enquiry CRM'));
+        $branding = Settings::getBranding($pdo);
+        $instituteName = Security::e((string)($general['institute_name'] ?: $branding['crm_name'] ?: 'Student Enquiry CRM'));
         $safeSubject = trim($subject) !== '' ? trim($subject) : "Message from {$instituteName}";
         $escapedBody = nl2br(Security::e($plainTextBody));
 
@@ -166,7 +171,8 @@ final class Mailer
         $username = trim((string)($smtp['smtp_username'] ?? ''));
         $password = (string)($smtp['smtp_password'] ?? '');
         $encryption = strtolower(trim((string)($smtp['smtp_encryption'] ?? 'tls')));
-        $senderName = trim((string)($smtp['sender_name'] ?? 'Student Enquiry CRM'));
+        $branding = Settings::getBranding($pdo);
+        $senderName = trim((string)($smtp['sender_name'] ?? ($branding['crm_name'] ?: 'Student Enquiry CRM')));
         $senderEmail = trim((string)($smtp['sender_email'] ?? $username));
 
         if ($host === '' || $senderEmail === '') {

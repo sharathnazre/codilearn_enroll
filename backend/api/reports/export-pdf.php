@@ -15,8 +15,8 @@ $user = Auth::requirePermission($pdo, 'reports.export');
 
 $result = ReportQuery::fetchFilteredEnquiries($pdo, $user, $_GET);
 $rows = $result['rows'];
-$allSettings = Settings::getAll($pdo, false);
-$institute = (string)($allSettings['general']['institute_name'] ?? 'Student Enquiry CRM');
+$branding = Settings::getBranding($pdo);
+$institute = (string)($branding['crm_name'] ?: 'Student Enquiry CRM');
 $dateRange = ($result['date_from'] || $result['date_to'])
     ? (($result['date_from'] ?: 'Start') . ' to ' . ($result['date_to'] ?: 'Today'))
     : 'All Dates';

@@ -394,6 +394,20 @@ export interface MediaAsset {
   alt_text?: string | null;
 }
 
+export interface BrandingConfig {
+  crm_name: string;
+  browser_tab_title: string;
+  default_page_title: string;
+  login_page_title: string;
+  tagline: string;
+  logo_width: number;
+  logo_height: number;
+  logo_max_width: number;
+  logo_max_height: number;
+  logo_display_mode: 'contain' | 'cover';
+  logo_alignment: 'left' | 'center' | 'right';
+}
+
 export interface PublicSiteBundle {
   settings: Record<string, Record<string, any>>;
   theme: ThemeSettings;

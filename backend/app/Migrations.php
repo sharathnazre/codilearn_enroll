@@ -845,6 +845,39 @@ final class Migrations
             }
         );
 
+        // Step 10: Centralized Website Branding, Dynamic Titles & Logo Configuration (v2026_12_16_0010)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_16_0010_branding_identity_config',
+            'Seed default branding identity configuration and branding.manage permission cleanly',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_16_branding_identity_config.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_16_branding_identity_config.sql is missing.');
+                }
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        if ($stmtSql !== '') {
+                            $db->exec($stmtSql);
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    $db->exec(trim($buffer));
+                }
+            }
+        );
+
         return $report;
     }
 

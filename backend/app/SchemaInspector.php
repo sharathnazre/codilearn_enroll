@@ -1407,6 +1407,7 @@ final class SchemaInspector
             '2026_12_15_0007_schema_indexes_and_validation' => 'Create missing performance indexes on enquiries, follow-ups, meetings, sessions, tasks, communications, and attachments',
             '2026_12_16_0008_enrolment_fees_rbac' => 'Add student enrolment, fee structures, installments, payments, discounts/refunds, per-user RBAC overrides, and audit logs',
             '2026_12_16_0009_advance_payment_receipt_workflow' => 'Add advance vs installment payment_type tracking, Cheque method, Refund Pending/Partially Refunded statuses, and admission rules',
+            '2026_12_16_0010_branding_identity_config' => 'Seed centralized branding identity settings and branding.manage permission',
         ];
 
         $pendingVersions = [];

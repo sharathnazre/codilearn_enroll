@@ -14,9 +14,12 @@ Security::requireMethod('POST');
 Security::verifyCsrfToken();
 
 $pdo = crm_db();
-$user = Auth::requirePermission($pdo, 'settings.manage');
+$user = Auth::requireAnyPermission($pdo, ['settings.manage', 'branding.manage']);
+if (Auth::isReadOnlyRole($user)) {
+    Response::error('Read-only accounts cannot upload or delete brand logos.', 403);
+}
 
-$allowedSlots = ['main_logo', 'footer_logo', 'admin_logo', 'favicon', 'mobile_logo'];
+$allowedSlots = ['main_logo', 'login_logo', 'footer_logo', 'admin_logo', 'favicon', 'mobile_logo'];
 
 // Support removing a media slot via JSON body
 if (empty($_FILES['file'])) {
@@ -53,24 +56,66 @@ if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
 }
 
 $maxBytes = 2 * 1024 * 1024; // 2 MB max
-if ((int)$file['size'] > $maxBytes) {
-    Response::error('File exceeds the 2 MB maximum upload limit.', 422);
+if ((int)$file['size'] <= 0 || (int)$file['size'] > $maxBytes) {
+    Response::error('File must be non-empty and under the 2 MB maximum upload limit.', 422);
 }
 
 $origName = basename((string)$file['name']);
 $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-$allowedExt = ['png', 'jpg', 'jpeg', 'webp', 'svg', 'ico'];
-if (!in_array($ext, $allowedExt, true)) {
+$mimeByExt = [
+    'png' => ['image/png'],
+    'jpg' => ['image/jpeg'],
+    'jpeg' => ['image/jpeg'],
+    'webp' => ['image/webp'],
+    'svg' => ['image/svg+xml', 'text/xml', 'application/xml', 'text/plain'],
+    'ico' => ['image/x-icon', 'image/vnd.microsoft.icon', 'image/ico'],
+];
+if (!isset($mimeByExt[$ext])) {
     Response::error('Allowed image types: PNG, JPG, JPEG, WebP, SVG, ICO.', 422);
+}
+if ($ext === 'ico' && $slot !== 'favicon') {
+    Response::error('ICO format is only supported for the Browser Favicon slot.', 422);
 }
 
 $finfo = new finfo(FILEINFO_MIME_TYPE);
 $mime = (string)$finfo->file($file['tmp_name']);
-$allowedMimes = [
-    'image/png', 'image/jpeg', 'image/webp', 'image/svg+xml', 'text/plain', 'text/xml', 'image/x-icon', 'image/vnd.microsoft.icon',
-];
-if (!in_array($mime, $allowedMimes, true)) {
-    Response::error('Uploaded file MIME type is not a valid image.', 422);
+if (!in_array($mime, $mimeByExt[$ext], true)) {
+    Response::error('Uploaded file content does not match the allowed image MIME type for .' . $ext . '.', 422);
+}
+
+$width = null;
+$height = null;
+$sanitizedSvg = null;
+
+if ($ext === 'svg') {
+    $rawSvg = (string)file_get_contents($file['tmp_name']);
+    if (stripos($rawSvg, '<svg') === false) {
+        Response::error('Invalid SVG file: missing root <svg> element.', 422);
+    }
+    $sanitizedSvg = Security::sanitizeSvg($rawSvg);
+    if ($sanitizedSvg === '' || stripos($sanitizedSvg, '<svg') === false) {
+        Response::error('SVG file rejected during security sanitization.', 422);
+    }
+    $mime = 'image/svg+xml';
+} elseif (in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true)) {
+    $dims = @getimagesize($file['tmp_name']);
+    if (!is_array($dims) || (int)$dims[0] <= 0 || (int)$dims[1] <= 0) {
+        Response::error('Uploaded image file appears corrupted or invalid.', 422);
+    }
+    $expectedImgType = match ($ext) {
+        'png' => IMAGETYPE_PNG,
+        'jpg', 'jpeg' => IMAGETYPE_JPEG,
+        'webp' => IMAGETYPE_WEBP,
+        default => 0,
+    };
+    if ((int)$dims[2] !== $expectedImgType) {
+        Response::error('Image binary header does not match file extension.', 422);
+    }
+    $width = (int)$dims[0];
+    $height = (int)$dims[1];
+    if ($width > 4096 || $height > 4096) {
+        Response::error('Image dimensions exceed the maximum allowed 4096x4096 px.', 422);
+    }
 }
 
 $uploadDir = (string)Database::getConfig()['paths']['uploads'] . '/logos';
@@ -83,22 +128,12 @@ $destAbs = $uploadDir . '/' . $safeFileName;
 $storedRel = 'storage/uploads/logos/' . $safeFileName;
 
 if ($ext === 'svg') {
-    $rawSvg = (string)file_get_contents($file['tmp_name']);
-    $sanitizedSvg = Security::sanitizeSvg($rawSvg);
-    file_put_contents($destAbs, $sanitizedSvg, LOCK_EX);
+    if (file_put_contents($destAbs, (string)$sanitizedSvg, LOCK_EX) === false) {
+        Response::error('Failed to write sanitized SVG asset securely on server.', 500);
+    }
 } else {
     if (!move_uploaded_file($file['tmp_name'], $destAbs)) {
         Response::error('Failed to store uploaded file securely on server.', 500);
-    }
-}
-
-$width = null;
-$height = null;
-if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true)) {
-    $dims = @getimagesize($destAbs);
-    if (is_array($dims)) {
-        $width = (int)$dims[0];
-        $height = (int)$dims[1];
     }
 }
 

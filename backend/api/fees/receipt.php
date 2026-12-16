@@ -77,6 +77,7 @@ $grossFee = FeeHelper::roundMoney(
 
 $general = Settings::getGroup($pdo, 'general');
 $header = Settings::getGroup($pdo, 'header');
+$branding = Settings::getBranding($pdo);
 
 $logoUrl = '';
 if (!empty($header['logo_media_id'])) {
@@ -87,14 +88,21 @@ if (!empty($header['logo_media_id'])) {
         $logoUrl = Security::appUrl($storedPath);
     }
 }
+if ($logoUrl === '') {
+    $logoUrl = (string)($branding['main_logo_url'] ?: $branding['admin_logo_url'] ?: '');
+}
 
 $institute = [
-    'name' => (string)($general['institute_name'] ?? $header['website_name'] ?? 'CodiLearn Institute'),
+    'name' => (string)($general['institute_name'] ?: $branding['crm_name'] ?: $header['website_name'] ?: 'Student Enquiry CRM'),
+    'crm_name' => (string)$branding['crm_name'],
     'email' => (string)($general['contact_email'] ?? ''),
     'phone' => (string)($general['contact_phone'] ?? ''),
     'address' => (string)($general['address'] ?? ''),
     'website_url' => (string)($general['website_url'] ?? 'https://enroll.codilearn.com'),
     'logo_url' => $logoUrl,
+    'logo_max_width' => (int)($branding['logo_max_width'] ?? 180),
+    'logo_max_height' => (int)($branding['logo_max_height'] ?? 44),
+    'logo_display_mode' => (string)($branding['logo_display_mode'] ?? 'contain'),
 ];
 
 $paymentType = (string)($row['payment_type'] ?? 'Installment');
@@ -194,7 +202,7 @@ if (($_GET['format'] ?? '') === 'html') {
             ? 'Fee Payment — ' . $receipt['installment_title']
             : ($paymentType === 'Full' ? 'Full Course Fee Settlement' : 'Course Fee Installment / Payment'));
 
-    echo '<!doctype html><html><head><meta charset="utf-8"><title>' . $esc($receiptTypeLabel) . ' ' . $esc($receipt['receipt_number']) . '</title>';
+    echo '<!doctype html><html><head><meta charset="utf-8"><title>' . $esc($receiptTypeLabel) . ' ' . $esc($receipt['receipt_number']) . ' | ' . $esc($institute['crm_name']) . '</title>';
     echo '<style>body{font-family:Inter,system-ui,Arial,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px;}';
     echo '.card{max-width:780px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:32px;box-shadow:0 4px 20px rgba(15,23,42,.05);}';
     echo '.row{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;} .muted{color:#64748b;font-size:13px;}';
@@ -206,7 +214,10 @@ if (($_GET['format'] ?? '') === 'html') {
     echo '<div class="row" style="border-bottom:2px solid #0f172a;padding-bottom:18px;margin-bottom:20px;">';
     echo '<div>';
     if ($institute['logo_url'] !== '') {
-        echo '<img src="' . $esc($institute['logo_url']) . '" alt="Logo" style="max-height:44px;margin-bottom:8px;display:block;">';
+        $fit = $institute['logo_display_mode'] === 'cover' ? 'cover' : 'contain';
+        $mw = (int)$institute['logo_max_width'];
+        $mh = (int)$institute['logo_max_height'];
+        echo '<img src="' . $esc($institute['logo_url']) . '" alt="' . $esc($institute['name']) . '" style="max-width:' . $mw . 'px;max-height:' . $mh . 'px;width:auto;height:auto;object-fit:' . $fit . ';margin-bottom:8px;display:block;">';
     }
     echo '<h1 style="margin:0;font-size:20px;">' . $esc($institute['name']) . '</h1>';
     if ($institute['address'] !== '') {

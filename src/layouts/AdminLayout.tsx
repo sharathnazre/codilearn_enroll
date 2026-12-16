@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { api, getDashboardPath, getLoginPath, stripBasePath } from '../services/api';
+import { resolveBranding } from '../utils/branding';
+import { BrandMark } from '../components/BrandMark';
 
 interface AdminLayoutProps {
   title: string;
@@ -57,7 +59,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
     { path: '/templates/', label: 'Templates & Rules', icon: MessageSquareText, show: hasPermission('templates.manage') },
     { path: '/courses/', label: 'Courses & Statuses', icon: BookOpen, show: hasPermission('courses.manage') || hasPermission('statuses.manage') },
     { path: '/reports/', label: 'Reports & Import', icon: FileSpreadsheet, show: hasPermission('reports.export') || hasPermission('reports.import') || hasPermission('reports.view') },
-    { path: '/settings/', label: 'Settings', icon: Settings, show: hasPermission('settings.manage') || hasPermission('users.manage') },
+    { path: '/settings/', label: 'Settings', icon: Settings, show: hasPermission('settings.manage') || hasPermission('branding.manage') || hasPermission('users.manage') },
     { path: '/diagnostics/', label: 'Database Diagnostics', icon: Database, show: hasPermission('diagnostics.view') },
   ].filter((i) => i.show);
 
@@ -76,7 +78,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
     navigate(redirectTarget, { replace: true });
   };
 
-  const adminLogo = publicBundle.media?.admin_logo;
+  const branding = resolveBranding(publicBundle);
 
   const isActive = (path: string) => {
     const clean = stripBasePath(path);
@@ -117,13 +119,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
               navigate(dashboardPath);
               setSidebarOpen(false);
             }}
-            className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 dark:text-white truncate"
+            className="flex min-w-0 flex-1 items-center text-left focus:outline-none"
           >
-            {adminLogo?.url ? (
-              <img src={adminLogo.url} alt="CRM Admin" referrerPolicy="no-referrer" className="h-7 object-contain" />
-            ) : (
-              <span>Student Enquiry CRM</span>
-            )}
+            <BrandMark branding={branding} variant="sidebar" />
           </button>
           <button
             type="button"
@@ -209,7 +207,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
             </button>
             <div className="min-w-0">
               <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                CRM {breadcrumb ? `/ ${breadcrumb}` : `/ ${title}`}
+                {branding.crmName} {breadcrumb ? `/ ${breadcrumb}` : `/ ${title}`}
               </div>
               <h1 className="text-base font-bold text-slate-900 dark:text-white truncate">{title}</h1>
             </div>

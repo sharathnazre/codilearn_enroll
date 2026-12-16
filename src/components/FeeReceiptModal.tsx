@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ExternalLink, Printer, X } from 'lucide-react';
+import { useApp } from '../contexts/AppContext';
+import { resolveBranding } from '../utils/branding';
 import { api, ApiError } from '../services/api';
 
 interface FeeReceiptModalProps {
@@ -11,6 +13,8 @@ const fmtInr = (val: number | string | undefined | null) =>
   `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onClose }) => {
+  const { publicBundle } = useApp();
+  const branding = resolveBranding(publicBundle);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<any | null>(null);
@@ -117,16 +121,21 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
 
             <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4 dark:border-slate-700">
               <div>
-                {receipt.institute?.logo_url && (
+                {(receipt.institute?.logo_url || branding.mainLogoUrl) && (
                   <img
-                    src={receipt.institute.logo_url}
-                    alt={receipt.institute.name}
+                    src={receipt.institute?.logo_url || branding.mainLogoUrl}
+                    alt={receipt.institute?.name || branding.crmName}
                     referrerPolicy="no-referrer"
-                    className="mb-2 h-10 object-contain"
+                    style={{
+                      maxWidth: `${branding.logoMaxWidth}px`,
+                      maxHeight: `${branding.logoMaxHeight}px`,
+                      objectFit: branding.logoDisplayMode,
+                    }}
+                    className="mb-2"
                   />
                 )}
                 <div className="text-lg font-bold text-slate-900 dark:text-white">
-                  {receipt.institute?.name || 'CodiLearn Institute'}
+                  {receipt.institute?.name || branding.crmName}
                 </div>
                 {receipt.institute?.address && (
                   <div className="text-xs text-slate-500">{receipt.institute.address}</div>
