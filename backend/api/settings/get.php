@@ -17,10 +17,15 @@ if (!Auth::hasPermission($user, 'settings.manage')) {
     unset($settings['email']);
 }
 
+$courses = $pdo->query(
+    "SELECT id, code, name FROM crm_courses WHERE deleted_at IS NULL AND is_active = 1 ORDER BY sort_order ASC, name ASC"
+)->fetchAll();
+
 Response::ok([
     'settings' => $settings,
     'theme' => Settings::getTheme($pdo),
     'menus' => Settings::getMenus($pdo),
     'footer_sections' => Settings::getFooter($pdo),
     'media' => Settings::getMedia($pdo),
+    'courses' => $courses,
 ]);

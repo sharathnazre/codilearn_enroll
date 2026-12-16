@@ -55,6 +55,7 @@ $offset = ($page - 1) * $perPage;
 
 $search = Validator::cleanString($_GET['search'] ?? '', 120);
 $enrolStatus = Validator::cleanString($_GET['enrolment_status'] ?? '', 40);
+$studentInfoStatus = Validator::cleanString($_GET['student_info_status'] ?? '', 40);
 $payStatus = Validator::cleanString($_GET['payment_status'] ?? '', 40);
 $courseId = isset($_GET['course_id']) && is_numeric($_GET['course_id']) ? (int)$_GET['course_id'] : null;
 $counsellorId = isset($_GET['counsellor_id']) && is_numeric($_GET['counsellor_id']) ? (int)$_GET['counsellor_id'] : null;
@@ -87,6 +88,10 @@ if ($search !== '') {
 if ($enrolStatus !== '' && in_array($enrolStatus, EnrolmentHelper::VALID_STATUSES, true)) {
     $where[] = 'en.enrolment_status = :est';
     $params[':est'] = $enrolStatus;
+}
+if ($studentInfoStatus !== '' && SchemaCompat::hasColumn($pdo, 'crm_enrolments', 'student_info_status')) {
+    $where[] = 'en.student_info_status = :sist';
+    $params[':sist'] = $studentInfoStatus;
 }
 if ($canViewFees && $payStatus !== '') {
     $where[] = 'en.payment_status = :pst';

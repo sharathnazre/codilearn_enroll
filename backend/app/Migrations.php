@@ -62,6 +62,14 @@ final class Migrations
         'crm_payments',
         'crm_fee_adjustments',
         'crm_refunds',
+        'crm_student_registration_tokens',
+        'crm_student_information_submissions',
+        'crm_student_personal_details',
+        'crm_student_education_records',
+        'crm_student_employment_records',
+        'crm_student_emergency_contacts',
+        'crm_student_documents',
+        'crm_student_info_audit_logs',
     ];
 
     public static function getExistingTables(PDO $pdo): array
@@ -874,6 +882,52 @@ final class Migrations
                 }
                 if (trim($buffer) !== '') {
                     $db->exec(trim($buffer));
+                }
+            }
+        );
+
+        // Step 11: Student Information Collection Portal (v2026_12_16_0011)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_16_0011_student_information_portal',
+            'Add separate Student Information Collection Portal tables, enrolment status tracking, portal settings, and verification permissions',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_16_student_information_portal.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_16_student_information_portal.sql is missing.');
+                }
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        if ($stmtSql !== '') {
+                            $db->exec($stmtSql);
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    $db->exec(trim($buffer));
+                }
+
+                // Additive student_info_status column on crm_enrolments
+                $chk = $db->prepare(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_enrolments' AND COLUMN_NAME = 'student_info_status'"
+                );
+                $chk->execute();
+                if ((int)$chk->fetchColumn() === 0) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enrolments`
+                         ADD COLUMN `student_info_status` ENUM('Not Sent','Link Sent','Opened','Draft','Submitted','Under Review','Correction Required','Verified','Rejected') NOT NULL DEFAULT 'Not Sent' AFTER `enrolment_status`"
+                    );
                 }
             }
         );

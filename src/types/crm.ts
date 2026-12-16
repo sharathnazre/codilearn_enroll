@@ -636,6 +636,7 @@ export interface EnrolmentSummary {
   outstanding_balance?: number | string | null;
   fee_status?: FeeStatusType | null;
   installment_plan?: string | null;
+  student_info_status?: StudentInfoStatusType | null;
   remarks?: string | null;
   created_by_admin_id?: number | null;
   created_by_name?: string | null;
@@ -801,6 +802,213 @@ export interface AuditLogItem {
   created_at: string;
 }
 
+export type StudentInfoStatusType =
+  | 'Not Sent'
+  | 'Link Sent'
+  | 'Opened'
+  | 'Draft'
+  | 'Submitted'
+  | 'Under Review'
+  | 'Correction Required'
+  | 'Verified'
+  | 'Rejected';
+
+export type StudentPortalDocCategory =
+  | 'Student Photograph'
+  | 'Education Certificates'
+  | 'Identity Proof'
+  | 'Address Proof'
+  | 'Resume'
+  | 'Other Supporting Documents';
+
+export interface StudentRegistrationTokenSummary {
+  id: number;
+  enrolment_id: number;
+  status: 'Active' | 'Expired' | 'Revoked' | 'Submitted';
+  effective_status: string;
+  expires_at: string;
+  opened_count: number;
+  first_opened_at?: string | null;
+  last_opened_at?: string | null;
+  sent_via?: string | null;
+  sent_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+  created_by_name?: string | null;
+  portal_url?: string | null;
+}
+
+export interface StudentPersonalDetails {
+  full_name: string;
+  date_of_birth: string;
+  gender: string;
+  nationality: string;
+  preferred_language: string;
+  primary_mobile: string;
+  alternate_mobile: string;
+  email: string;
+  current_address: string;
+  permanent_address: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  profile_photo_doc_id?: number | null;
+}
+
+export interface StudentEducationRecord {
+  id?: number | null;
+  qualification: string;
+  course_specialization: string;
+  institution_college: string;
+  university_board: string;
+  year_of_passing?: number | string | null;
+  score_percentage: string;
+  certificate_doc_id?: number | null;
+  sort_order?: number;
+}
+
+export interface StudentPreviousEmployment {
+  company_name: string;
+  designation: string;
+  duration: string;
+}
+
+export interface StudentEmploymentRecord {
+  employment_status:
+    | 'Currently Studying'
+    | 'Employed'
+    | 'Self-employed'
+    | 'Not Currently Working'
+    | 'Other';
+  company_name: string;
+  job_designation: string;
+  industry: string;
+  total_experience: string;
+  current_experience: string;
+  previous_employment: StudentPreviousEmployment[];
+}
+
+export interface StudentEmergencyContact {
+  contact_name: string;
+  relationship: string;
+  mobile_number: string;
+  alternate_contact: string;
+}
+
+export interface StudentPortalDocument {
+  id: number;
+  enrolment_id: number;
+  doc_category: StudentPortalDocCategory | string;
+  title: string;
+  original_name: string;
+  mime_type: string;
+  file_size: number;
+  verification_status: 'Pending' | 'Approved' | 'Rejected';
+  rejection_reason?: string | null;
+  uploaded_by: 'student' | 'admin';
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface StudentInfoAuditLog {
+  id: number;
+  enrolment_id: number;
+  actor_type: 'student' | 'admin' | 'system';
+  actor_admin_id?: number | null;
+  actor_admin_name?: string | null;
+  action: string;
+  summary: string;
+  previous_json?: string | null;
+  new_json?: string | null;
+  created_at: string;
+}
+
+export interface StudentPortalConfig {
+  portal_enabled: boolean;
+  link_validity_days: number;
+  allow_doc_replace_before_submit: boolean;
+  show_gender_field: boolean;
+  mandatory_fields: string[];
+  mandatory_docs: string[];
+  effective_mandatory_docs: string[];
+  course_doc_requirements?: Record<string, string[]>;
+  all_doc_categories?: string[];
+  instructions_text: string;
+  privacy_notice_text: string;
+  whatsapp_invite_template?: string;
+  email_invite_subject?: string;
+  email_invite_template?: string;
+  correction_request_template?: string;
+}
+
+export interface StudentPortalBundle {
+  migration_required?: boolean;
+  status: StudentInfoStatusType;
+  submission: {
+    id: number;
+    status: StudentInfoStatusType;
+    current_step: number;
+    consent_accepted: boolean;
+    consent_accepted_at?: string | null;
+    correction_fields: string[];
+    correction_docs: string[];
+    correction_note?: string | null;
+    admin_remarks?: string | null;
+    draft_saved_at?: string | null;
+    submitted_at?: string | null;
+    reviewed_at?: string | null;
+    verified_by_name?: string | null;
+    applied_to_enrolment_at?: string | null;
+  } | null;
+  active_token: StudentRegistrationTokenSummary | null;
+  token_history: StudentRegistrationTokenSummary[];
+  personal: StudentPersonalDetails;
+  education: StudentEducationRecord[];
+  employment: StudentEmploymentRecord;
+  emergency: StudentEmergencyContact;
+  documents: StudentPortalDocument[];
+  audit_logs: StudentInfoAuditLog[];
+  portal_config: StudentPortalConfig;
+}
+
+export interface StudentPortalPublicSession {
+  valid: boolean;
+  reason: 'ok' | 'disabled' | 'not_found' | 'revoked' | 'expired' | 'unavailable';
+  message?: string;
+  csrf_token?: string;
+  branding: Record<string, any>;
+  theme: ThemeSettings;
+  portal_config?: StudentPortalConfig;
+  enrolment_summary?: {
+    admission_number: string;
+    course_name: string;
+    training_mode: string;
+    batch_name?: string;
+    duration_label?: string;
+    admission_date: string;
+  };
+  submission?: {
+    status: StudentInfoStatusType;
+    current_step: number;
+    consent_accepted: boolean;
+    correction_fields: string[];
+    correction_docs: string[];
+    correction_note?: string;
+    draft_saved_at?: string | null;
+    submitted_at?: string | null;
+    expires_at?: string;
+    is_locked: boolean;
+    is_correction_mode: boolean;
+  };
+  data?: {
+    personal: StudentPersonalDetails;
+    education: StudentEducationRecord[];
+    employment: StudentEmploymentRecord;
+    emergency: StudentEmergencyContact;
+    documents: StudentPortalDocument[];
+  };
+}
+
 export interface EnrolmentDetailBundle {
   enrolment: EnrolmentSummary;
   fee_account: StudentFeeAccount | null;
@@ -809,6 +1017,7 @@ export interface EnrolmentDetailBundle {
   adjustments: FeeAdjustment[];
   refunds: RefundRecord[];
   documents: EnrolmentDocument[];
+  student_info?: StudentPortalBundle;
   followups: FollowUpItem[];
   communications: CommunicationLog[];
   meetings: MeetingItem[];
@@ -820,6 +1029,8 @@ export interface EnrolmentDetailBundle {
     can_edit_profile: boolean;
     can_edit_status: boolean;
     can_manage_documents: boolean;
+    can_manage_student_info?: boolean;
+    can_verify_student_info?: boolean;
     can_view_fees: boolean;
     can_collect_fees: boolean;
     can_manage_discounts: boolean;

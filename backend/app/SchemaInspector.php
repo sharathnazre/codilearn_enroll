@@ -73,6 +73,17 @@ final class SchemaInspector
         'crm_refunds',
     ];
 
+    public const STUDENT_PORTAL_TABLES = [
+        'crm_student_registration_tokens',
+        'crm_student_information_submissions',
+        'crm_student_personal_details',
+        'crm_student_education_records',
+        'crm_student_employment_records',
+        'crm_student_emergency_contacts',
+        'crm_student_documents',
+        'crm_student_info_audit_logs',
+    ];
+
     public const RUNTIME_PRIVILEGES = [
         'SELECT',
         'INSERT',
@@ -255,6 +266,7 @@ final class SchemaInspector
                 ['name' => 'course_name', 'expected_type' => 'varchar(160)'],
                 ['name' => 'admission_date', 'expected_type' => 'date'],
                 ['name' => 'enrolment_status', 'expected_type' => 'enum(...)'],
+                ['name' => 'student_info_status', 'expected_type' => "enum('Not Sent','Link Sent','Opened','Draft','Submitted','Under Review','Correction Required','Verified','Rejected')", 'sql_add' => "ALTER TABLE `crm_enrolments` ADD COLUMN `student_info_status` ENUM('Not Sent','Link Sent','Opened','Draft','Submitted','Under Review','Correction Required','Verified','Rejected') NOT NULL DEFAULT 'Not Sent' AFTER `enrolment_status`;"],
                 ['name' => 'payment_status', 'expected_type' => 'enum(...)'],
             ],
             'crm_enrolment_documents' => [
@@ -364,7 +376,7 @@ final class SchemaInspector
 
     public static function getAllRequiredTables(): array
     {
-        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES));
+        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES, self::STUDENT_PORTAL_TABLES));
     }
 
     /**
@@ -1240,6 +1252,28 @@ final class SchemaInspector
             }
         }
 
+        foreach (self::STUDENT_PORTAL_TABLES as $tbl) {
+            $exists = isset($tableLookup[$tbl]);
+            $tableInventory[] = [
+                'table' => $tbl,
+                'group' => 'student_portal',
+                'exists' => $exists,
+                'engine' => $exists ? $tableMeta[$tbl]['engine'] : null,
+                'column_count' => isset($columnsByTable[$tbl]) ? count($columnsByTable[$tbl]) : 0,
+                'index_count' => isset($indexesByTable[$tbl]) ? count($indexesByTable[$tbl]) : 0,
+            ];
+            if (!$exists) {
+                $missingEnrolmentFeeTables[] = $tbl;
+                $tableIssues[] = [
+                    'table' => $tbl,
+                    'missing' => "Table `{$tbl}`",
+                    'expected' => 'InnoDB utf8mb4 student information portal table (v2026_12_16_0011)',
+                    'actual' => 'Table does not exist in database',
+                    'recommended_action' => 'Run additive migration v2026_12_16_0011 (CREATE TABLE IF NOT EXISTS).',
+                ];
+            }
+        }
+
         $extraTables = array_values(array_diff($existingTables, $allRequiredTables));
 
         // Validate Columns (honoring aliases so equivalent names are never falsely flagged)
@@ -1408,6 +1442,7 @@ final class SchemaInspector
             '2026_12_16_0008_enrolment_fees_rbac' => 'Add student enrolment, fee structures, installments, payments, discounts/refunds, per-user RBAC overrides, and audit logs',
             '2026_12_16_0009_advance_payment_receipt_workflow' => 'Add advance vs installment payment_type tracking, Cheque method, Refund Pending/Partially Refunded statuses, and admission rules',
             '2026_12_16_0010_branding_identity_config' => 'Seed centralized branding identity settings and branding.manage permission',
+            '2026_12_16_0011_student_information_portal' => 'Add Student Information Collection Portal tables, settings, and verification permissions',
         ];
 
         $pendingVersions = [];

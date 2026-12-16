@@ -9,6 +9,7 @@ use App\FeeHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
+use App\StudentPortalHelper;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
@@ -239,6 +240,10 @@ if (SchemaCompat::hasTable($pdo, 'crm_audit_logs')) {
     $auditLogs = $audStmt->fetchAll();
 }
 
+$canManageStudentInfo = !Auth::isReadOnlyRole($user) && Auth::hasAnyPermission($user, ['student_info.manage', 'enrolments.edit', 'enrolments.create']);
+$canVerifyStudentInfo = !Auth::isReadOnlyRole($user) && Auth::hasAnyPermission($user, ['student_info.verify', 'enrolments.edit']);
+$studentInfoBundle = StudentPortalHelper::getAdminStudentInfoBundle($pdo, $id, $enrolment, $canManageStudentInfo);
+
 Response::ok([
     'enrolment' => $enrolment,
     'fee_account' => $feeAccount,
@@ -247,6 +252,7 @@ Response::ok([
     'adjustments' => $adjustments,
     'refunds' => $refunds,
     'documents' => $documents,
+    'student_info' => $studentInfoBundle,
     'followups' => $followups,
     'communications' => $communications,
     'meetings' => $meetings,
@@ -262,6 +268,8 @@ Response::ok([
         'can_edit_profile' => EnrolmentHelper::canAccessEnrolment($user, $enrolment, 'edit') && !$isTrainer,
         'can_edit_status' => EnrolmentHelper::canAccessEnrolment($user, $enrolment, 'edit'),
         'can_manage_documents' => EnrolmentHelper::canAccessEnrolment($user, $enrolment, 'documents'),
+        'can_manage_student_info' => $canManageStudentInfo,
+        'can_verify_student_info' => $canVerifyStudentInfo,
         'can_view_fees' => $canViewFees,
         'can_collect_fees' => Auth::hasPermission($user, 'fees.collect') && !Auth::isReadOnlyRole($user),
         'can_manage_discounts' => Auth::hasPermission($user, 'fees.discounts') && !Auth::isReadOnlyRole($user),

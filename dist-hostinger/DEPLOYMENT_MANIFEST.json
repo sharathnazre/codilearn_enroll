@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-16T18:50:54.749Z",
+  "generated_at": "2026-12-16T19:12:29.416Z",
   "vite_base": "/",
   "production_url": "https://enroll.codilearn.com/",
   "app_url": "https://enroll.codilearn.com",
@@ -10,20 +10,20 @@
   "src_main_tsx_absent": true,
   "legacy_enroll_path_absent": true,
   "htaccess_mime_types_configured": true,
-  "generated_js": "/assets/index-soQoNlK6.js",
-  "generated_css": "/assets/index-BUCrWxfn.css",
+  "generated_js": "/assets/index-Qt-fmrJc.js",
+  "generated_css": "/assets/index-CHGVJ8gr.css",
   "frontend_files": [
     {
       "relative_path": ".htaccess",
       "hostinger_destination": "<enroll.codilearn.com document root>/.htaccess",
-      "bytes": 3949,
-      "sha256": "181582f9054f63a6db20e0583499d9708879d263245c3539b9469ef1cc5c303f"
+      "bytes": 3970,
+      "sha256": "3ed2c4f5a7db4963762664a7c6ad4379df4f39a98fcc3d91f17c6996652972fb"
     },
     {
-      "relative_path": "assets/AdminLayout-6kTsVbBe.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/AdminLayout-6kTsVbBe.js",
-      "bytes": 10640,
-      "sha256": "0280e93c68230bf05159e69c08280a70544ce95abdbdc3e64519c7b54fdfaa00"
+      "relative_path": "assets/AdminLayout-BsRvErh0.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/AdminLayout-BsRvErh0.js",
+      "bytes": 10495,
+      "sha256": "2494a14cc7ebf83fc99d683dedc569c324ea48f20510b94492e89060d640c422"
     },
     {
       "relative_path": "assets/aistudio/Lead_Tracker__3__d24abee5.html",
@@ -32,40 +32,46 @@
       "sha256": "d24abee54c7560d518d35b2ae368e438347b3dce264dfeb5383971dfca6b7a19"
     },
     {
-      "relative_path": "assets/BarChart-CMqtRNKB.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/BarChart-CMqtRNKB.js",
+      "relative_path": "assets/BarChart-CFWFGQUY.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/BarChart-CFWFGQUY.js",
       "bytes": 422575,
-      "sha256": "0db7da03495cc78820da09311e5c034425924214ed0058a1ea5f3328cf573df3"
+      "sha256": "13afff4038ab8764f879bc8df604116a2be49ace7918cc0812dd57947233df99"
     },
     {
-      "relative_path": "assets/calendar-plus-ftnJ3ONb.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/calendar-plus-ftnJ3ONb.js",
+      "relative_path": "assets/calendar-CNHA7FNN.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/calendar-CNHA7FNN.js",
+      "bytes": 246,
+      "sha256": "f87fdcb094ed9614807a67ce48d94d21474e157f2e70df34619dd81a338634ba"
+    },
+    {
+      "relative_path": "assets/calendar-plus-BepPYb79.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/calendar-plus-BepPYb79.js",
       "bytes": 351,
-      "sha256": "3c664526a98c204de1968721c74da661097dd43a36185ff4c4176a9384899076"
+      "sha256": "8cd2c64bbd2155779553d503deb1b33a437e822536fc978eee2a055f5373beea"
     },
     {
-      "relative_path": "assets/CalendarPage-DIoP722y.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/CalendarPage-DIoP722y.js",
-      "bytes": 30755,
-      "sha256": "87db3b7b8d1d419e5533feab45a0eedaa25cdeffc60cf24e07802969d3fbef39"
+      "relative_path": "assets/CalendarPage-C_v4li5y.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/CalendarPage-C_v4li5y.js",
+      "bytes": 30827,
+      "sha256": "b228169caa8b1b69ceff8cc5b47a0944698ab840232548070f4e9710c0d3e5cc"
     },
     {
-      "relative_path": "assets/clock-JwyDHVzL.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/clock-JwyDHVzL.js",
-      "bytes": 362,
-      "sha256": "68327ad2033c6fbb00a9d5cc7f53b0aa440fc8561fe9b740674b233a391070c3"
+      "relative_path": "assets/clock-BKy8UHEp.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/clock-BKy8UHEp.js",
+      "bytes": 158,
+      "sha256": "0a2fbfcc04b0aa883f0235b3d6765985a719c52a894019e5549132b5d5f2489e"
     },
     {
-      "relative_path": "assets/ConfirmDialog-BZ2JPjgc.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/ConfirmDialog-BZ2JPjgc.js",
+      "relative_path": "assets/ConfirmDialog-CDBU2B4O.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/ConfirmDialog-CDBU2B4O.js",
       "bytes": 1540,
-      "sha256": "120c12ae6465d30acca59387a5c551351aed113bb66b9fb6a8409be9603ec5d1"
+      "sha256": "6471996f3961cecf195737551c4efb35da67f0cf278f7253de2b345528cf11c2"
     },
     {
-      "relative_path": "assets/CoursesPage-CqIm6YpG.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/CoursesPage-CqIm6YpG.js",
-      "bytes": 29517,
-      "sha256": "52a1ef0db49f687be6d6f2dc426275494cda9116f2d591b7fdf339101bde5418"
+      "relative_path": "assets/CoursesPage-B78UHeCG.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/CoursesPage-B78UHeCG.js",
+      "bytes": 29422,
+      "sha256": "6a3bfa2ea20dfa17c8452f7457f8ea0114b480cddf98520ed8b600d7b7a5d099"
     },
     {
       "relative_path": "assets/crmHelpers-DlPva1RE.js",
@@ -74,166 +80,202 @@
       "sha256": "2f84bce89d7e9638ebebfe0bca09ca9fb72538a30c362797e8812c59c0224e15"
     },
     {
-      "relative_path": "assets/DashboardPage-NknAdG4L.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/DashboardPage-NknAdG4L.js",
-      "bytes": 80665,
-      "sha256": "a38676df69f2d623b80e59fc723b01c218a325c434627cb77ae55e0100825695"
+      "relative_path": "assets/DashboardPage-C--qSN5d.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/DashboardPage-C--qSN5d.js",
+      "bytes": 80711,
+      "sha256": "cd209926c4ab93eb52ad8cb57accd938e5dcfae1b537910d323f8cb41848bf24"
     },
     {
-      "relative_path": "assets/DiagnosticsPage-BrP7Wkj-.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/DiagnosticsPage-BrP7Wkj-.js",
-      "bytes": 24173,
-      "sha256": "cd7f93d0aa26837196e5df649cae090c1484f752095e48731f4b2d3fd87acecc"
+      "relative_path": "assets/DiagnosticsPage-Db63998E.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/DiagnosticsPage-Db63998E.js",
+      "bytes": 24178,
+      "sha256": "950b2edea719edc9be2b8fb4de96cb282e841aa9fcd4fb3dea146aa7c5334b53"
     },
     {
-      "relative_path": "assets/download-Dm6Ea-zt.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/download-Dm6Ea-zt.js",
+      "relative_path": "assets/download-Des-mTtv.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/download-Des-mTtv.js",
       "bytes": 221,
-      "sha256": "d7c81f409fac703346aa27193e6ae162fa2300d33834fd29b38dbd1ff6df6009"
+      "sha256": "810b49d0da6db38d574c5b139ad3df9fef423604a7d16485cf4ed5c58b5f95d9"
     },
     {
-      "relative_path": "assets/EnquiriesPage-T6HWfJad.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/EnquiriesPage-T6HWfJad.js",
-      "bytes": 39085,
-      "sha256": "ab03d5f9b8bda7c0d5e9951ed47fa50659a25fc904bf69f4b12218047f09d2f3"
+      "relative_path": "assets/EnquiriesPage-B_E0U9QQ.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/EnquiriesPage-B_E0U9QQ.js",
+      "bytes": 39081,
+      "sha256": "e08d165d87bff1d1496fcf182a556d96ec82196415482f97255716be6a2de835"
     },
     {
-      "relative_path": "assets/EnquiryDetailPage-C6D3We_P.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/EnquiryDetailPage-C6D3We_P.js",
-      "bytes": 32729,
-      "sha256": "206ae27761c84e235f04a589d1ef4cfae74c36602c1a4531df78264fc5dc3faf"
+      "relative_path": "assets/EnquiryDetailPage-Qx51uayF.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/EnquiryDetailPage-Qx51uayF.js",
+      "bytes": 32538,
+      "sha256": "0e3ba8e93c6142051a7f6cbe8c68b1075f4a418c9eb22febeb24e0e162849b94"
     },
     {
-      "relative_path": "assets/EnrolmentsPage-CNzmq8_f.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/EnrolmentsPage-CNzmq8_f.js",
-      "bytes": 56185,
-      "sha256": "e8127ca5f78c8eb700a983f99cec05ba0422cf0ecccf130a0fdb92714099754f"
+      "relative_path": "assets/EnrolmentsPage-NQWR098u.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/EnrolmentsPage-NQWR098u.js",
+      "bytes": 58258,
+      "sha256": "42e1d1115c4d2da6a5db8e3f2567d4860ae3a9268b2e7655d5f2b81967ae4c81"
     },
     {
-      "relative_path": "assets/eye-DUNWH6e2.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/eye-DUNWH6e2.js",
+      "relative_path": "assets/external-link-rtSJKnUE.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/external-link-rtSJKnUE.js",
+      "bytes": 240,
+      "sha256": "225fe8aea42f3d79a679578401b9db6c9737fbe5d701d0a26a741dc7b5c48360"
+    },
+    {
+      "relative_path": "assets/eye-DOGBEGlW.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/eye-DOGBEGlW.js",
       "bytes": 245,
-      "sha256": "490f74ca05c25f542e09ecd395d0ff15c48f4c8f8570f2218c16802baedad509"
+      "sha256": "c73bc530312ff7169e4f251ce218ae8f501da0bc7dc543ec74477c58e11c0b6d"
     },
     {
-      "relative_path": "assets/FeeReceiptModal-CKPovTlW.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/FeeReceiptModal-CKPovTlW.js",
-      "bytes": 12320,
-      "sha256": "2388f4d696c30605e8adedc31ee984f45cf9a1e8bc17a875f9d07b809e89f0bc"
+      "relative_path": "assets/FeeReceiptModal-liwpu1Ue.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/FeeReceiptModal-liwpu1Ue.js",
+      "bytes": 12322,
+      "sha256": "49bf243816182c14a52d8096b7f61ef3bb141b3d50e9deb012a77837b9ef8c54"
     },
     {
-      "relative_path": "assets/FeesPage-D1gCtcPl.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/FeesPage-D1gCtcPl.js",
-      "bytes": 37685,
-      "sha256": "794ef699825c58a103694d7a58eaec24bd01f0af0df6170755325623be21c9ad"
+      "relative_path": "assets/FeesPage-BdSYwVpR.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/FeesPage-BdSYwVpR.js",
+      "bytes": 37730,
+      "sha256": "9dbe12ec8ce4bc6d4c4c622f03a54fa56a68fb7088867efb2fcd7572e2eabdfa"
     },
     {
-      "relative_path": "assets/file-text-D1wegxpy.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/file-text-D1wegxpy.js",
+      "relative_path": "assets/file-check-2-hjP_akOO.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/file-check-2-hjP_akOO.js",
+      "bytes": 246,
+      "sha256": "8c03dc01973552af3537f41e2a26c77854b88f911f4703ddac136469a9aa29ee"
+    },
+    {
+      "relative_path": "assets/file-text-Ba9Yzlmj.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/file-text-Ba9Yzlmj.js",
       "bytes": 322,
-      "sha256": "9db03f97fb0bd8ce2819311ef2c5786a1fe773ca9a4abbd9a8bef14245ae8b13"
+      "sha256": "dd1e7ebbd3b92369c3096339ebecff40b7517e4550f29bc9fc552137546f0aa8"
     },
     {
-      "relative_path": "assets/FollowupsPage-B3pgfv9f.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/FollowupsPage-B3pgfv9f.js",
-      "bytes": 9541,
-      "sha256": "b88c90b9320d659c2d32d79ce302a376579467248b94608766185f6ccf972a4b"
+      "relative_path": "assets/FollowupsPage-BtGQHlPx.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/FollowupsPage-BtGQHlPx.js",
+      "bytes": 9577,
+      "sha256": "c0506aa808cb98ce6187dc7be7a90f6be3285a8a4f51cd738cc8a2accc5c10fc"
     },
     {
-      "relative_path": "assets/history-jqbfgVS0.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/history-jqbfgVS0.js",
+      "relative_path": "assets/history-BsrNHYcz.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/history-BsrNHYcz.js",
       "bytes": 226,
-      "sha256": "41fa0cf8acbbed284a4adf467c0af525b11829b7f749ef651bd5bfd79b2d4b13"
+      "sha256": "205a77546c5bb093aec788237cd474eac3a84f78849bd14bcf14bb97647ab485"
     },
     {
-      "relative_path": "assets/index-BUCrWxfn.css",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-BUCrWxfn.css",
-      "bytes": 71153,
-      "sha256": "c805498ddeddf4ecf0b69874db4bb019405a8b7e95a0d3afbbdddc923e1862ba"
+      "relative_path": "assets/index-CHGVJ8gr.css",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-CHGVJ8gr.css",
+      "bytes": 76780,
+      "sha256": "79a19bc0fef2f42caed7b8dceb555c5dee80c9fb13bd2d0189ea11ce547f7ae6"
     },
     {
-      "relative_path": "assets/index-soQoNlK6.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-soQoNlK6.js",
-      "bytes": 319411,
-      "sha256": "d3cfd32a10fafb8c879725a194ed78cf78714b0f3b2d4eef360e4a28a96bb71a"
+      "relative_path": "assets/index-Qt-fmrJc.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/index-Qt-fmrJc.js",
+      "bytes": 321223,
+      "sha256": "217cc146a10c1b0f53f01d61f75828f33bee50297eb024b112aa215ca218a2e4"
     },
     {
-      "relative_path": "assets/MeetingsPage-D5fs-4RG.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/MeetingsPage-D5fs-4RG.js",
-      "bytes": 34681,
-      "sha256": "4ce82014c13014c301d3f959b0a4bd14b8dc4445da7f3197ca0ef530d58c8db7"
+      "relative_path": "assets/link-2-DjJAgIlT.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/link-2-DjJAgIlT.js",
+      "bytes": 231,
+      "sha256": "ecf4a804dece97382aedb49c9d5fde0ffd993b885270e37e5f8e20e6fed85a68"
     },
     {
-      "relative_path": "assets/play-Cs-hisBK.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/play-Cs-hisBK.js",
+      "relative_path": "assets/MeetingsPage-CVYxNo_H.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/MeetingsPage-CVYxNo_H.js",
+      "bytes": 34746,
+      "sha256": "d58c07a5a1ba86e4c7e07b6e5296315b0daa6d3db6463d9edba23e3de4c4dce9"
+    },
+    {
+      "relative_path": "assets/play-Be2wTVUG.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/play-Be2wTVUG.js",
       "bytes": 179,
-      "sha256": "aa89c55ac9c78aa77f965f074fd901f01ef4106ec96275faf9e65b688dea6772"
+      "sha256": "7f7138dd7eb22e2bdb7478023723d13bbc1c221ac06716f567243074b9effddd"
     },
     {
-      "relative_path": "assets/plus-DUf1cciu.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/plus-DUf1cciu.js",
+      "relative_path": "assets/plus-6UsjbfFm.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/plus-6UsjbfFm.js",
       "bytes": 142,
-      "sha256": "9f8dad1153edc4752b9521c9e41d8919e3cfa98e8df2453b6daf1ca4b6baf394"
+      "sha256": "5b1fae40a77e479e1c40f4821a970d12f7cb7e07a16a90c255f88f2e7c6a6a98"
     },
     {
-      "relative_path": "assets/ReportsImportPage-ByiBnFg2.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/ReportsImportPage-ByiBnFg2.js",
-      "bytes": 137333,
-      "sha256": "205647245b88e7fedfa2f64c1f50ec0aa411a3bf4705c82be75f758875bceb10"
+      "relative_path": "assets/ReportsImportPage-D4TrsBzK.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/ReportsImportPage-D4TrsBzK.js",
+      "bytes": 137328,
+      "sha256": "cc95b176a6c18d449030ad77538264a12cef58486d1be3e983ce895dd7c1fa6c"
     },
     {
-      "relative_path": "assets/rotate-ccw-B5rUfBKX.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/rotate-ccw-B5rUfBKX.js",
+      "relative_path": "assets/rotate-ccw-Ba0qsv9G.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/rotate-ccw-Ba0qsv9G.js",
       "bytes": 189,
-      "sha256": "d6ac9d0af2ac5563fa45a036f37d4b2acbe0d05956c4846d82cc255ccb65f6aa"
+      "sha256": "285ca52671c7731c6447fbe07fe2373f527149efeb2076265a4aa6d8cb03c532"
     },
     {
-      "relative_path": "assets/save-mfWcu8H1.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/save-mfWcu8H1.js",
+      "relative_path": "assets/save-DhRuAaC_.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/save-DhRuAaC_.js",
       "bytes": 316,
-      "sha256": "b15e2eacbabfbe2a9439d0fb27b4337e18092b8e00288a6889e6ad2c04f00096"
+      "sha256": "8cb75083578d6bcaf06e2f9acd2ae39e9e6ab042eaead50956ac7cda22c703c4"
     },
     {
-      "relative_path": "assets/SettingsPage-Z5em0nVt.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/SettingsPage-Z5em0nVt.js",
-      "bytes": 67898,
-      "sha256": "b6b902e5b3146fa89958d2c5b842e3137604982ec63a305cded33a5a0451c19e"
+      "relative_path": "assets/send-BDEqyCcb.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/send-BDEqyCcb.js",
+      "bytes": 279,
+      "sha256": "c1e17c92002d2d24da7ed0193812ca75a555468501e99772395f5c3f6dacb641"
     },
     {
-      "relative_path": "assets/StudentProfilePage-BZmt1qDu.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/StudentProfilePage-BZmt1qDu.js",
-      "bytes": 72104,
-      "sha256": "2ac33186995b3c312ffac37531c92e2df2492be176efb4883fabc4f64bf41f52"
+      "relative_path": "assets/SettingsPage-3ukxOzWv.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/SettingsPage-3ukxOzWv.js",
+      "bytes": 82630,
+      "sha256": "e832249218c39fb33c07afe5114403bbeb0ae51b2c865bc0755e20729a01a22f"
     },
     {
-      "relative_path": "assets/TasksPage-CQLc5V6g.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/TasksPage-CQLc5V6g.js",
+      "relative_path": "assets/StudentInfoPortalSection-BjF5kWCx.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/StudentInfoPortalSection-BjF5kWCx.js",
+      "bytes": 38195,
+      "sha256": "25adee346e951f2c2e616393c12a68c83c43140b2e278437ce866cb84b7c413d"
+    },
+    {
+      "relative_path": "assets/StudentProfilePage-C-ZF26T-.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/StudentProfilePage-C-ZF26T-.js",
+      "bytes": 75083,
+      "sha256": "2d318363c9fede35adfefb2c4ca5aef7b0387890feab747a37d125df444b15fd"
+    },
+    {
+      "relative_path": "assets/StudentRegistrationPage-DXx_5Nn3.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/StudentRegistrationPage-DXx_5Nn3.js",
+      "bytes": 64799,
+      "sha256": "d829d7f10832d261eb4c0683882818d166e5b71c631c91bfddca5ad28f53e816"
+    },
+    {
+      "relative_path": "assets/TasksPage-DXDKeE64.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/TasksPage-DXDKeE64.js",
       "bytes": 13742,
-      "sha256": "53b8ea14816cdd533431e31a81bf10bf205dfff305834a0aced90602ddbb63e5"
+      "sha256": "a8f0d5972fece409aa41ec9999df752fde3300622ac91194f5a8bb18fd9a15e0"
     },
     {
-      "relative_path": "assets/TemplatesPage-Hfj2v4dM.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/TemplatesPage-Hfj2v4dM.js",
-      "bytes": 20926,
-      "sha256": "8ac6d088d87aa6f67235dfbd1080b56a6e91f4617eacf29ace1ad9e25cf206a2"
+      "relative_path": "assets/TemplatesPage-DJD5tQPF.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/TemplatesPage-DJD5tQPF.js",
+      "bytes": 20931,
+      "sha256": "ad56c95385bd66bd768b75e5f0bef1601b78aaefedf26d27bf7e3b64652cb8a1"
     },
     {
-      "relative_path": "assets/trash-2-Z3glW42B.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/trash-2-Z3glW42B.js",
+      "relative_path": "assets/trash-2-H-A9zl-A.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/trash-2-H-A9zl-A.js",
       "bytes": 317,
-      "sha256": "6cb90557da8246c5c086d329195bda6188e4656a71a4e66451a44e1afafa68fe"
+      "sha256": "0238d74d15d3b5e4af44a56dbd3cbe999cb0e4cc86036a924b29bd4eb9fd1235"
     },
     {
-      "relative_path": "assets/upload-B0tfc-9l.js",
-      "hostinger_destination": "<enroll.codilearn.com document root>/assets/upload-B0tfc-9l.js",
+      "relative_path": "assets/upload-DQ5tA5ws.js",
+      "hostinger_destination": "<enroll.codilearn.com document root>/assets/upload-DQ5tA5ws.js",
       "bytes": 219,
-      "sha256": "2a4176865a4ffdb3124784f730616e55e887c707c1698d79f27eb25d7220c9f4"
+      "sha256": "8fdbb68d808c65b8f00b36ae7a718e03f0059ac0eddc241de02ba0fbca6c1a15"
     },
     {
       "relative_path": "index.html",
       "hostinger_destination": "<enroll.codilearn.com document root>/index.html",
       "bytes": 1491,
-      "sha256": "40a6116fd3ad23cb823640adb9dec2283fe53c371a1500ff5ecd17ceb0da2c7a"
+      "sha256": "1e48175fdff53d87e189bf58f24b320ac557dbb7dc5a5784ecf7a531de173a75"
     }
   ],
   "preserve_existing_on_hostinger": [

@@ -12,6 +12,7 @@ import {
   Printer,
   RotateCcw,
   Save,
+  Send,
   ShieldCheck,
   Trash2,
   Upload,
@@ -37,6 +38,11 @@ import {
   todayIsoDate,
 } from '../../utils/crmHelpers';
 import { FeeReceiptModal } from '../../components/FeeReceiptModal';
+import {
+  StudentInfoLinkModal,
+  StudentInfoPortalSection,
+  getStudentInfoStatusBadgeClass,
+} from '../../components/StudentInfoPortalSection';
 
 interface StudentProfilePageProps {
   enrolmentId: number;
@@ -80,7 +86,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [staff, setStaff] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'fees' | 'adjustments' | 'documents' | 'timeline'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'student_info' | 'fees' | 'adjustments' | 'documents' | 'timeline'
+  >('overview');
+  const [quickLinkModalOpen, setQuickLinkModalOpen] = useState(false);
 
   // Receipt Modal
   const [receiptPaymentId, setReceiptPaymentId] = useState<number | null>(null);
@@ -187,6 +196,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
     if (typeof window === 'undefined') return;
     const sp = new URLSearchParams(window.location.search);
     const rcpId = Number(sp.get('receipt_payment_id') || 0);
+    const reqTab = sp.get('tab');
     if (rcpId > 0) {
       setActiveTab('fees');
       setReceiptPaymentId(rcpId);
@@ -194,6 +204,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
       const nextSearch = sp.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`;
       window.history.replaceState({}, '', nextUrl);
+    } else if (reqTab === 'student_info') {
+      setActiveTab('student_info');
     }
   }, [enrolmentId]);
 
@@ -601,6 +613,15 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               <Edit3 className="h-3.5 w-3.5" /> {isTrainer ? 'Update Progress' : 'Edit Profile'}
             </button>
           )}
+          {ctx?.can_manage_student_info && en && (
+            <button
+              type="button"
+              onClick={() => setQuickLinkModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crm-primary)] bg-blue-50/70 px-3 py-2 text-xs font-semibold text-[var(--crm-primary)] hover:bg-blue-100/70 dark:bg-blue-950/30"
+            >
+              <Send className="h-3.5 w-3.5" /> Student Info Form
+            </button>
+          )}
           {ctx?.can_collect_fees && fee && Number(fee.outstanding_balance) > 0 && (
             <button
               type="button"
@@ -632,6 +653,15 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     {en.admission_number}
                   </span>
                   <h2 className="text-lg font-bold text-slate-900 dark:text-white">{en.full_name}</h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('student_info')}
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${getStudentInfoStatusBadgeClass(
+                      bundle.student_info?.status || en.student_info_status || 'Not Sent'
+                    )}`}
+                  >
+                    Info Portal: {bundle.student_info?.status || en.student_info_status || 'Not Sent'}
+                  </button>
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
                   <span>{en.course_name}</span>
@@ -708,6 +738,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
             {[
               { id: 'overview', label: 'Overview', show: true },
+              {
+                id: 'student_info',
+                label: `Student Info Portal (${bundle.student_info?.status || en.student_info_status || 'Not Sent'})`,
+                show: true,
+              },
               { id: 'fees', label: 'Fees & Installments', show: Boolean(ctx?.can_view_fees) },
               { id: 'adjustments', label: 'Discounts & Refunds', show: Boolean(ctx?.can_view_fees) },
               { id: 'documents', label: `Documents (${bundle.documents.length})`, show: true },
@@ -792,7 +827,56 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   </div>
                 </dl>
               </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-12 flex flex-wrap items-center justify-between gap-4 dark:border-slate-800 dark:bg-slate-900">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Student Information Collection Portal
+                    </h3>
+                    <span
+                      className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${getStudentInfoStatusBadgeClass(
+                        bundle.student_info?.status || en.student_info_status || 'Not Sent'
+                      )}`}
+                    >
+                      {bundle.student_info?.status || en.student_info_status || 'Not Sent'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Send a private student-facing link to collect detailed personal, education, employment, emergency contact, and KYC documents.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {ctx?.can_manage_student_info && (
+                    <button
+                      type="button"
+                      onClick={() => setQuickLinkModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      <Send className="h-3.5 w-3.5 text-[var(--crm-primary)]" /> Send / Copy Link
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('student_info')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-3.5 py-2 text-xs font-semibold text-white"
+                  >
+                    Review Submission &amp; Documents
+                  </button>
+                </div>
+              </div>
             </div>
+          )}
+
+          {/* TAB 1b: STUDENT INFORMATION COLLECTION PORTAL */}
+          {activeTab === 'student_info' && (
+            <StudentInfoPortalSection
+              enrolment={en}
+              studentInfo={bundle.student_info}
+              canManageLinks={Boolean(ctx?.can_manage_student_info)}
+              canVerify={Boolean(ctx?.can_verify_student_info)}
+              onRefresh={loadProfile}
+            />
           )}
 
           {/* TAB 2: FEES & INSTALLMENTS */}
@@ -2180,6 +2264,17 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
       })()}
 
       <FeeReceiptModal paymentId={receiptPaymentId} onClose={() => setReceiptPaymentId(null)} />
+      {en && (
+        <StudentInfoLinkModal
+          open={quickLinkModalOpen}
+          onClose={() => setQuickLinkModalOpen(false)}
+          enrolment={en}
+          initialPortalUrl={bundle?.student_info?.active_token?.portal_url}
+          initialExpiresAt={bundle?.student_info?.active_token?.expires_at}
+          defaultValidityDays={bundle?.student_info?.portal_config?.link_validity_days || 7}
+          onUpdated={loadProfile}
+        />
+      )}
     </AdminLayout>
   );
 };

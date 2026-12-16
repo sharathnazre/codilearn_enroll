@@ -173,6 +173,10 @@ export function buildRouteTitle(route: string, branding: ResolvedBranding, login
     return `Database Diagnostics | ${branding.browserTabTitle}`;
   }
 
+  if (clean.startsWith('/student-registration')) {
+    return `Student Information Form | ${branding.browserTabTitle}`;
+  }
+
   return branding.defaultPageTitle || branding.browserTabTitle || branding.crmName;
 }
 

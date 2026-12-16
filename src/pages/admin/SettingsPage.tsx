@@ -18,6 +18,7 @@ const SETTINGS_TABS = [
   { id: 'logos', label: 'Logo Management' },
   { id: 'theme', label: 'Theme Customization' },
   { id: 'enquiry_form', label: 'Enquiry Form Settings' },
+  { id: 'student_portal', label: 'Student Portal Settings' },
   { id: 'autosave', label: 'Autosave Settings' },
   { id: 'email', label: 'Email Settings' },
   { id: 'social', label: 'Social Media Settings' },
@@ -26,6 +27,71 @@ const SETTINGS_TABS = [
 ] as const;
 
 type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
+
+const STUDENT_PORTAL_FIELD_OPTIONS: Array<{ key: string; label: string }> = [
+  { key: 'full_name', label: 'Full Name' },
+  { key: 'date_of_birth', label: 'Date of Birth' },
+  { key: 'gender', label: 'Gender' },
+  { key: 'nationality', label: 'Nationality' },
+  { key: 'preferred_language', label: 'Preferred Language' },
+  { key: 'primary_mobile', label: 'Primary Mobile Number' },
+  { key: 'alternate_mobile', label: 'Alternate Mobile Number' },
+  { key: 'email', label: 'Email Address' },
+  { key: 'current_address', label: 'Current Address' },
+  { key: 'permanent_address', label: 'Permanent Address' },
+  { key: 'city', label: 'City' },
+  { key: 'state', label: 'State' },
+  { key: 'postal_code', label: 'Postal Code' },
+  { key: 'education_records', label: 'At Least One Education Record' },
+  { key: 'employment_status', label: 'Employment Status' },
+  { key: 'emergency_contact_name', label: 'Emergency Contact Name' },
+  { key: 'emergency_relationship', label: 'Emergency Contact Relationship' },
+  { key: 'emergency_mobile', label: 'Emergency Contact Mobile' },
+];
+
+const STUDENT_PORTAL_DOC_CATEGORIES: string[] = [
+  'Student Photograph',
+  'Education Certificates',
+  'Identity Proof',
+  'Address Proof',
+  'Resume',
+  'Other Supporting Documents',
+];
+
+const DEFAULT_STUDENT_PORTAL_SETTINGS = {
+  portal_enabled: true,
+  link_validity_days: 7,
+  allow_doc_replace_before_submit: true,
+  show_gender_field: true,
+  mandatory_fields_json: [
+    'full_name',
+    'date_of_birth',
+    'primary_mobile',
+    'email',
+    'current_address',
+    'city',
+    'state',
+    'postal_code',
+    'education_records',
+    'employment_status',
+    'emergency_contact_name',
+    'emergency_relationship',
+    'emergency_mobile',
+  ],
+  mandatory_docs_json: ['Student Photograph', 'Identity Proof'],
+  course_doc_requirements_json: {} as Record<string, string[]>,
+  instructions_text:
+    'Please complete all sections accurately and upload clear scans or photos of your supporting documents. You can save a draft at any point and resume later using this private link before submitting.',
+  privacy_notice_text:
+    'I confirm that all information and supporting documents submitted in this form are accurate and genuine. I consent to the institute securely storing and verifying these details solely for academic admission, regulatory compliance, and student support.',
+  whatsapp_invite_template:
+    'Hello {Student Name},\n\nCongratulations on your admission to {Course Name} ({Admission Number}) at {Institute Name}!\n\nPlease complete your Student Information & Document Verification Form using your private portal link below (valid until {Expiry Date}):\n{Portal Link}\n\nThank you,\nAdmissions Team',
+  email_invite_subject: 'Complete Your Student Information Form — {Admission Number} | {Institute Name}',
+  email_invite_template:
+    'Dear {Student Name},\n\nWelcome to {Institute Name}! Your admission reference is {Admission Number} for {Course Name}.\n\nPlease complete your Student Information & Document Upload form at your earliest convenience using your personal link:\n{Portal Link}\n\nThis secure link expires on {Expiry Date}. You may save your progress as a draft and resume before final submission.\n\nWarm regards,\nAdmissions Team',
+  correction_request_template:
+    'Dear {Student Name},\n\nOur admissions team reviewed your Student Information Form ({Admission Number}) and requests corrections on the following items:\n{Correction Note}\n\nPlease update your details and re-submit using your private link:\n{Portal Link}\n\nThank you,\nAdmissions Team',
+};
 
 const THEME_PRESETS: Array<{ id: string; label: string; values: Partial<ThemeSettings> }> = [
   {
@@ -97,6 +163,7 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [footerSections, setFooterSections] = useState<FooterSection[]>([]);
   const [media, setMedia] = useState<Record<string, any>>({});
+  const [coursesList, setCoursesList] = useState<Array<{ id: number; code?: string | null; name: string }>>([]);
 
   // Branding local staged files/removals for real-time pre-save preview
   const [pendingLogoFiles, setPendingLogoFiles] = useState<Partial<Record<BrandingSlot, File>>>({});
@@ -159,9 +226,14 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
           require_tx_ref_for_non_cash: true,
           ...(loadedSettings.admissions || {}),
         },
+        student_portal: {
+          ...DEFAULT_STUDENT_PORTAL_SETTINGS,
+          ...(loadedSettings.student_portal || {}),
+        },
       });
       setTheme(res.data.theme || DEFAULT_THEME);
       setMedia(res.data.media || {});
+      setCoursesList(Array.isArray(res.data.courses) ? res.data.courses : []);
 
       // Flatten/nest primary menu items cleanly
       const rawItems: MenuItem[] = res.data.menus?.[0]?.items || [];
@@ -1621,6 +1693,314 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
                   </button>
                 </div>
               )}
+
+              {/* 7b. Student Portal Settings */}
+              {activeTab === 'student_portal' && (() => {
+                const sp = {
+                  ...DEFAULT_STUDENT_PORTAL_SETTINGS,
+                  ...g('student_portal'),
+                };
+                const mandatoryFields: string[] = Array.isArray(sp.mandatory_fields_json)
+                  ? sp.mandatory_fields_json
+                  : DEFAULT_STUDENT_PORTAL_SETTINGS.mandatory_fields_json;
+                const mandatoryDocs: string[] = Array.isArray(sp.mandatory_docs_json)
+                  ? sp.mandatory_docs_json
+                  : DEFAULT_STUDENT_PORTAL_SETTINGS.mandatory_docs_json;
+                const courseDocReqs: Record<string, string[]> =
+                  sp.course_doc_requirements_json && typeof sp.course_doc_requirements_json === 'object'
+                    ? sp.course_doc_requirements_json
+                    : {};
+
+                const togglePortalField = (fieldKey: string) => {
+                  const next = mandatoryFields.includes(fieldKey)
+                    ? mandatoryFields.filter((f) => f !== fieldKey)
+                    : [...mandatoryFields, fieldKey];
+                  setGroupField('student_portal', 'mandatory_fields_json', next);
+                };
+
+                const toggleMandatoryDoc = (cat: string) => {
+                  const next = mandatoryDocs.includes(cat)
+                    ? mandatoryDocs.filter((c) => c !== cat)
+                    : [...mandatoryDocs, cat];
+                  setGroupField('student_portal', 'mandatory_docs_json', next);
+                };
+
+                const toggleCourseDoc = (courseId: number, cat: string) => {
+                  const key = String(courseId);
+                  const current = Array.isArray(courseDocReqs[key]) ? courseDocReqs[key] : [];
+                  const updated = current.includes(cat) ? current.filter((c) => c !== cat) : [...current, cat];
+                  const nextMap = { ...courseDocReqs };
+                  if (updated.length > 0) {
+                    nextMap[key] = updated;
+                  } else {
+                    delete nextMap[key];
+                  }
+                  setGroupField('student_portal', 'course_doc_requirements_json', nextMap);
+                };
+
+                return (
+                  <div className="space-y-6">
+                    <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                      <div>
+                        <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                          Student Information Collection Portal
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Configure secure student registration links (<code className="font-mono-tabular">/student-registration/{'{token}'}</code>), expiration, mandatory fields, required documents, and invitation templates.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div className="space-y-2.5 text-xs">
+                          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/60">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={Boolean(sp.portal_enabled)}
+                              onChange={(e) => setGroupField('student_portal', 'portal_enabled', e.target.checked)}
+                            />
+                            <div>
+                              <div className="font-semibold text-slate-900 dark:text-white">Enable Student Information Portal</div>
+                              <div className="text-slate-500">When disabled, public registration links temporarily pause student submissions.</div>
+                            </div>
+                          </label>
+
+                          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/60">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={Boolean(sp.allow_doc_replace_before_submit)}
+                              onChange={(e) => setGroupField('student_portal', 'allow_doc_replace_before_submit', e.target.checked)}
+                            />
+                            <div>
+                              <div className="font-semibold text-slate-900 dark:text-white">Allow Document Replacement Before Submission</div>
+                              <div className="text-slate-500">Students can remove or replace uploaded files while in Draft or Correction Required status.</div>
+                            </div>
+                          </label>
+
+                          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/60">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={Boolean(sp.show_gender_field)}
+                              onChange={(e) => setGroupField('student_portal', 'show_gender_field', e.target.checked)}
+                            />
+                            <div>
+                              <div className="font-semibold text-slate-900 dark:text-white">Show Gender Field in Personal Details</div>
+                              <div className="text-slate-500">Controls visibility of the Gender selector in Step 1 of the student portal.</div>
+                            </div>
+                          </label>
+                        </div>
+
+                        <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+                          <label className="block text-xs font-semibold text-slate-900 dark:text-white mb-1">
+                            Default Portal Link Validity (Days)
+                          </label>
+                          <p className="text-[11px] text-slate-500 mb-3">
+                            New student form links expire automatically after this number of days (1–90 days). Admins can override per student when generating a link.
+                          </p>
+                          <input
+                            type="number"
+                            min={1}
+                            max={90}
+                            value={sp.link_validity_days ?? 7}
+                            onChange={(e) => setGroupField('student_portal', 'link_validity_days', Number(e.target.value))}
+                            className="w-36 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mandatory Fields */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3 dark:border-slate-800 dark:bg-slate-900">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">Mandatory Student Form Fields</h3>
+                        <p className="text-xs text-slate-500">Selected fields are required before the student can complete final submission.</p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 text-xs">
+                        {STUDENT_PORTAL_FIELD_OPTIONS.map((f) => (
+                          <label
+                            key={f.key}
+                            className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={mandatoryFields.includes(f.key)}
+                              onChange={() => togglePortalField(f.key)}
+                            />
+                            <span className="text-slate-700 dark:text-slate-200">{f.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Mandatory Documents (Global + Per-Course) */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-slate-800 dark:bg-slate-900">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">Mandatory Document Uploads</h3>
+                        <p className="text-xs text-slate-500">Choose default required document categories globally and optional per-course overrides.</p>
+                      </div>
+                      <div>
+                        <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">Default Global Mandatory Documents</div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 text-xs">
+                          {STUDENT_PORTAL_DOC_CATEGORIES.map((cat) => (
+                            <label
+                              key={cat}
+                              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={mandatoryDocs.includes(cat)}
+                                onChange={() => toggleMandatoryDoc(cat)}
+                              />
+                              <span className="text-slate-700 dark:text-slate-200">{cat}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      {coursesList.length > 0 && (
+                        <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+                          <div className="mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Per-Course Document Overrides (Optional)
+                          </div>
+                          <p className="mb-3 text-[11px] text-slate-500">
+                            Leave unchecked for a course to inherit the global mandatory document list above.
+                          </p>
+                          <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                            {coursesList.map((course) => {
+                              const selectedForCourse = Array.isArray(courseDocReqs[String(course.id)])
+                                ? courseDocReqs[String(course.id)]
+                                : [];
+                              return (
+                                <div key={course.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                                  <div className="flex items-center justify-between gap-2 mb-2">
+                                    <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                                      {course.name} {course.code ? `(${course.code})` : ''}
+                                    </span>
+                                    {selectedForCourse.length > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextMap = { ...courseDocReqs };
+                                          delete nextMap[String(course.id)];
+                                          setGroupField('student_portal', 'course_doc_requirements_json', nextMap);
+                                        }}
+                                        className="text-[11px] font-medium text-rose-600 hover:underline"
+                                      >
+                                        Reset to Global
+                                      </button>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400">Using Global Defaults</span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap gap-2 text-[11px]">
+                                    {STUDENT_PORTAL_DOC_CATEGORIES.map((cat) => (
+                                      <label key={cat} className="inline-flex items-center gap-1.5 rounded border border-slate-200 px-2 py-1 cursor-pointer dark:border-slate-700">
+                                        <input
+                                          type="checkbox"
+                                          checked={selectedForCourse.includes(cat)}
+                                          onChange={() => toggleCourseDoc(course.id, cat)}
+                                        />
+                                        <span>{cat}</span>
+                                      </label>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Instructions, Privacy Notice & Notification Templates */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Portal Copy, Privacy Notice &amp; Invitation Templates
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Supported placeholders:{' '}
+                          <code className="font-mono-tabular">{'{Student Name}'}</code>,{' '}
+                          <code className="font-mono-tabular">{'{Admission Number}'}</code>,{' '}
+                          <code className="font-mono-tabular">{'{Course Name}'}</code>,{' '}
+                          <code className="font-mono-tabular">{'{Institute Name}'}</code>,{' '}
+                          <code className="font-mono-tabular">{'{Portal Link}'}</code>,{' '}
+                          <code className="font-mono-tabular">{'{Expiry Date}'}</code>,{' '}
+                          <code className="font-mono-tabular">{'{Correction Note}'}</code>
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4">
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Portal Welcome Instructions</label>
+                          <textarea
+                            rows={2}
+                            value={sp.instructions_text ?? ''}
+                            onChange={(e) => setGroupField('student_portal', 'instructions_text', e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Privacy &amp; Declaration Consent Notice</label>
+                          <textarea
+                            rows={2}
+                            value={sp.privacy_notice_text ?? ''}
+                            onChange={(e) => setGroupField('student_portal', 'privacy_notice_text', e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">WhatsApp Invitation Message Template</label>
+                          <textarea
+                            rows={4}
+                            value={sp.whatsapp_invite_template ?? ''}
+                            onChange={(e) => setGroupField('student_portal', 'whatsapp_invite_template', e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Email Invitation Subject</label>
+                          <input
+                            value={sp.email_invite_subject ?? ''}
+                            onChange={(e) => setGroupField('student_portal', 'email_invite_subject', e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Email Invitation Body Template</label>
+                          <textarea
+                            rows={4}
+                            value={sp.email_invite_template ?? ''}
+                            onChange={(e) => setGroupField('student_portal', 'email_invite_template', e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium mb-1">Correction Request Notification Template</label>
+                          <textarea
+                            rows={4}
+                            value={sp.correction_request_template ?? ''}
+                            onChange={(e) => setGroupField('student_portal', 'correction_request_template', e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={saving || isReadOnly}
+                        onClick={() => handleSaveGroup('student_portal')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        Save Student Portal Settings
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 8. Autosave Settings */}
               {activeTab === 'autosave' && (

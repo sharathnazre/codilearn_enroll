@@ -434,7 +434,13 @@ async function request<T>(
   }
 
   if (!res.ok || !parsed.success) {
-    if (res.status === 401 && cleanEp !== 'auth/login.php' && cleanEp !== 'auth/status.php' && unauthorizedHandler) {
+    if (
+      res.status === 401 &&
+      cleanEp !== 'auth/login.php' &&
+      cleanEp !== 'auth/status.php' &&
+      !cleanEp.startsWith('student-portal/') &&
+      unauthorizedHandler
+    ) {
       const serverRedirectPath =
         parsed?.data && typeof parsed.data === 'object' && 'redirect_path' in (parsed.data as any)
           ? String((parsed.data as any).redirect_path)
@@ -741,6 +747,87 @@ export const api = {
     });
     return `${buildApiUrl('enrolments/list.php')}?${sp.toString()}`;
   },
+
+  // Student Information Collection Portal (Public token-scoped + Admin link/review)
+  getStudentPortalSession: (token: string) =>
+    request<any>('student-portal/session.php', { query: { token } }),
+  saveStudentPortalForm: (payload: {
+    token: string;
+    action: 'draft' | 'submit';
+    current_step: number;
+    consent_accepted: boolean;
+    personal: Record<string, any>;
+    education: any[];
+    employment: Record<string, any>;
+    emergency: Record<string, any>;
+  }) =>
+    request<{
+      status: string;
+      is_locked: boolean;
+      draft_saved_at: string;
+      submitted_at: string | null;
+    }>('student-portal/save.php', { method: 'POST', body: payload }),
+  uploadStudentPortalDocument: (
+    token: string,
+    file: File,
+    docCategory: string,
+    title = '',
+    replaceDocId = 0
+  ) => {
+    const fd = new FormData();
+    fd.append('token', token);
+    fd.append('doc_category', docCategory);
+    if (title) fd.append('title', title);
+    if (replaceDocId > 0) fd.append('replace_doc_id', String(replaceDocId));
+    fd.append('file', file);
+    return request<{ document: any }>('student-portal/document.php', {
+      method: 'POST',
+      body: fd,
+      isFormData: true,
+    });
+  },
+  deleteStudentPortalDocument: (token: string, docId: number) =>
+    request<{ deleted: boolean }>('student-portal/document.php', {
+      method: 'POST',
+      body: { action: 'delete', token, doc_id: docId },
+    }),
+  buildStudentPortalDocUrl: (docId: number, options?: { token?: string; inline?: boolean }) => {
+    const sp = new URLSearchParams({ doc_id: String(docId) });
+    if (options?.token) sp.set('token', options.token);
+    if (options?.inline) sp.set('inline', '1');
+    return `${buildApiUrl('student-portal/document.php')}?${sp.toString()}`;
+  },
+  manageStudentInfoLink: (payload: {
+    enrolment_id: number;
+    action: 'generate' | 'regenerate' | 'revoke' | 'send_email' | 'log_whatsapp';
+    validity_days?: number;
+    force_new?: boolean;
+    recipient?: string;
+    subject?: string;
+    message?: string;
+  }) => request<any>('enrolments/info-link.php', { method: 'POST', body: payload }),
+  getStudentInfoReview: (enrolment_id: number) =>
+    request<any>('enrolments/info-review.php', { query: { enrolment_id } }),
+  reviewStudentInfo: (payload: {
+    enrolment_id: number;
+    action:
+      | 'mark_under_review'
+      | 'update_remarks'
+      | 'review_document'
+      | 'verify_all'
+      | 'request_corrections'
+      | 'reject_submission';
+    admin_remarks?: string;
+    reason?: string;
+    doc_id?: number;
+    decision?: 'Approved' | 'Rejected' | 'Pending';
+    rejection_reason?: string;
+    approve_pending_docs?: boolean;
+    correction_note?: string;
+    correction_fields?: string[];
+    correction_docs?: string[];
+    send_email?: boolean;
+  }) => request<any>('enrolments/info-review.php', { method: 'POST', body: payload }),
 
   // Student Fee Management
   listFeeStructures: () =>

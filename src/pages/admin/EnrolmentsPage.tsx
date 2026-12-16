@@ -9,6 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -34,6 +35,10 @@ import {
   todayIsoDate,
   type InstallmentDraftRow,
 } from '../../utils/crmHelpers';
+import {
+  StudentInfoLinkModal,
+  getStudentInfoStatusBadgeClass,
+} from '../../components/StudentInfoPortalSection';
 
 const ENROLMENT_STATUSES: EnrolmentStatusType[] = [
   'Admission Pending',
@@ -109,10 +114,12 @@ export const EnrolmentsPage: React.FC = () => {
   // Filters
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [portalStatusFilter, setPortalStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
   const [courseFilter, setCourseFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [linkModalTarget, setLinkModalTarget] = useState<EnrolmentSummary | null>(null);
 
   // Reference lists
   const [courses, setCourses] = useState<Course[]>([]);
@@ -188,6 +195,7 @@ export const EnrolmentsPage: React.FC = () => {
         per_page: 20,
         search: search.trim() || undefined,
         enrolment_status: statusFilter || undefined,
+        student_info_status: portalStatusFilter || undefined,
         payment_status: canViewFees && paymentFilter ? paymentFilter : undefined,
         course_id: courseFilter || undefined,
         date_from: dateFrom || undefined,
@@ -202,7 +210,7 @@ export const EnrolmentsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, search, statusFilter, paymentFilter, courseFilter, dateFrom, dateTo, canViewFees]);
+  }, [page, search, statusFilter, portalStatusFilter, paymentFilter, courseFilter, dateFrom, dateTo, canViewFees]);
 
   useEffect(() => {
     loadData();
@@ -689,6 +697,7 @@ export const EnrolmentsPage: React.FC = () => {
   const exportCsvUrl = api.buildEnrolmentsCsvUrl({
     search: search.trim() || undefined,
     enrolment_status: statusFilter || undefined,
+    student_info_status: portalStatusFilter || undefined,
     payment_status: canViewFees && paymentFilter ? paymentFilter : undefined,
     course_id: courseFilter || undefined,
     date_from: dateFrom || undefined,
@@ -863,6 +872,21 @@ export const EnrolmentsPage: React.FC = () => {
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
           />
         )}
+        <select
+          value={portalStatusFilter}
+          onChange={(e) => {
+            setPortalStatusFilter(e.target.value);
+            setPage(1);
+          }}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+        >
+          <option value="">All Info Portal Statuses</option>
+          {['Not Sent', 'Link Sent', 'Opened', 'Draft', 'Submitted', 'Under Review', 'Correction Required', 'Verified', 'Rejected'].map((st) => (
+            <option key={st} value={st}>
+              Info: {st}
+            </option>
+          ))}
+        </select>
         <input
           type="date"
           value={dateTo}
@@ -945,6 +969,17 @@ export const EnrolmentsPage: React.FC = () => {
                     >
                       {en.enrolment_status}
                     </span>
+                    <div className="mt-1">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/enrolments/${en.id}?tab=student_info`)}
+                        className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getStudentInfoStatusBadgeClass(
+                          en.student_info_status || 'Not Sent'
+                        )}`}
+                      >
+                        Info: {en.student_info_status || 'Not Sent'}
+                      </button>
+                    </div>
                   </td>
                   {canViewFees && (
                     <td className="px-3 py-3">
@@ -962,13 +997,26 @@ export const EnrolmentsPage: React.FC = () => {
                     </td>
                   )}
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/enrolments/${en.id}`)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      Open Profile <ExternalLink className="h-3 w-3" />
-                    </button>
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      {(hasPermission('student_info.manage') || hasPermission('enrolments.edit') || hasPermission('enrolments.create')) &&
+                        user?.role_slug !== 'management_readonly' && (
+                          <button
+                            type="button"
+                            onClick={() => setLinkModalTarget(en)}
+                            title="Send / Manage Student Information Form Link"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold text-[var(--crm-primary)] hover:bg-blue-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                          >
+                            <Send className="h-3 w-3" /> Form
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/enrolments/${en.id}`)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        Open Profile <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -1029,6 +1077,25 @@ export const EnrolmentsPage: React.FC = () => {
                   </span>
                 </div>
               )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span
+                  className={`rounded border px-2 py-0.5 font-semibold ${getStudentInfoStatusBadgeClass(
+                    en.student_info_status || 'Not Sent'
+                  )}`}
+                >
+                  Info Portal: {en.student_info_status || 'Not Sent'}
+                </span>
+                {(hasPermission('student_info.manage') || hasPermission('enrolments.edit') || hasPermission('enrolments.create')) &&
+                  user?.role_slug !== 'management_readonly' && (
+                    <button
+                      type="button"
+                      onClick={() => setLinkModalTarget(en)}
+                      className="inline-flex items-center gap-1 font-semibold text-[var(--crm-primary)]"
+                    >
+                      <Send className="h-3 w-3" /> Send Info Form
+                    </button>
+                  )}
+              </div>
               <button
                 type="button"
                 onClick={() => navigate(`/enrolments/${en.id}`)}
@@ -1905,6 +1972,14 @@ export const EnrolmentsPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+      {linkModalTarget && (
+        <StudentInfoLinkModal
+          open={Boolean(linkModalTarget)}
+          onClose={() => setLinkModalTarget(null)}
+          enrolment={linkModalTarget}
+          onUpdated={loadData}
+        />
       )}
     </AdminLayout>
   );

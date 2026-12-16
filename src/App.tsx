@@ -51,6 +51,9 @@ const StudentProfilePage = lazy(() =>
 const FeesPage = lazy(() =>
   import('./pages/admin/FeesPage').then((m) => ({ default: m.FeesPage }))
 );
+const StudentRegistrationPage = lazy(() =>
+  import('./pages/StudentRegistrationPage').then((m) => ({ default: m.StudentRegistrationPage }))
+);
 
 const RouteLoadingFallback: React.FC = () => (
   <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
@@ -198,6 +201,15 @@ const RouterView: React.FC = () => {
     }
 
     return <Suspense fallback={<RouteLoadingFallback />}>{content}</Suspense>;
+  }
+
+  const studentPortalMatch = route.match(/^\/student-registration(?:\/([^/]+))?\/?$/);
+  if (studentPortalMatch) {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <StudentRegistrationPage token={studentPortalMatch[1] ? decodeURIComponent(studentPortalMatch[1]) : ''} />
+      </Suspense>
+    );
   }
 
   return <PublicEnquiryPage />;

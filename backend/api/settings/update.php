@@ -7,6 +7,7 @@ use App\Auth;
 use App\Response;
 use App\Security;
 use App\Settings;
+use App\StudentPortalHelper;
 use App\Validator;
 
 Security::requireMethod('POST');
@@ -22,7 +23,7 @@ $body = Security::getJsonBody();
 $group = Validator::cleanString($body['group'] ?? '', 64);
 $values = isset($body['values']) && is_array($body['values']) ? $body['values'] : null;
 
-$allowedGroups = ['general', 'branding', 'header', 'footer', 'enquiry_form', 'autosave', 'email', 'social', 'admissions'];
+$allowedGroups = ['general', 'branding', 'header', 'footer', 'enquiry_form', 'autosave', 'email', 'social', 'admissions', 'student_portal'];
 if (!in_array($group, $allowedGroups, true) || $values === null) {
     Response::error('Valid settings group and values object are required.', 422);
 }
@@ -59,6 +60,43 @@ if ($group === 'branding') {
         'logo_max_height' => $logoMaxHeight,
         'logo_display_mode' => $displayMode,
         'logo_alignment' => $alignment,
+    ];
+}
+
+if ($group === 'student_portal') {
+    $validFieldKeys = array_keys(StudentPortalHelper::ALL_CONFIGURABLE_FIELDS);
+    $mandatoryFields = is_array($values['mandatory_fields_json'] ?? null)
+        ? array_values(array_intersect($values['mandatory_fields_json'], $validFieldKeys))
+        : ['full_name', 'date_of_birth', 'primary_mobile', 'email', 'current_address', 'city', 'state', 'postal_code', 'education_records', 'employment_status', 'emergency_contact_name', 'emergency_relationship', 'emergency_mobile'];
+    $mandatoryDocs = is_array($values['mandatory_docs_json'] ?? null)
+        ? array_values(array_intersect($values['mandatory_docs_json'], StudentPortalHelper::DOC_CATEGORIES))
+        : [];
+    $rawCourseDocs = is_array($values['course_doc_requirements_json'] ?? null)
+        ? $values['course_doc_requirements_json']
+        : [];
+    $cleanCourseDocs = [];
+    foreach ($rawCourseDocs as $cid => $docCats) {
+        if (is_numeric($cid) && (int)$cid > 0 && is_array($docCats)) {
+            $filtered = array_values(array_intersect($docCats, StudentPortalHelper::DOC_CATEGORIES));
+            if (!empty($filtered)) {
+                $cleanCourseDocs[(string)(int)$cid] = $filtered;
+            }
+        }
+    }
+    $values = [
+        'portal_enabled' => !empty($values['portal_enabled']),
+        'link_validity_days' => Validator::clampInt($values['link_validity_days'] ?? 7, 1, 90, 7),
+        'allow_doc_replace_before_submit' => !empty($values['allow_doc_replace_before_submit']),
+        'show_gender_field' => !empty($values['show_gender_field']),
+        'mandatory_fields_json' => $mandatoryFields,
+        'mandatory_docs_json' => $mandatoryDocs,
+        'course_doc_requirements_json' => $cleanCourseDocs,
+        'instructions_text' => Validator::cleanString($values['instructions_text'] ?? '', 2500),
+        'privacy_notice_text' => Validator::cleanString($values['privacy_notice_text'] ?? '', 2500),
+        'whatsapp_invite_template' => trim((string)($values['whatsapp_invite_template'] ?? '')),
+        'email_invite_subject' => Validator::cleanString($values['email_invite_subject'] ?? '', 240),
+        'email_invite_template' => trim((string)($values['email_invite_template'] ?? '')),
+        'correction_request_template' => trim((string)($values['correction_request_template'] ?? '')),
     ];
 }
 

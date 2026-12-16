@@ -19,6 +19,7 @@ require_once __DIR__ . '/SchemaCompat.php';
 require_once __DIR__ . '/SchemaInspector.php';
 require_once __DIR__ . '/EnrolmentHelper.php';
 require_once __DIR__ . '/FeeHelper.php';
+require_once __DIR__ . '/StudentPortalHelper.php';
 
 $appConfig = \App\Database::getConfig();
 date_default_timezone_set((string)($appConfig['app']['timezone'] ?? 'Asia/Kolkata'));
