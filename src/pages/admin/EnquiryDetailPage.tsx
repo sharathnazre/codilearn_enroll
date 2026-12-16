@@ -5,6 +5,7 @@ import {
   Award,
   CalendarPlus,
   CheckSquare,
+  GraduationCap,
   Mail,
   MessageCircle,
   MessageSquarePlus,
@@ -327,15 +328,37 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
             <ArrowLeft className="h-3.5 w-3.5" />
             All Enquiries
           </button>
-          {enquiry && !enquiry.admission && hasPermission('enquiries.convert') && (
+          {enquiry?.enrolment?.id && (
             <button
               type="button"
-              onClick={() => setConvertOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              onClick={() => navigate(`/enrolments/${enquiry.enrolment!.id}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
             >
-              <Award className="h-3.5 w-3.5" />
-              Convert to Admission
+              <GraduationCap className="h-3.5 w-3.5" />
+              Open Student Profile &amp; Fees
             </button>
+          )}
+          {enquiry && !enquiry.admission && !enquiry.enrolment && (hasPermission('enquiries.convert') || hasPermission('enrolments.create')) && (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate(`/enrolments/?convert_enquiry_id=${enquiry.id}`)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--crm-primary-hover)]"
+              >
+                <GraduationCap className="h-3.5 w-3.5" />
+                Full Enrolment &amp; Fees
+              </button>
+              {hasPermission('enquiries.convert') && (
+                <button
+                  type="button"
+                  onClick={() => setConvertOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  Quick Convert
+                </button>
+              )}
+            </>
           )}
         </div>
       }
@@ -352,15 +375,37 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Column: Core Details, Education/Career, Source/UTM */}
           <div className="space-y-6 lg:col-span-7">
-            {enquiry.admission && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
-                <div className="font-semibold">
-                  Converted to Admission · Ref: <span className="font-mono-tabular">{enquiry.admission.admission_reference}</span>
+            {(enquiry.admission || enquiry.enrolment) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+                <div>
+                  <div className="font-semibold">
+                    {enquiry.enrolment ? (
+                      <>
+                        Enrolled Student · Adm # <span className="font-mono-tabular">{enquiry.enrolment.admission_number}</span>
+                        {' · '}{enquiry.enrolment.enrolment_status} · Fee: {enquiry.enrolment.payment_status}
+                      </>
+                    ) : (
+                      <>
+                        Converted to Admission · Ref: <span className="font-mono-tabular">{enquiry.admission!.admission_reference}</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="mt-1 text-xs">
+                    Course: {enquiry.enrolment?.course_name || enquiry.admission?.selected_course_name}
+                    {enquiry.admission && (
+                      <> · Converted by {enquiry.admission.converted_by_name || 'Admin'} on {formatDateTime(enquiry.admission.conversion_date)}</>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-1 text-xs">
-                  Course: {enquiry.admission.selected_course_name} · Converted by{' '}
-                  {enquiry.admission.converted_by_name || 'Admin'} on {formatDateTime(enquiry.admission.conversion_date)}
-                </div>
+                {enquiry.enrolment?.id && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/enrolments/${enquiry.enrolment!.id}`)}
+                    className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    Open Student Profile &amp; Fees →
+                  </button>
+                )}
               </div>
             )}
 

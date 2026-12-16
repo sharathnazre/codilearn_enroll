@@ -131,6 +131,8 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/login',
   '/dashboard',
   '/enquiries',
+  '/enrolments',
+  '/fees',
   '/followups',
   '/calendar',
   '/meetings',
@@ -143,6 +145,8 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/diagnostics',
   '/admin/dashboard',
   '/admin/enquiries',
+  '/admin/enrolments',
+  '/admin/fees',
   '/admin/followups',
   '/admin/calendar',
   '/admin/meetings',
@@ -650,16 +654,142 @@ export const api = {
   saveStatus: (payload: Record<string, any>) =>
     request('statuses/save.php', { method: 'POST', body: payload }),
 
-  // Users & Roles
+  // Users & Roles & Per-User Overrides
   listUsers: (counsellorsOnly = false) =>
     request<{ users: any[]; roles: any[] }>('users/list.php', {
       query: { counsellors_only: counsellorsOnly ? 1 : 0 },
     }),
   saveUser: (payload: Record<string, any>) =>
     request('users/save.php', { method: 'POST', body: payload }),
-  getRolesMatrix: () => request<{ roles: any[]; permissions: any[] }>('users/roles.php'),
+  getRolesMatrix: (adminId?: number) =>
+    request<{
+      roles: any[];
+      permissions: any[];
+      user_overrides?: Array<{ admin_id: number; permission_id: number; effect: 'allow' | 'deny'; slug: string }>;
+    }>('users/roles.php', { query: adminId ? { admin_id: adminId } : undefined }),
   saveRolePermissions: (role_id: number, permission_ids: number[]) =>
-    request('users/roles.php', { method: 'POST', body: { role_id, permission_ids } }),
+    request('users/roles.php', { method: 'POST', body: { action: 'save_role_permissions', role_id, permission_ids } }),
+  createCustomRole: (payload: { name: string; slug?: string; description?: string; permission_ids?: number[] }) =>
+    request<{ role_id: number; slug: string; name: string }>('users/roles.php', {
+      method: 'POST',
+      body: { action: 'create_role', ...payload },
+    }),
+  saveUserPermissions: (admin_id: number, overrides: Array<{ permission_id: number; effect: 'allow' | 'deny' }>) =>
+    request<{ admin_id: number; saved_count: number }>('users/roles.php', {
+      method: 'POST',
+      body: { action: 'save_user_permissions', admin_id, overrides },
+    }),
+
+  // Student Enrolment & Admissions Management
+  listEnrolments: (query: Record<string, any> = {}) =>
+    request<{
+      migration_required?: boolean;
+      items: any[];
+      counts: Record<string, number>;
+      pagination: { total: number; page: number; per_page: number; total_pages: number };
+    }>('enrolments/list.php', { query }),
+  checkEnrolmentDuplicates: (mobile: string, email = '', excludeId = 0) =>
+    request<{ duplicates: any[] }>('enrolments/list.php', {
+      query: { check_duplicate: 1, mobile, email, exclude_id: excludeId || undefined },
+    }),
+  viewEnrolment: (id: number) => request<any>('enrolments/view.php', { query: { id } }),
+  saveEnrolment: (payload: Record<string, any>) =>
+    request<{ id: number; admission_number?: string; student_fee_id?: number; enrolment_status?: string }>('enrolments/save.php', {
+      method: 'POST',
+      body: payload,
+    }),
+  uploadEnrolmentDocument: (enrolmentId: number, file: File, documentType: string, title = '') => {
+    const fd = new FormData();
+    fd.append('enrolment_id', String(enrolmentId));
+    fd.append('document_type', documentType);
+    if (title) fd.append('title', title);
+    fd.append('file', file);
+    return request<any>('enrolments/documents.php', { method: 'POST', body: fd, isFormData: true });
+  },
+  deleteEnrolmentDocument: (id: number) =>
+    request<any>('enrolments/documents.php', { method: 'POST', body: { action: 'delete', id } }),
+  buildEnrolmentDocumentUrl: (id: number, inline = false) =>
+    `${buildApiUrl('enrolments/documents.php')}?id=${encodeURIComponent(String(id))}${inline ? '&inline=1' : ''}`,
+  buildEnrolmentsCsvUrl: (filters: Record<string, string | number | undefined> = {}) => {
+    const sp = new URLSearchParams({ format: 'csv' });
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== '') sp.set(k, String(v));
+    });
+    return `${buildApiUrl('enrolments/list.php')}?${sp.toString()}`;
+  },
+
+  // Student Fee Management
+  listFeeStructures: () =>
+    request<{ migration_required?: boolean; structures: any[] }>('fees/structures.php'),
+  saveFeeStructure: (payload: Record<string, any>) =>
+    request<any>('fees/structures.php', { method: 'POST', body: payload }),
+  listFees: (query: Record<string, any> = {}) =>
+    request<{
+      migration_required?: boolean;
+      items: any[];
+      summary: {
+        total_expected: number;
+        total_collected: number;
+        total_refunded: number;
+        net_collected: number;
+        total_outstanding: number;
+        overdue_amount: number;
+        overdue_accounts: number;
+        today_collections: number;
+        month_collections: number;
+        pending_adjustments_count: number;
+        pending_refunds_count: number;
+      };
+      course_breakdown: any[];
+      upcoming_dues: any[];
+      pagination: { total: number; page: number; per_page: number; total_pages: number };
+    }>('fees/list.php', { query }),
+  saveInstallments: (payload: Record<string, any>) =>
+    request<any>('fees/installments.php', { method: 'POST', body: payload }),
+  recordPayment: (payload: Record<string, any>) => {
+    const body = {
+      action: 'record',
+      ...payload,
+      idempotency_key:
+        payload.idempotency_key ||
+        `pay_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+    };
+    return request<{
+      payment_id: number;
+      receipt_number: string;
+      verification_status: string;
+      summary: any;
+    }>('fees/payments.php', { method: 'POST', body });
+  },
+  verifyPayment: (payment_id: number, transaction_reference: string) =>
+    request<any>('fees/payments.php', {
+      method: 'POST',
+      body: { action: 'verify', payment_id, transaction_reference },
+    }),
+  reversePayment: (payment_id: number, reason: string) =>
+    request<any>('fees/payments.php', {
+      method: 'POST',
+      body: { action: 'reverse', payment_id, reason },
+    }),
+  getFeeReceipt: (payment_id: number) =>
+    request<{ receipt: any }>('fees/receipt.php', { query: { payment_id } }),
+  buildFeeReceiptHtmlUrl: (payment_id: number) =>
+    `${buildApiUrl('fees/receipt.php')}?payment_id=${encodeURIComponent(String(payment_id))}&format=html`,
+  listFeeAdjustments: (query: Record<string, any> = {}) =>
+    request<{ migration_required?: boolean; items: any[] }>('fees/adjustments.php', { query }),
+  saveFeeAdjustment: (payload: Record<string, any>) =>
+    request<any>('fees/adjustments.php', { method: 'POST', body: payload }),
+  listFeeRefunds: (query: Record<string, any> = {}) =>
+    request<{ migration_required?: boolean; items: any[] }>('fees/refunds.php', { query }),
+  saveFeeRefund: (payload: Record<string, any>) =>
+    request<any>('fees/refunds.php', { method: 'POST', body: payload }),
+  buildFeesCsvUrl: (filters: Record<string, string | number | undefined> = {}) => {
+    const sp = new URLSearchParams({ format: 'csv' });
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== '') sp.set(k, String(v));
+    });
+    return `${buildApiUrl('fees/list.php')}?${sp.toString()}`;
+  },
 
   // Settings, Menus, Footer, Theme, Media, SMTP
   getAdminSettings: () => request<any>('settings/get.php'),

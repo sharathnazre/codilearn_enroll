@@ -306,6 +306,130 @@ $impStmt = $pdo->query(
 );
 $importHistory = $impStmt->fetchAll();
 
+// 12. Student Enrolments analytics (migration-safe & RBAC-scoped)
+$enrolmentsReport = null;
+$canViewEnrolAll = ($user['role_slug'] === 'super_admin') || Auth::hasPermission($user, 'enrolments.view');
+$canViewEnrolScoped = $canViewEnrolAll || Auth::hasPermission($user, 'enrolments.view_assigned');
+if ($canViewEnrolScoped && SchemaCompat::hasTable($pdo, 'crm_enrolments')) {
+    $eWhere = ['1=1'];
+    $eParams = [];
+    if (!$canViewEnrolAll) {
+        $eWhere[] = '(en.counsellor_admin_id = :eu1 OR en.trainer_admin_id = :eu2 OR en.created_by_admin_id = :eu3)';
+        $eParams[':eu1'] = (int)$user['id'];
+        $eParams[':eu2'] = (int)$user['id'];
+        $eParams[':eu3'] = (int)$user['id'];
+    }
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $eWhere[] = 'en.admission_date >= :edf';
+        $eParams[':edf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $eWhere[] = 'en.admission_date <= :edt';
+        $eParams[':edt'] = $dateTo;
+    }
+    $eSql = implode(' AND ', $eWhere);
+
+    $enSumStmt = $pdo->prepare(
+        "SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN en.enrolment_status IN ('Enrolled','Active') THEN 1 ELSE 0 END) AS active,
+            SUM(CASE WHEN en.enrolment_status = 'Completed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN en.enrolment_status IN ('Cancelled','Dropped Out') THEN 1 ELSE 0 END) AS cancelled
+         FROM crm_enrolments en
+         WHERE {$eSql}"
+    );
+    $enSumStmt->execute($eParams);
+    $enSum = $enSumStmt->fetch() ?: [];
+
+    $enCourseStmt = $pdo->prepare(
+        "SELECT en.course_name AS course,
+                COUNT(*) AS total,
+                SUM(CASE WHEN en.enrolment_status IN ('Enrolled','Active') THEN 1 ELSE 0 END) AS active,
+                SUM(CASE WHEN en.enrolment_status = 'Completed' THEN 1 ELSE 0 END) AS completed
+         FROM crm_enrolments en
+         WHERE {$eSql}
+         GROUP BY en.course_name
+         ORDER BY total DESC
+         LIMIT 15"
+    );
+    $enCourseStmt->execute($eParams);
+
+    $enrolmentsReport = [
+        'total' => (int)($enSum['total'] ?? 0),
+        'active' => (int)($enSum['active'] ?? 0),
+        'completed' => (int)($enSum['completed'] ?? 0),
+        'cancelled' => (int)($enSum['cancelled'] ?? 0),
+        'by_course' => $enCourseStmt->fetchAll(),
+    ];
+}
+
+// 13. Student Fee analytics (strictly gated by fees.view or fees.reports)
+$feesReport = null;
+$canViewFees = ($user['role_slug'] === 'super_admin') || Auth::hasPermission($user, 'fees.view') || Auth::hasPermission($user, 'fees.reports');
+if ($canViewFees && SchemaCompat::hasTable($pdo, 'crm_student_fees') && SchemaCompat::hasTable($pdo, 'crm_payments')) {
+    $fWhere = ['1=1'];
+    $fParams = [];
+    if (!$canViewEnrolAll && !Auth::hasPermission($user, 'fees.reports')) {
+        $fWhere[] = '(en.counsellor_admin_id = :fu1 OR en.created_by_admin_id = :fu2)';
+        $fParams[':fu1'] = (int)$user['id'];
+        $fParams[':fu2'] = (int)$user['id'];
+    }
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $fWhere[] = 'en.admission_date >= :fdf';
+        $fParams[':fdf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $fWhere[] = 'en.admission_date <= :fdt';
+        $fParams[':fdt'] = $dateTo;
+    }
+    $fSql = implode(' AND ', $fWhere);
+
+    $fStmt = $pdo->prepare(
+        "SELECT
+            COALESCE(SUM(CASE WHEN sf.fee_status <> 'Cancelled' THEN sf.final_payable ELSE 0 END), 0) AS total_expected,
+            COALESCE(SUM(sf.total_paid), 0) AS total_collected,
+            COALESCE(SUM(sf.total_refunded), 0) AS total_refunded,
+            COALESCE(SUM(CASE WHEN sf.fee_status <> 'Cancelled' THEN sf.outstanding_balance ELSE 0 END), 0) AS total_outstanding,
+            COALESCE(SUM(CASE WHEN sf.fee_status = 'Overdue' THEN sf.outstanding_balance ELSE 0 END), 0) AS overdue_amount
+         FROM crm_student_fees sf
+         INNER JOIN crm_enrolments en ON en.id = sf.enrolment_id
+         WHERE {$fSql}"
+    );
+    $fStmt->execute($fParams);
+    $fRow = $fStmt->fetch() ?: [];
+
+    $fcStmt = $pdo->prepare(
+        "SELECT en.course_name AS course,
+                COUNT(*) AS accounts,
+                COALESCE(SUM(CASE WHEN sf.fee_status <> 'Cancelled' THEN sf.final_payable ELSE 0 END), 0) AS expected_total,
+                COALESCE(SUM(sf.total_paid - sf.total_refunded), 0) AS net_collected,
+                COALESCE(SUM(CASE WHEN sf.fee_status <> 'Cancelled' THEN sf.outstanding_balance ELSE 0 END), 0) AS outstanding_total
+         FROM crm_student_fees sf
+         INNER JOIN crm_enrolments en ON en.id = sf.enrolment_id
+         WHERE {$fSql}
+         GROUP BY en.course_name
+         ORDER BY net_collected DESC, expected_total DESC
+         LIMIT 15"
+    );
+    $fcStmt->execute($fParams);
+
+    $monthCol = (float)$pdo->query(
+        "SELECT COALESCE(SUM(amount), 0) FROM crm_payments WHERE verification_status = 'Verified' AND is_reversed = 0 AND YEAR(payment_date) = YEAR(CURDATE()) AND MONTH(payment_date) = MONTH(CURDATE())"
+    )->fetchColumn();
+
+    $totCol = (float)($fRow['total_collected'] ?? 0);
+    $totRef = (float)($fRow['total_refunded'] ?? 0);
+    $feesReport = [
+        'total_expected' => round((float)($fRow['total_expected'] ?? 0), 2),
+        'net_collected' => round(max(0.0, $totCol - $totRef), 2),
+        'total_refunded' => round($totRef, 2),
+        'total_outstanding' => round((float)($fRow['total_outstanding'] ?? 0), 2),
+        'overdue_amount' => round((float)($fRow['overdue_amount'] ?? 0), 2),
+        'month_collections' => round($monthCol, 2),
+        'course_collections' => $fcStmt->fetchAll(),
+    ];
+}
+
 Response::ok([
     'pipeline' => $pipeline,
     'priority_breakdown' => $priorityBreakdown,
@@ -329,5 +453,8 @@ Response::ok([
         'total_admissions' => (int)($admRow['total_admissions'] ?? 0),
         'total_fee_quoted' => (float)($admRow['total_fee_quoted'] ?? 0),
     ],
+    'enrolments' => $enrolmentsReport,
+    'fees' => $feesReport,
     'import_history' => $importHistory,
 ]);
+

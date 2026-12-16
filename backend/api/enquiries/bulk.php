@@ -21,6 +21,7 @@ $canViewAll = ($user['role_slug'] === 'super_admin') || in_array('enquiries.view
 
 // Duplicate detection scan (read-only)
 if ($action === 'find_duplicates') {
+    Auth::requireAnyPermission($pdo, ['enquiries.view', 'enquiries.view_assigned']);
     $scope = $canViewAll ? '1=1' : 'assigned_counsellor_id = :uid';
     $params = $canViewAll ? [] : [':uid' => (int)$user['id']];
     $stmt = $pdo->prepare(

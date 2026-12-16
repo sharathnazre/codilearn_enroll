@@ -91,7 +91,7 @@ ErrorDocument 404 default
     RewriteRule ^$ index.html [L]
 
     # Route canonical CRM React SPA paths directly to compiled index.html
-    RewriteRule ^(login|dashboard|enquiries|followups|calendar|meetings|tasks|templates|courses|counsellors|reports|settings|diagnostics)(/.*)?$ index.html [L]
+    RewriteRule ^(login|dashboard|enquiries|enrolments|fees|followups|calendar|meetings|tasks|templates|courses|counsellors|reports|settings|diagnostics)(/.*)?$ index.html [L]
 
     # Exclude other existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
     RewriteCond %{REQUEST_FILENAME} !-d

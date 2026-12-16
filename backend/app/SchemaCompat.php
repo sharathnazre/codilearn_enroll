@@ -49,11 +49,11 @@ final class SchemaCompat
         return $exists;
     }
 
-    public static function requireTable(PDO $pdo, string $table, string $featureLabel): void
+    public static function requireTable(PDO $pdo, string $table, string $featureLabel, string $migrationHint = 'v2026_12_15_0006'): void
     {
         if (!self::hasTable($pdo, $table)) {
             Response::error(
-                "{$featureLabel} requires the additive database migration (v2026_12_15_0006). Open Database Diagnostics as Super Admin and run the confirmed additive migration, or import backend/database/migrations/2026_12_15_advanced_crm_features.sql.",
+                "{$featureLabel} requires the additive database migration ({$migrationHint}). Open Database Diagnostics as Super Admin and run the confirmed additive migration.",
                 503
             );
         }

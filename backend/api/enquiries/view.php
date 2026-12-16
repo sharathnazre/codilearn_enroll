@@ -10,7 +10,7 @@ use App\Security;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
-$user = Auth::requireAuth($pdo);
+$user = Auth::requireAnyPermission($pdo, ['enquiries.view', 'enquiries.view_assigned']);
 
 $id = isset($_GET['id']) && is_numeric($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id <= 0) {
@@ -81,6 +81,18 @@ $admStmt = $pdo->prepare(
 );
 $admStmt->execute([':id' => $id]);
 $enquiry['admission'] = $admStmt->fetch() ?: null;
+
+$enquiry['enrolment'] = null;
+if (SchemaCompat::hasTable($pdo, 'crm_enrolments')) {
+    $enStmt = $pdo->prepare(
+        "SELECT id, admission_number, course_id, course_name, enrolment_status, payment_status, final_fee, admission_date
+         FROM crm_enrolments
+         WHERE enquiry_id = :id
+         LIMIT 1"
+    );
+    $enStmt->execute([':id' => $id]);
+    $enquiry['enrolment'] = $enStmt->fetch() ?: null;
+}
 
 // Duplicate detection by matching mobile or non-empty email
 $dupWhere = ['id <> :id', 'deleted_at IS NULL'];

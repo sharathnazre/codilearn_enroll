@@ -21,9 +21,11 @@ import {
   CheckCircle2,
   CheckSquare,
   ExternalLink,
+  GraduationCap,
   Plus,
   RefreshCw,
   Video,
+  Wallet,
 } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { useApp } from '../../contexts/AppContext';
@@ -35,7 +37,7 @@ import { formatDurationMinutes, isSafeHttpUrl, todayIsoDate } from '../../utils/
 const CHART_COLORS = ['#1d4ed8', '#0284c7', '#0d9488', '#d97706', '#6366f1', '#dc2626'];
 
 export const DashboardPage: React.FC = () => {
-  const { navigate, toast } = useApp();
+  const { navigate, toast, hasPermission } = useApp();
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [activePreset, setActivePreset] = useState<'today' | 'week' | 'month' | 'year' | 'all' | 'custom'>('all');
@@ -213,6 +215,26 @@ export const DashboardPage: React.FC = () => {
           <CalendarDays className="h-3.5 w-3.5 text-sky-600" />
           Calendar
         </button>
+        {hasPermission('enrolments.create') && (
+          <button
+            type="button"
+            onClick={() => navigate('/enrolments/?new=1')}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <GraduationCap className="h-3.5 w-3.5 text-emerald-600" />
+            New Enrolment
+          </button>
+        )}
+        {(hasPermission('fees.view') || hasPermission('fees.collect')) && (
+          <button
+            type="button"
+            onClick={() => navigate('/fees/')}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Wallet className="h-3.5 w-3.5 text-indigo-600" />
+            Fee Management
+          </button>
+        )}
       </div>
 
       {/* Date Range Filter Bar + Presets */}
@@ -421,6 +443,82 @@ export const DashboardPage: React.FC = () => {
           </div>
         </button>
       </div>
+
+      {/* RBAC-Scoped Enrolments & Fee Snapshot */}
+      {!loading &&
+        ((stats?.enrolments_total !== null && stats?.enrolments_total !== undefined) ||
+          (stats?.fees_outstanding !== null && stats?.fees_outstanding !== undefined)) && (
+          <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+            {stats?.enrolments_total !== null && stats?.enrolments_total !== undefined && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/enrolments/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-blue-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Total Enrolments</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                    {stats.enrolments_total}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/enrolments/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Active Students</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                    {stats.enrolments_active ?? 0}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/enrolments/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Completed Students</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-sky-600 dark:text-sky-400">
+                    {stats.enrolments_completed ?? 0}
+                  </div>
+                </button>
+              </>
+            )}
+            {stats?.fees_outstanding !== null && stats?.fees_outstanding !== undefined && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/fees/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Fees Collected (Month)</div>
+                  <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                    ₹{Number(stats.fees_collected_month || 0).toLocaleString('en-IN')}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/fees/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-amber-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Outstanding Fees</div>
+                  <div className="mt-1 font-mono-tabular text-lg font-bold text-amber-600 dark:text-amber-400">
+                    ₹{Number(stats.fees_outstanding || 0).toLocaleString('en-IN')}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/fees/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-red-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Overdue Fee Accounts</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-red-600 dark:text-red-400">
+                    {stats.fees_overdue_accounts ?? 0}
+                  </div>
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
       {/* Pipeline Status Strip */}
       <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">

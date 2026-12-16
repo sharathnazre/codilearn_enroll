@@ -41,6 +41,15 @@ const SettingsPage = lazy(() =>
 const DiagnosticsPage = lazy(() =>
   import('./pages/admin/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage }))
 );
+const EnrolmentsPage = lazy(() =>
+  import('./pages/admin/EnrolmentsPage').then((m) => ({ default: m.EnrolmentsPage }))
+);
+const StudentProfilePage = lazy(() =>
+  import('./pages/admin/StudentProfilePage').then((m) => ({ default: m.StudentProfilePage }))
+);
+const FeesPage = lazy(() =>
+  import('./pages/admin/FeesPage').then((m) => ({ default: m.FeesPage }))
+);
 
 const RouteLoadingFallback: React.FC = () => (
   <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
@@ -57,6 +66,8 @@ const RouteLoadingFallback: React.FC = () => (
 const PROTECTED_SHORT_PREFIXES = [
   '/dashboard',
   '/enquiries',
+  '/enrolments',
+  '/fees',
   '/followups',
   '/calendar',
   '/meetings',
@@ -145,9 +156,16 @@ const RouterView: React.FC = () => {
     }
 
     const detailMatch = route.match(/^\/(?:admin\/)?enquiries\/(\d+)$/);
+    const enrolmentDetailMatch = route.match(/^\/(?:admin\/)?enrolments\/(\d+)$/);
     let content: React.ReactNode = <DashboardPage />;
     if (detailMatch) {
       content = <EnquiryDetailPage enquiryId={Number(detailMatch[1])} />;
+    } else if (enrolmentDetailMatch) {
+      content = <StudentProfilePage enrolmentId={Number(enrolmentDetailMatch[1])} />;
+    } else if (route === '/admin/enrolments' || route === '/enrolments') {
+      content = <EnrolmentsPage />;
+    } else if (route === '/admin/fees' || route === '/fees') {
+      content = <FeesPage />;
     } else if (route === '/admin/enquiries' || route === '/enquiries') {
       content = <EnquiriesPage />;
     } else if (route === '/admin/followups' || route === '/followups') {

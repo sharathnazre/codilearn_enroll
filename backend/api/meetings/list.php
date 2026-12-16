@@ -12,7 +12,7 @@ use App\Validator;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
-$user = Auth::requireAuth($pdo);
+$user = Auth::requireAnyPermission($pdo, ['meetings.manage', 'calendar.manage', 'enquiries.view', 'enquiries.view_assigned']);
 
 if (!SchemaCompat::hasTable($pdo, 'crm_meetings')) {
     Response::error(

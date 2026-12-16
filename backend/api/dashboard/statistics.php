@@ -142,4 +142,75 @@ if (SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'retention_keep_active')) {
     $stats['approaching_retention_count'] = (int)$rStmt->fetchColumn();
 }
 
+// Student Enrolments summary (migration-safe & RBAC-scoped)
+$canViewEnrolAll = ($user['role_slug'] === 'super_admin') || Auth::hasPermission($user, 'enrolments.view');
+$canViewEnrolScoped = $canViewEnrolAll || Auth::hasPermission($user, 'enrolments.view_assigned');
+$stats['enrolments_total'] = null;
+$stats['enrolments_active'] = null;
+$stats['enrolments_completed'] = null;
+if ($canViewEnrolScoped && SchemaCompat::hasTable($pdo, 'crm_enrolments')) {
+    $enWhere = $canViewEnrolAll
+        ? '1=1'
+        : '(counsellor_admin_id = :euid1 OR trainer_admin_id = :euid2 OR created_by_admin_id = :euid3)';
+    $enStmt = $pdo->prepare(
+        "SELECT
+            COUNT(*) AS total_cnt,
+            SUM(CASE WHEN enrolment_status IN ('Enrolled','Active') THEN 1 ELSE 0 END) AS active_cnt,
+            SUM(CASE WHEN enrolment_status = 'Completed' THEN 1 ELSE 0 END) AS completed_cnt
+         FROM crm_enrolments
+         WHERE {$enWhere}"
+    );
+    $enStmt->execute($canViewEnrolAll ? [] : [
+        ':euid1' => (int)$user['id'],
+        ':euid2' => (int)$user['id'],
+        ':euid3' => (int)$user['id'],
+    ]);
+    $enRow = $enStmt->fetch() ?: [];
+    $stats['enrolments_total'] = (int)($enRow['total_cnt'] ?? 0);
+    $stats['enrolments_active'] = (int)($enRow['active_cnt'] ?? 0);
+    $stats['enrolments_completed'] = (int)($enRow['completed_cnt'] ?? 0);
+}
+
+// Student Fee metrics (strictly gated by fees.view)
+$canViewFees = ($user['role_slug'] === 'super_admin') || Auth::hasPermission($user, 'fees.view');
+$stats['fees_collected_month'] = null;
+$stats['fees_outstanding'] = null;
+$stats['fees_overdue_accounts'] = null;
+if ($canViewFees && SchemaCompat::hasTable($pdo, 'crm_student_fees') && SchemaCompat::hasTable($pdo, 'crm_payments')) {
+    $feeScopeWhere = ($canViewEnrolAll || Auth::hasPermission($user, 'fees.reports'))
+        ? '1=1'
+        : '(en.counsellor_admin_id = :fuid1 OR en.created_by_admin_id = :fuid2)';
+    $feeScopeParams = ($canViewEnrolAll || Auth::hasPermission($user, 'fees.reports'))
+        ? []
+        : [':fuid1' => (int)$user['id'], ':fuid2' => (int)$user['id']];
+
+    $fStmt = $pdo->prepare(
+        "SELECT
+            COALESCE(SUM(CASE WHEN sf.fee_status <> 'Cancelled' THEN sf.outstanding_balance ELSE 0 END), 0) AS outstanding_total,
+            SUM(CASE WHEN sf.fee_status = 'Overdue' THEN 1 ELSE 0 END) AS overdue_cnt
+         FROM crm_student_fees sf
+         INNER JOIN crm_enrolments en ON en.id = sf.enrolment_id
+         WHERE {$feeScopeWhere}"
+    );
+    $fStmt->execute($feeScopeParams);
+    $fRow = $fStmt->fetch() ?: [];
+
+    $pStmt = $pdo->prepare(
+        "SELECT COALESCE(SUM(p.amount), 0)
+         FROM crm_payments p
+         INNER JOIN crm_enrolments en ON en.id = p.enrolment_id
+         WHERE p.verification_status = 'Verified'
+           AND p.is_reversed = 0
+           AND YEAR(p.payment_date) = YEAR(CURDATE())
+           AND MONTH(p.payment_date) = MONTH(CURDATE())
+           AND {$feeScopeWhere}"
+    );
+    $pStmt->execute($feeScopeParams);
+
+    $stats['fees_collected_month'] = round((float)$pStmt->fetchColumn(), 2);
+    $stats['fees_outstanding'] = round((float)($fRow['outstanding_total'] ?? 0), 2);
+    $stats['fees_overdue_accounts'] = (int)($fRow['overdue_cnt'] ?? 0);
+}
+
 Response::ok($stats);
+

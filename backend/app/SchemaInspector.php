@@ -60,6 +60,19 @@ final class SchemaInspector
         'crm_attachments',
     ];
 
+    public const ENROLMENT_FEE_TABLES = [
+        'crm_user_permissions',
+        'crm_audit_logs',
+        'crm_enrolments',
+        'crm_enrolment_documents',
+        'crm_fee_structures',
+        'crm_student_fees',
+        'crm_fee_installments',
+        'crm_payments',
+        'crm_fee_adjustments',
+        'crm_refunds',
+    ];
+
     public const RUNTIME_PRIVILEGES = [
         'SELECT',
         'INSERT',
@@ -222,6 +235,75 @@ final class SchemaInspector
                 ['name' => 'title', 'expected_type' => 'varchar(180)'],
                 ['name' => 'file_type', 'expected_type' => "enum('image','pdf','video','document','link')"],
             ],
+            'crm_user_permissions' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'admin_id', 'expected_type' => 'int unsigned FK'],
+                ['name' => 'permission_id', 'expected_type' => 'int unsigned FK'],
+                ['name' => 'effect', 'expected_type' => "enum('allow','deny')"],
+            ],
+            'crm_audit_logs' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'module', 'expected_type' => 'varchar(64)'],
+                ['name' => 'action', 'expected_type' => 'varchar(100)'],
+                ['name' => 'created_at', 'expected_type' => 'datetime'],
+            ],
+            'crm_enrolments' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'admission_number', 'expected_type' => 'varchar(64) UNIQUE'],
+                ['name' => 'full_name', 'expected_type' => 'varchar(150)'],
+                ['name' => 'mobile_number', 'expected_type' => 'varchar(20)'],
+                ['name' => 'course_name', 'expected_type' => 'varchar(160)'],
+                ['name' => 'admission_date', 'expected_type' => 'date'],
+                ['name' => 'enrolment_status', 'expected_type' => 'enum(...)'],
+                ['name' => 'payment_status', 'expected_type' => 'enum(...)'],
+            ],
+            'crm_enrolment_documents' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'enrolment_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'document_type', 'expected_type' => 'enum(...)'],
+                ['name' => 'stored_path', 'expected_type' => 'varchar(500)'],
+            ],
+            'crm_fee_structures' => [
+                ['name' => 'id', 'expected_type' => 'int unsigned PK'],
+                ['name' => 'course_id', 'expected_type' => 'int unsigned UNIQUE FK'],
+                ['name' => 'standard_fee', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'tax_percent', 'expected_type' => 'decimal(5,2)'],
+            ],
+            'crm_student_fees' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'enrolment_id', 'expected_type' => 'bigint unsigned UNIQUE FK'],
+                ['name' => 'final_payable', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'total_paid', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'outstanding_balance', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'fee_status', 'expected_type' => 'enum(...)'],
+            ],
+            'crm_fee_installments' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'student_fee_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'amount_due', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'due_date', 'expected_type' => 'date'],
+                ['name' => 'status', 'expected_type' => 'enum(...)'],
+            ],
+            'crm_payments' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'student_fee_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'receipt_number', 'expected_type' => 'varchar(64) UNIQUE'],
+                ['name' => 'amount', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'payment_date', 'expected_type' => 'date'],
+                ['name' => 'verification_status', 'expected_type' => 'enum(...)'],
+            ],
+            'crm_fee_adjustments' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'student_fee_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'calculated_amount', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'status', 'expected_type' => "enum('Pending','Approved','Rejected')"],
+            ],
+            'crm_refunds' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'student_fee_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'amount', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'status', 'expected_type' => "enum('Requested','Approved','Processed','Rejected')"],
+            ],
         ];
     }
 
@@ -248,6 +330,9 @@ final class SchemaInspector
             ['table' => 'crm_tasks', 'name' => 'idx_crm_task_schedule', 'columns' => ['status', 'due_date', 'due_time'], 'sql' => 'ALTER TABLE `crm_tasks` ADD INDEX `idx_crm_task_schedule` (`status`, `due_date`, `due_time`);'],
             ['table' => 'crm_communication_logs', 'name' => 'idx_crm_comm_enquiry', 'columns' => ['enquiry_id', 'created_at'], 'sql' => 'ALTER TABLE `crm_communication_logs` ADD INDEX `idx_crm_comm_enquiry` (`enquiry_id`, `created_at`);'],
             ['table' => 'crm_attachments', 'name' => 'idx_crm_att_course', 'columns' => ['course_id', 'sort_order'], 'sql' => 'ALTER TABLE `crm_attachments` ADD INDEX `idx_crm_att_course` (`course_id`, `sort_order`);'],
+            ['table' => 'crm_enrolments', 'name' => 'idx_crm_enrol_status', 'columns' => ['enrolment_status'], 'sql' => 'ALTER TABLE `crm_enrolments` ADD INDEX `idx_crm_enrol_status` (`enrolment_status`);'],
+            ['table' => 'crm_payments', 'name' => 'idx_crm_pay_sf', 'columns' => ['student_fee_id'], 'sql' => 'ALTER TABLE `crm_payments` ADD INDEX `idx_crm_pay_sf` (`student_fee_id`);'],
+            ['table' => 'crm_audit_logs', 'name' => 'idx_crm_audit_module_rec', 'columns' => ['module', 'record_id'], 'sql' => 'ALTER TABLE `crm_audit_logs` ADD INDEX `idx_crm_audit_module_rec` (`module`, `record_id`);'],
         ];
     }
 
@@ -268,12 +353,17 @@ final class SchemaInspector
             ['table' => 'crm_tasks', 'column' => 'enquiry_id', 'ref_table' => 'crm_enquiries', 'ref_column' => 'id'],
             ['table' => 'crm_communication_logs', 'column' => 'enquiry_id', 'ref_table' => 'crm_enquiries', 'ref_column' => 'id'],
             ['table' => 'crm_attachments', 'column' => 'course_id', 'ref_table' => 'crm_courses', 'ref_column' => 'id'],
+            ['table' => 'crm_enrolment_documents', 'column' => 'enrolment_id', 'ref_table' => 'crm_enrolments', 'ref_column' => 'id'],
+            ['table' => 'crm_fee_structures', 'column' => 'course_id', 'ref_table' => 'crm_courses', 'ref_column' => 'id'],
+            ['table' => 'crm_student_fees', 'column' => 'enrolment_id', 'ref_table' => 'crm_enrolments', 'ref_column' => 'id'],
+            ['table' => 'crm_fee_installments', 'column' => 'student_fee_id', 'ref_table' => 'crm_student_fees', 'ref_column' => 'id'],
+            ['table' => 'crm_payments', 'column' => 'student_fee_id', 'ref_table' => 'crm_student_fees', 'ref_column' => 'id'],
         ];
     }
 
     public static function getAllRequiredTables(): array
     {
-        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES));
+        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES));
     }
 
     /**
@@ -1126,6 +1216,29 @@ final class SchemaInspector
             }
         }
 
+        $missingEnrolmentFeeTables = [];
+        foreach (self::ENROLMENT_FEE_TABLES as $tbl) {
+            $exists = isset($tableLookup[$tbl]);
+            $tableInventory[] = [
+                'table' => $tbl,
+                'group' => 'enrolment_fees',
+                'exists' => $exists,
+                'engine' => $exists ? $tableMeta[$tbl]['engine'] : null,
+                'column_count' => isset($columnsByTable[$tbl]) ? count($columnsByTable[$tbl]) : 0,
+                'index_count' => isset($indexesByTable[$tbl]) ? count($indexesByTable[$tbl]) : 0,
+            ];
+            if (!$exists) {
+                $missingEnrolmentFeeTables[] = $tbl;
+                $tableIssues[] = [
+                    'table' => $tbl,
+                    'missing' => "Table `{$tbl}`",
+                    'expected' => 'InnoDB utf8mb4 enrolment/fee/RBAC CRM table (v2026_12_16_0008)',
+                    'actual' => 'Table does not exist in database',
+                    'recommended_action' => 'Run additive migration v2026_12_16_0008 (CREATE TABLE IF NOT EXISTS).',
+                ];
+            }
+        }
+
         $extraTables = array_values(array_diff($existingTables, $allRequiredTables));
 
         // Validate Columns (honoring aliases so equivalent names are never falsely flagged)
@@ -1254,9 +1367,10 @@ final class SchemaInspector
             'existing_tables' => $existingTables,
             'extra_tables' => $extraTables,
             'table_inventory' => $tableInventory,
-            'missing_tables' => array_merge($missingCoreTables, $missingAdvancedTables),
+            'missing_tables' => array_merge($missingCoreTables, $missingAdvancedTables, $missingEnrolmentFeeTables),
             'missing_core_tables' => $missingCoreTables,
             'missing_advanced_tables' => $missingAdvancedTables,
+            'missing_enrolment_fee_tables' => $missingEnrolmentFeeTables,
             'missing_columns' => $missingColumns,
             'missing_indexes' => $missingIndexes,
             'missing_foreign_keys' => $missingForeignKeys,
@@ -1265,7 +1379,7 @@ final class SchemaInspector
             'column_issues' => $columnIssues,
             'index_issues' => $indexIssues,
             'fk_issues' => $fkIssues,
-            'tables_pass' => empty($missingCoreTables) && empty($missingAdvancedTables),
+            'tables_pass' => empty($missingCoreTables) && empty($missingAdvancedTables) && empty($missingEnrolmentFeeTables),
             'columns_pass' => empty($missingColumns),
             'indexes_pass' => empty($missingIndexes),
             'foreign_keys_pass' => empty($missingForeignKeys),
@@ -1290,6 +1404,7 @@ final class SchemaInspector
             '2026_01_01_0005_default_settings' => 'Seed default settings, menu, footer, and theme if empty',
             '2026_12_15_0006_advanced_crm_features' => 'Add 7 advanced CRM tables and additive columns on enquiries, courses, and follow-ups',
             '2026_12_15_0007_schema_indexes_and_validation' => 'Create missing performance indexes on enquiries, follow-ups, meetings, sessions, tasks, communications, and attachments',
+            '2026_12_16_0008_enrolment_fees_rbac' => 'Add student enrolment, fee structures, installments, payments, discounts/refunds, per-user RBAC overrides, and audit logs',
         ];
 
         $pendingVersions = [];
@@ -1305,6 +1420,9 @@ final class SchemaInspector
         }
         foreach ($schema['missing_advanced_tables'] as $tbl) {
             $sqlPreview[] = "-- Create missing advanced table `{$tbl}` from backend/database/migrations/2026_12_15_advanced_crm_features.sql (CREATE TABLE IF NOT EXISTS)";
+        }
+        foreach ($schema['missing_enrolment_fee_tables'] as $tbl) {
+            $sqlPreview[] = "-- Create missing enrolment/fee/RBAC table `{$tbl}` from backend/database/migrations/2026_12_16_enrolment_fees_rbac.sql (CREATE TABLE IF NOT EXISTS)";
         }
         foreach ($schema['column_issues'] as $ci) {
             if (str_starts_with((string)$ci['recommended_action'], 'ALTER TABLE')) {

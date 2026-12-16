@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Mail, Plus, Save, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, Mail, Plus, Save, Shield, Trash2, Upload, X } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { DEFAULT_THEME, useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
@@ -81,6 +81,16 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
   const [users, setUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [permissions, setPermissions] = useState<any[]>([]);
+  const [userOverrides, setUserOverrides] = useState<Array<{ admin_id: number; permission_id: number; effect: 'allow' | 'deny'; slug: string }>>([]);
+  const [overrideUser, setOverrideUser] = useState<any | null>(null);
+  const [overrideDraft, setOverrideDraft] = useState<Record<number, 'inherit' | 'allow' | 'deny'>>({});
+  const [savingOverrides, setSavingOverrides] = useState(false);
+  const [createRoleOpen, setCreateRoleOpen] = useState(false);
+  const [newRoleForm, setNewRoleForm] = useState<{ name: string; description: string; permission_ids: number[] }>({
+    name: '',
+    description: '',
+    permission_ids: [],
+  });
   const [userForm, setUserForm] = useState({
     id: 0,
     full_name: '',
@@ -132,6 +142,7 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
           setUsers(uRes.data.users || []);
           setRoles(rRes.data.roles || []);
           setPermissions(rRes.data.permissions || []);
+          setUserOverrides(rRes.data.user_overrides || []);
         })
         .catch(() => null);
     }
@@ -269,6 +280,63 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
       toast('success', 'Role Permissions Updated');
     } catch (err) {
       toast('error', 'Permission Update Failed', err instanceof Error ? err.message : 'Error');
+    }
+  };
+
+  const handleCreateCustomRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRoleForm.name.trim()) return;
+    setSaving(true);
+    try {
+      await api.createCustomRole({
+        name: newRoleForm.name.trim(),
+        description: newRoleForm.description.trim(),
+        permission_ids: newRoleForm.permission_ids,
+      });
+      toast('success', 'Custom Role Created', `${newRoleForm.name.trim()} is now available for assignment.`);
+      setNewRoleForm({ name: '', description: '', permission_ids: [] });
+      setCreateRoleOpen(false);
+      const rRes = await api.getRolesMatrix();
+      setRoles(rRes.data.roles || []);
+      setPermissions(rRes.data.permissions || []);
+      setUserOverrides(rRes.data.user_overrides || []);
+    } catch (err) {
+      toast('error', 'Role Creation Failed', err instanceof Error ? err.message : 'Unable to create custom role');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openUserOverridesModal = (u: any) => {
+    const draft: Record<number, 'inherit' | 'allow' | 'deny'> = {};
+    userOverrides
+      .filter((o) => Number(o.admin_id) === Number(u.id))
+      .forEach((o) => {
+        draft[Number(o.permission_id)] = o.effect;
+      });
+    setOverrideDraft(draft);
+    setOverrideUser(u);
+  };
+
+  const handleSaveUserOverrides = async () => {
+    if (!overrideUser) return;
+    setSavingOverrides(true);
+    try {
+      const overrides: Array<{ permission_id: number; effect: 'allow' | 'deny' }> = Object.entries(overrideDraft)
+        .filter(([, mode]) => mode === 'allow' || mode === 'deny')
+        .map(([permId, mode]) => ({
+          permission_id: Number(permId),
+          effect: mode as 'allow' | 'deny',
+        }));
+      await api.saveUserPermissions(Number(overrideUser.id), overrides);
+      toast('success', 'User Permissions Updated', `Saved per-user access rules for ${overrideUser.full_name}.`);
+      const rRes = await api.getRolesMatrix();
+      setUserOverrides(rRes.data.user_overrides || []);
+      setOverrideUser(null);
+    } catch (err) {
+      toast('error', 'Save Failed', err instanceof Error ? err.message : 'Unable to update user overrides');
+    } finally {
+      setSavingOverrides(false);
     }
   };
 
@@ -1011,9 +1079,31 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
               {activeTab === 'users' && (
                 <div className="space-y-6">
                   <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white mb-4">
-                      {userForm.id > 0 ? 'Edit Administrator / Counsellor' : 'Create Administrator / Counsellor'}
-                    </h2>
+                    <div className="mb-4 flex items-center justify-between gap-2">
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        {userForm.id > 0 ? 'Edit Staff / User Account' : 'Create Staff / User Account'}
+                      </h2>
+                      {userForm.id > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUserForm({
+                              id: 0,
+                              full_name: '',
+                              username: '',
+                              email: '',
+                              phone: '',
+                              role_id: roles[1]?.id || 2,
+                              password: '',
+                              is_active: true,
+                            })
+                          }
+                          className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                        >
+                          Cancel Edit
+                        </button>
+                      )}
+                    </div>
                     <form onSubmit={handleSaveUser} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <input required placeholder="Full Name *" value={userForm.full_name} onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
                       <input required placeholder="Username *" value={userForm.username} onChange={(e) => setUserForm({ ...userForm, username: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
@@ -1022,9 +1112,21 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
                         {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                       </select>
                       <input type="password" placeholder={userForm.id > 0 ? 'New Password (optional)' : 'Password (min 8 chars) *'} required={userForm.id === 0} minLength={8} value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
-                      <button type="submit" disabled={saving} className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
-                        {userForm.id > 0 ? 'Update User' : 'Create User'}
-                      </button>
+                      <div className="flex items-center gap-3">
+                        {userForm.id > 0 && (
+                          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={userForm.is_active}
+                              onChange={(e) => setUserForm({ ...userForm, is_active: e.target.checked })}
+                            />
+                            Active
+                          </label>
+                        )}
+                        <button type="submit" disabled={saving} className="flex-1 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white">
+                          {userForm.id > 0 ? 'Update User' : 'Create User'}
+                        </button>
+                      </div>
                     </form>
 
                     <div className="mt-6 overflow-x-auto">
@@ -1039,73 +1141,277 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {users.map((u) => (
-                            <tr key={u.id}>
-                              <td className="py-2.5 font-medium text-slate-900 dark:text-white">{u.full_name}</td>
-                              <td className="py-2.5">{u.username} · {u.email}</td>
-                              <td className="py-2.5">{u.role_name}</td>
-                              <td className="py-2.5">{u.is_active ? 'Active' : 'Inactive'}</td>
-                              <td className="py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setUserForm({
-                                      id: u.id,
-                                      full_name: u.full_name,
-                                      username: u.username,
-                                      email: u.email,
-                                      phone: u.phone || '',
-                                      role_id: u.role_id,
-                                      password: '',
-                                      is_active: Boolean(u.is_active),
-                                    })
-                                  }
-                                  className="text-[var(--crm-primary)] hover:underline"
-                                >
-                                  Edit
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {users.map((u) => {
+                            const overrideCount = userOverrides.filter((o) => Number(o.admin_id) === Number(u.id)).length;
+                            return (
+                              <tr key={u.id}>
+                                <td className="py-2.5 font-medium text-slate-900 dark:text-white">{u.full_name}</td>
+                                <td className="py-2.5">{u.username} · {u.email}</td>
+                                <td className="py-2.5">{u.role_name}</td>
+                                <td className="py-2.5">
+                                  <span className={u.is_active ? 'text-emerald-600 font-semibold' : 'text-slate-400'}>
+                                    {u.is_active ? 'Active' : 'Inactive'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 text-right space-x-3">
+                                  {u.role_slug !== 'super_admin' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openUserOverridesModal(u)}
+                                      className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline dark:text-amber-400"
+                                    >
+                                      <Shield className="h-3 w-3" />
+                                      Permissions{overrideCount > 0 ? ` (${overrideCount})` : ''}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setUserForm({
+                                        id: u.id,
+                                        full_name: u.full_name,
+                                        username: u.username,
+                                        email: u.email,
+                                        phone: u.phone || '',
+                                        role_id: u.role_id,
+                                        password: '',
+                                        is_active: Boolean(u.is_active),
+                                      })
+                                    }
+                                    className="text-[var(--crm-primary)] hover:underline font-medium"
+                                  >
+                                    Edit
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
                   </div>
 
-                  {/* Role Permission Matrix */}
+                  {/* Role Permission Matrix + Create Custom Role */}
                   <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Role-Based Permission Matrix</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">Role-Based Permission Matrix</h3>
+                        <p className="text-xs text-slate-500">
+                          Configure module, action, and financial access per role. Use per-user Permissions above to override individual accounts.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCreateRoleOpen((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {createRoleOpen ? 'Close Role Builder' : 'Create Custom Role'}
+                      </button>
+                    </div>
+
+                    {createRoleOpen && (
+                      <form
+                        onSubmit={handleCreateCustomRole}
+                        className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 dark:border-slate-800 dark:bg-slate-950/60"
+                      >
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-xs font-medium mb-1">Role Name *</label>
+                            <input
+                              required
+                              value={newRoleForm.name}
+                              onChange={(e) => setNewRoleForm({ ...newRoleForm, name: e.target.value })}
+                              placeholder="e.g., Senior Counsellor / Coordinator"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium mb-1">Description</label>
+                            <input
+                              value={newRoleForm.description}
+                              onChange={(e) => setNewRoleForm({ ...newRoleForm, description: e.target.value })}
+                              placeholder="Short summary of responsibilities"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-xs font-medium mb-2">Initial Permissions</div>
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+                            {permissions.map((p) => {
+                              const selected = newRoleForm.permission_ids.includes(p.id);
+                              return (
+                                <label key={p.id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={selected}
+                                    onChange={() =>
+                                      setNewRoleForm((prev) => ({
+                                        ...prev,
+                                        permission_ids: selected
+                                          ? prev.permission_ids.filter((id) => id !== p.id)
+                                          : [...prev.permission_ids, p.id],
+                                      }))
+                                    }
+                                  />
+                                  <span className="truncate">{p.name}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCreateRoleOpen(false)}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={saving}
+                            className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            Save Custom Role
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                            <th className="py-2">Permission</th>
-                            {roles.map((r) => <th key={r.id} className="py-2 text-center">{r.name}</th>)}
+                            <th className="py-2 pr-3">Permission</th>
+                            {roles.map((r) => (
+                              <th key={r.id} className="py-2 px-2 text-center whitespace-nowrap">
+                                {r.name}
+                              </th>
+                            ))}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {permissions.map((p) => (
-                            <tr key={p.id}>
-                              <td className="py-2">{p.name}</td>
-                              {roles.map((r) => {
-                                const checked = r.slug === 'super_admin' || (r.permission_ids || []).includes(p.id);
-                                return (
-                                  <td key={r.id} className="py-2 text-center">
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      disabled={r.slug === 'super_admin'}
-                                      onChange={() => handleToggleRolePerm(r.id, p.id, r.permission_ids || [])}
-                                    />
+                          {permissions.map((p, idx) => {
+                            const prevMod = idx > 0 ? permissions[idx - 1]?.module : null;
+                            const showGroupHeader = p.module && p.module !== prevMod;
+                            return (
+                              <React.Fragment key={p.id}>
+                                {showGroupHeader && (
+                                  <tr className="bg-slate-50 dark:bg-slate-800/50">
+                                    <td
+                                      colSpan={roles.length + 1}
+                                      className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                                    >
+                                      {String(p.module).replace('_', ' ')}
+                                    </td>
+                                  </tr>
+                                )}
+                                <tr>
+                                  <td className="py-2 pr-3">
+                                    <div className="font-medium text-slate-800 dark:text-slate-200">{p.name}</div>
+                                    <div className="font-mono-tabular text-[10px] text-slate-400">{p.slug || p.permission_key}</div>
                                   </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
+                                  {roles.map((r) => {
+                                    const checked = r.slug === 'super_admin' || (r.permission_ids || []).includes(p.id);
+                                    return (
+                                      <td key={r.id} className="py-2 px-2 text-center">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          disabled={r.slug === 'super_admin'}
+                                          onChange={() => handleToggleRolePerm(r.id, p.id, r.permission_ids || [])}
+                                        />
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              </React.Fragment>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
                   </div>
+
+                  {/* Per-User Permission Overrides Modal */}
+                  {overrideUser && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+                      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+                        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                              Per-User Permission Overrides · {overrideUser.full_name}
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              Base Role: {overrideUser.role_name}. Override specific permissions to Allow or Deny regardless of role defaults.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setOverrideUser(null)}
+                            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto px-5 py-3">
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {permissions.map((p) => {
+                              const roleObj = roles.find((r) => Number(r.id) === Number(overrideUser.role_id));
+                              const roleGrants = (roleObj?.permission_ids || []).includes(p.id);
+                              const mode = overrideDraft[p.id] || 'inherit';
+                              return (
+                                <div key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                                  <div>
+                                    <div className="font-medium text-slate-900 dark:text-white">{p.name}</div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {p.slug || p.permission_key} · Role default:{' '}
+                                      <span className={roleGrants ? 'text-emerald-600 font-semibold' : 'text-slate-400'}>
+                                        {roleGrants ? 'Allowed' : 'Denied'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <select
+                                    value={mode}
+                                    onChange={(e) =>
+                                      setOverrideDraft((prev) => ({
+                                        ...prev,
+                                        [p.id]: e.target.value as 'inherit' | 'allow' | 'deny',
+                                      }))
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                                  >
+                                    <option value="inherit">Inherit ({roleGrants ? 'Allow' : 'Deny'})</option>
+                                    <option value="allow">Force Allow</option>
+                                    <option value="deny">Force Deny</option>
+                                  </select>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setOverrideUser(null)}
+                            className="rounded-lg border border-slate-300 px-4 py-1.5 text-xs dark:border-slate-700"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingOverrides}
+                            onClick={handleSaveUserOverrides}
+                            className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            {savingOverrides ? 'Saving...' : 'Save User Overrides'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

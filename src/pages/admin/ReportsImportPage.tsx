@@ -343,6 +343,106 @@ export const ReportsImportPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Enrolments & Financial Collection Analytics (RBAC-Scoped) */}
+              {(analytics.enrolments || analytics.fees) && (
+                <div className="space-y-4">
+                  {analytics.enrolments && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">Student Enrolments Breakdown</h3>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Total Enrolments</div>
+                          <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{analytics.enrolments.total}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Active Students</div>
+                          <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{analytics.enrolments.active}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Completed</div>
+                          <div className="mt-1 font-mono-tabular text-lg font-bold text-sky-600">{analytics.enrolments.completed}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Cancelled / Dropped</div>
+                          <div className="mt-1 font-mono-tabular text-lg font-bold text-red-600">{analytics.enrolments.cancelled}</div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {analytics.fees && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Fee Collections &amp; Outstanding Summary</h3>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Net Expected</div>
+                          <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
+                            ₹{Number(analytics.fees.total_expected || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Net Collected</div>
+                          <div className="mt-1 font-mono-tabular text-base font-bold text-emerald-600">
+                            ₹{Number(analytics.fees.net_collected || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Collected This Month</div>
+                          <div className="mt-1 font-mono-tabular text-base font-bold text-blue-600">
+                            ₹{Number(analytics.fees.month_collections || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Total Outstanding</div>
+                          <div className="mt-1 font-mono-tabular text-base font-bold text-amber-600">
+                            ₹{Number(analytics.fees.total_outstanding || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Overdue Amount</div>
+                          <div className="mt-1 font-mono-tabular text-base font-bold text-red-600">
+                            ₹{Number(analytics.fees.overdue_amount || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                          <div className="text-slate-500">Total Refunded</div>
+                          <div className="mt-1 font-mono-tabular text-base font-bold text-slate-600 dark:text-slate-300">
+                            ₹{Number(analytics.fees.total_refunded || 0).toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                      </div>
+
+                      {analytics.fees.course_collections && analytics.fees.course_collections.length > 0 && (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                                <th className="py-2 font-medium">Course</th>
+                                <th className="py-2 text-right font-medium">Accounts</th>
+                                <th className="py-2 text-right font-medium">Expected</th>
+                                <th className="py-2 text-right font-medium">Collected</th>
+                                <th className="py-2 text-right font-medium">Balance</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {analytics.fees.course_collections.map((fc) => (
+                                <tr key={fc.course}>
+                                  <td className="py-2 font-medium text-slate-900 dark:text-white">{fc.course}</td>
+                                  <td className="py-2 text-right font-mono-tabular">{fc.accounts}</td>
+                                  <td className="py-2 text-right font-mono-tabular">₹{Number(fc.expected_total || 0).toLocaleString('en-IN')}</td>
+                                  <td className="py-2 text-right font-mono-tabular text-emerald-600">₹{Number(fc.net_collected || 0).toLocaleString('en-IN')}</td>
+                                  <td className="py-2 text-right font-mono-tabular text-amber-600">₹{Number(fc.outstanding_total || 0).toLocaleString('en-IN')}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Charts Row */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                 <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
@@ -604,6 +704,24 @@ export const ReportsImportPage: React.FC = () => {
                       <Download className="h-4 w-4 text-[var(--crm-primary)] shrink-0" />
                     </a>
                   ))}
+                  {(hasPermission('enrolments.view') || hasPermission('enrolments.view_assigned')) && (
+                    <a
+                      href={api.buildEnrolmentsCsvUrl({ date_from: dateFrom || undefined, date_to: dateTo || undefined })}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <span>Student Enrolments CSV</span>
+                      <Download className="h-4 w-4 text-emerald-600 shrink-0" />
+                    </a>
+                  )}
+                  {(hasPermission('fees.reports') || hasPermission('fees.view')) && (
+                    <a
+                      href={api.buildFeesCsvUrl({ date_from: dateFrom || undefined, date_to: dateTo || undefined })}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <span>Student Fees &amp; Balances CSV</span>
+                      <Download className="h-4 w-4 text-indigo-600 shrink-0" />
+                    </a>
+                  )}
                 </div>
               </div>
             </>

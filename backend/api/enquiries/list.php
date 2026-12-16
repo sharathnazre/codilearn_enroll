@@ -11,9 +11,9 @@ use App\Validator;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
-$user = Auth::requireAuth($pdo);
+$user = Auth::requireAnyPermission($pdo, ['enquiries.view', 'enquiries.view_assigned']);
 
-$canViewAll = ($user['role_slug'] === 'super_admin') || in_array('enquiries.view', $user['permissions'], true);
+$canViewAll = Auth::hasPermission($user, 'enquiries.view');
 
 $page = Validator::clampInt($_GET['page'] ?? 1, 1, 10000, 1);
 $perPage = Validator::clampInt($_GET['per_page'] ?? 20, 5, 100, 20);

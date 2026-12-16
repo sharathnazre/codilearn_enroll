@@ -10,6 +10,7 @@ import {
   Save,
   Trash2,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
@@ -37,7 +38,7 @@ function parseExtraLinks(raw?: string | null): ExtraLinkItem[] {
 }
 
 export const CoursesPage: React.FC = () => {
-  const { hasPermission, toast, refreshPublicBundle } = useApp();
+  const { hasPermission, toast, refreshPublicBundle, navigate } = useApp();
   const [tab, setTab] = useState<'courses' | 'categories' | 'statuses'>('courses');
   const [courses, setCourses] = useState<Course[]>([]);
   const [categories, setCategories] = useState<CourseCategory[]>([]);
@@ -348,21 +349,33 @@ export const CoursesPage: React.FC = () => {
 
   return (
     <AdminLayout title="Courses, Curriculum, Attachments & Statuses" breadcrumb="Catalog">
-      <div className="mb-5 flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
-        {(['courses', 'categories', 'statuses'] as const).map((t) => (
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
+          {(['courses', 'categories', 'statuses'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
+                tab === t
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+              }`}
+            >
+              {t === 'statuses' ? 'Enquiry Statuses' : t}
+            </button>
+          ))}
+        </div>
+        {(hasPermission('fees.configure') || hasPermission('fees.view')) && (
           <button
-            key={t}
             type="button"
-            onClick={() => setTab(t)}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
-              tab === t
-                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
-            }`}
+            onClick={() => navigate('/fees/')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
           >
-            {t === 'statuses' ? 'Enquiry Statuses' : t}
+            <Wallet className="h-3.5 w-3.5 text-indigo-600" />
+            Configure Fee Structures →
           </button>
-        ))}
+        )}
       </div>
 
       {error && (

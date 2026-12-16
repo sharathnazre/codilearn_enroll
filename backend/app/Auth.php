@@ -34,7 +34,7 @@ final class Auth
             return null;
         }
 
-        $user['permissions'] = self::getRolePermissions($pdo, (int)$user['role_id']);
+        $user['permissions'] = self::getUserEffectivePermissions($pdo, (int)$user['id'], (int)$user['role_id'], (string)$user['role_slug']);
         return $user;
     }
 
@@ -48,6 +48,52 @@ final class Auth
         );
         $stmt->execute([':role_id' => $roleId]);
         return array_column($stmt->fetchAll(), 'slug');
+    }
+
+    public static function getUserEffectivePermissions(PDO $pdo, int $adminId, int $roleId, string $roleSlug = ''): array
+    {
+        if ($roleSlug === 'super_admin') {
+            $all = $pdo->query("SELECT slug FROM crm_permissions ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN);
+            return array_values(array_unique(array_map('strval', $all ?: [])));
+        }
+
+        $effective = [];
+        foreach (self::getRolePermissions($pdo, $roleId) as $slug) {
+            $effective[(string)$slug] = true;
+        }
+
+        if (SchemaCompat::hasTable($pdo, 'crm_user_permissions')) {
+            $ovStmt = $pdo->prepare(
+                "SELECT p.slug, up.effect
+                 FROM crm_user_permissions up
+                 INNER JOIN crm_permissions p ON p.id = up.permission_id
+                 WHERE up.admin_id = :aid"
+            );
+            $ovStmt->execute([':aid' => $adminId]);
+            foreach ($ovStmt->fetchAll() as $ov) {
+                $slug = (string)$ov['slug'];
+                if ($ov['effect'] === 'allow') {
+                    $effective[$slug] = true;
+                } elseif ($ov['effect'] === 'deny') {
+                    unset($effective[$slug]);
+                }
+            }
+        }
+
+        return array_keys($effective);
+    }
+
+    public static function hasPermission(array $user, string $permission): bool
+    {
+        if (($user['role_slug'] ?? '') === 'super_admin') {
+            return true;
+        }
+        return in_array($permission, $user['permissions'] ?? [], true);
+    }
+
+    public static function isReadOnlyRole(array $user): bool
+    {
+        return ($user['role_slug'] ?? '') === 'management_readonly';
     }
 
     public static function requireAuth(PDO $pdo): array
@@ -70,13 +116,21 @@ final class Auth
     public static function requirePermission(PDO $pdo, string $permission): array
     {
         $user = self::requireAuth($pdo);
-        if ($user['role_slug'] === 'super_admin') {
-            return $user;
-        }
-        if (!in_array($permission, $user['permissions'], true)) {
+        if (!self::hasPermission($user, $permission)) {
             Response::error('You do not have permission to perform this action.', 403);
         }
         return $user;
+    }
+
+    public static function requireAnyPermission(PDO $pdo, array $permissions): array
+    {
+        $user = self::requireAuth($pdo);
+        foreach ($permissions as $perm) {
+            if (self::hasPermission($user, (string)$perm)) {
+                return $user;
+            }
+        }
+        Response::error('You do not have permission to access this resource.', 403);
     }
 
     public static function requireRole(PDO $pdo, array $roles): array
@@ -130,7 +184,7 @@ final class Auth
         self::logActivity($pdo, null, (int)$admin['id'], 'admin_login', 'Administrator signed in');
 
         unset($admin['password_hash']);
-        $admin['permissions'] = self::getRolePermissions($pdo, (int)$admin['role_id']);
+        $admin['permissions'] = self::getUserEffectivePermissions($pdo, (int)$admin['id'], (int)$admin['role_id'], (string)$admin['role_slug']);
         return $admin;
     }
 
@@ -188,6 +242,44 @@ final class Auth
             ]);
         } catch (\Throwable $e) {
             Response::log('ACTIVITY_LOG_ERROR: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Append-only audit log for sensitive RBAC, Student Enrolment, Fee, Discount, and Refund actions.
+     */
+    public static function auditLog(
+        PDO $pdo,
+        ?int $userId,
+        string $module,
+        string $action,
+        ?int $recordId = null,
+        mixed $previousValue = null,
+        mixed $newValue = null,
+        ?string $reason = null
+    ): void {
+        try {
+            if (!SchemaCompat::hasTable($pdo, 'crm_audit_logs')) {
+                return;
+            }
+            $prevJson = $previousValue !== null ? json_encode($previousValue, JSON_UNESCAPED_UNICODE) : null;
+            $newJson = $newValue !== null ? json_encode($newValue, JSON_UNESCAPED_UNICODE) : null;
+            $stmt = $pdo->prepare(
+                "INSERT INTO crm_audit_logs (user_id, module, action, record_id, previous_value_json, new_value_json, reason, ip_address)
+                 VALUES (:uid, :mod, :act, :rid, :prev, :next, :rsn, :ip)"
+            );
+            $stmt->execute([
+                ':uid' => $userId,
+                ':mod' => substr($module, 0, 64),
+                ':act' => substr($action, 0, 100),
+                ':rid' => $recordId,
+                ':prev' => $prevJson !== false ? $prevJson : null,
+                ':next' => $newJson !== false ? $newJson : null,
+                ':rsn' => $reason !== null && $reason !== '' ? substr($reason, 0, 500) : null,
+                ':ip' => Security::clientIp(),
+            ]);
+        } catch (\Throwable $e) {
+            Response::log('AUDIT_LOG_ERROR: ' . $e->getMessage());
         }
     }
 }

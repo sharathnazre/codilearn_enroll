@@ -1,0 +1,464 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
+require_once dirname(__DIR__, 2) . '/app/EnquiryHelper.php';
+
+use App\Auth;
+use App\EnquiryHelper;
+use App\EnrolmentHelper;
+use App\FeeHelper;
+use App\Response;
+use App\SchemaCompat;
+use App\Security;
+use App\Validator;
+
+Security::requireMethod('POST');
+Security::verifyCsrfToken();
+
+$pdo = crm_db();
+$user = Auth::requireAuth($pdo);
+if (Auth::isReadOnlyRole($user)) {
+    Response::error('Read-Only accounts cannot create or modify enrolments.', 403);
+}
+
+SchemaCompat::requireTable($pdo, 'crm_enrolments', 'Student Enrolment', 'v2026_12_16_0008');
+
+$body = Security::getJsonBody();
+$action = Validator::cleanString($body['action'] ?? 'create', 30);
+
+// 1. Create Direct Enrolment OR Convert Existing Enquiry
+if ($action === 'create' || $action === 'convert') {
+    $enquiryId = isset($body['enquiry_id']) && is_numeric($body['enquiry_id']) ? (int)$body['enquiry_id'] : null;
+    if ($enquiryId !== null && $enquiryId > 0) {
+        Auth::requireAnyPermission($pdo, ['enrolments.create', 'enquiries.convert']);
+    } else {
+        Auth::requirePermission($pdo, 'enrolments.create');
+        $enquiryId = null;
+    }
+
+    $enquiry = null;
+    if ($enquiryId !== null) {
+        $eqStmt = $pdo->prepare("SELECT * FROM crm_enquiries WHERE id = :id AND deleted_at IS NULL LIMIT 1");
+        $eqStmt->execute([':id' => $enquiryId]);
+        $enquiry = $eqStmt->fetch();
+        if (!$enquiry) {
+            Response::error('Linked enquiry not found or archived.', 404);
+        }
+
+        // Record-level permission check when converting an enquiry
+        if (!Auth::hasPermission($user, 'enquiries.view') && !Auth::hasPermission($user, 'enrolments.view')) {
+            if ((int)$enquiry['assigned_counsellor_id'] !== (int)$user['id']) {
+                Response::error('You are not authorized to convert this enquiry.', 403);
+            }
+        }
+
+        $dupConv = $pdo->prepare("SELECT id, admission_number FROM crm_enrolments WHERE enquiry_id = :eid LIMIT 1");
+        $dupConv->execute([':eid' => $enquiryId]);
+        $existingEnrol = $dupConv->fetch();
+        if ($existingEnrol) {
+            Response::error(
+                'This enquiry is already converted/enrolled under Admission #' . $existingEnrol['admission_number'] . '.',
+                409,
+                ['enrolment_id' => (int)$existingEnrol['id']]
+            );
+        }
+    }
+
+    $fullName = Validator::cleanString($body['full_name'] ?? ($enquiry['full_name'] ?? ''), 150);
+    $mobile = Validator::cleanString($body['mobile_number'] ?? ($enquiry['mobile_number'] ?? ''), 20);
+    $email = Validator::cleanString($body['email'] ?? ($enquiry['email'] ?? ''), 160);
+    $altPhone = Validator::cleanString($body['alternate_phone'] ?? ($enquiry['alternate_phone'] ?? ''), 20);
+    $address = Validator::cleanString($body['address'] ?? '', 1000);
+
+    if ($fullName === '' || $mobile === '') {
+        Response::error('Student full name and mobile number are required.', 422);
+    }
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        Response::error('Invalid email address format.', 422);
+    }
+
+    $courseId = isset($body['course_id']) && is_numeric($body['course_id']) ? (int)$body['course_id'] : null;
+    $courseName = Validator::cleanString($body['course_name'] ?? '', 160);
+    $durationLabel = Validator::cleanString($body['duration_label'] ?? '', 80);
+    $trainingMode = Validator::cleanString($body['training_mode'] ?? ($enquiry['preferred_training_mode'] ?? 'Hybrid'), 20);
+
+    if ($courseId !== null && $courseId > 0) {
+        $cStmt = $pdo->prepare("SELECT id, name, duration, training_mode FROM crm_courses WHERE id = :cid AND deleted_at IS NULL LIMIT 1");
+        $cStmt->execute([':cid' => $courseId]);
+        $courseRow = $cStmt->fetch();
+        if (!$courseRow) {
+            Response::error('Selected course was not found.', 422);
+        }
+        $courseName = (string)$courseRow['name'];
+        if ($durationLabel === '' && !empty($courseRow['duration'])) {
+            $durationLabel = (string)$courseRow['duration'];
+        }
+        if (empty($body['training_mode']) && !empty($courseRow['training_mode'])) {
+            $trainingMode = (string)$courseRow['training_mode'];
+        }
+    }
+    if ($courseName === '') {
+        Response::error('Please select a course for enrolment.', 422);
+    }
+    if (!in_array($trainingMode, ['Online', 'Offline', 'Hybrid'], true)) {
+        $trainingMode = 'Hybrid';
+    }
+
+    $batchName = Validator::cleanString($body['batch_name'] ?? '', 120);
+    $admissionDate = Validator::cleanString($body['admission_date'] ?? date('Y-m-d'), 20);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $admissionDate)) {
+        Response::error('Admission date must be in YYYY-MM-DD format.', 422);
+    }
+    $startDate = Validator::cleanString($body['start_date'] ?? '', 20);
+    $endDate = Validator::cleanString($body['end_date'] ?? '', 20);
+    $startDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) ? $startDate : null;
+    $endDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate) ? $endDate : null;
+
+    $counsellorId = isset($body['counsellor_admin_id']) && is_numeric($body['counsellor_admin_id'])
+        ? (int)$body['counsellor_admin_id']
+        : (!empty($enquiry['assigned_counsellor_id']) ? (int)$enquiry['assigned_counsellor_id'] : (int)$user['id']);
+    $trainerId = isset($body['trainer_admin_id']) && is_numeric($body['trainer_admin_id']) && (int)$body['trainer_admin_id'] > 0
+        ? (int)$body['trainer_admin_id']
+        : null;
+
+    $enrolStatus = Validator::cleanString($body['enrolment_status'] ?? 'Enrolled', 40);
+    if (!in_array($enrolStatus, EnrolmentHelper::VALID_STATUSES, true)) {
+        $enrolStatus = 'Enrolled';
+    }
+    $remarks = Validator::cleanString($body['remarks'] ?? '', 1500);
+
+    // Duplicate mobile/email warning check unless explicitly confirmed
+    $confirmDuplicate = !empty($body['confirm_duplicate']);
+    if (!$confirmDuplicate) {
+        $dups = EnrolmentHelper::findDuplicateStudents($pdo, $mobile, $email);
+        if (!empty($dups)) {
+            Response::error(
+                'A student with this mobile number or email already exists in enrolments. Confirm to proceed anyway.',
+                409,
+                ['requires_confirmation' => true, 'duplicates' => $dups]
+            );
+        }
+    }
+
+    $admissionNumber = Validator::cleanString($body['admission_number'] ?? '', 64);
+    if ($admissionNumber === '') {
+        $admissionNumber = EnrolmentHelper::generateAdmissionNumber($pdo);
+    } else {
+        $numChk = $pdo->prepare("SELECT COUNT(*) FROM crm_enrolments WHERE admission_number = :num");
+        $numChk->execute([':num' => $admissionNumber]);
+        if ((int)$numChk->fetchColumn() > 0) {
+            Response::error('Admission number already exists. Leave blank to auto-generate.', 409);
+        }
+    }
+
+    // Validate discount rules if user specified a discount
+    $requestedDiscount = isset($body['discount_amount']) && is_numeric($body['discount_amount']) ? (float)$body['discount_amount'] : 0.0;
+    if ($requestedDiscount > 0) {
+        $structure = FeeHelper::resolveCourseStructure($pdo, $courseId);
+        if ($structure && (int)($structure['discount_eligible'] ?? 1) === 0 && ($user['role_slug'] ?? '') !== 'super_admin') {
+            Response::error('Discounts are disabled for the selected course fee structure.', 422);
+        }
+        $grossEst = (float)($body['course_fee'] ?? ($structure['standard_fee'] ?? 0))
+            + (float)($body['registration_fee'] ?? ($structure['registration_fee'] ?? 0))
+            + (float)($body['admission_fee'] ?? ($structure['admission_fee'] ?? 0))
+            + (float)($body['additional_charges'] ?? ($structure['additional_charges'] ?? 0));
+        $maxPct = (float)($structure['max_discount_percent'] ?? 100);
+        if ($grossEst > 0 && ($requestedDiscount / $grossEst) * 100 > $maxPct + 0.01 && ($user['role_slug'] ?? '') !== 'super_admin') {
+            Response::error(sprintf('Discount exceeds maximum allowed limit of %.1f%% for this course.', $maxPct), 422);
+        }
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $admissionId = null;
+        if ($enquiryId !== null) {
+            $admCheck = $pdo->prepare("SELECT id FROM crm_admissions WHERE enquiry_id = :eid LIMIT 1");
+            $admCheck->execute([':eid' => $enquiryId]);
+            $existingAdmId = $admCheck->fetchColumn();
+            if ($existingAdmId) {
+                $admissionId = (int)$existingAdmId;
+            } else {
+                $admIns = $pdo->prepare(
+                    "INSERT INTO crm_admissions (enquiry_id, admission_reference, selected_course_id, selected_course_name, fee_quoted, converted_by_admin_id, remarks)
+                     VALUES (:eid, :ref, :cid, :cname, :fee, :aid, :rem)"
+                );
+                $admIns->execute([
+                    ':eid' => $enquiryId,
+                    ':ref' => $admissionNumber,
+                    ':cid' => $courseId,
+                    ':cname' => $courseName,
+                    ':fee' => isset($body['course_fee']) && is_numeric($body['course_fee']) ? (float)$body['course_fee'] : null,
+                    ':aid' => (int)$user['id'],
+                    ':rem' => $remarks !== '' ? $remarks : null,
+                ]);
+                $admissionId = (int)$pdo->lastInsertId();
+            }
+
+            $convertedStatus = EnquiryHelper::resolveStatusBySlug($pdo, 'converted', 'Converted');
+            $pdo->prepare("UPDATE crm_enquiries SET status_id = :sid, status_name = :sname WHERE id = :eid")
+                ->execute([
+                    ':sid' => $convertedStatus['status_id'],
+                    ':sname' => $convertedStatus['status_name'],
+                    ':eid' => $enquiryId,
+                ]);
+        }
+
+        $ins = $pdo->prepare(
+            "INSERT INTO crm_enrolments (
+                admission_number, enquiry_id, admission_id, full_name, email, mobile_number,
+                alternate_phone, address, course_id, course_name, batch_name, training_mode,
+                admission_date, start_date, end_date, duration_label,
+                counsellor_admin_id, trainer_admin_id, enrolment_status, remarks, created_by_admin_id
+             ) VALUES (
+                :adm_num, :eid, :aid, :fn, :em, :mob,
+                :alt, :addr, :cid, :cname, :batch, :mode,
+                :adate, :sdate, :edate, :dur,
+                :cns, :trn, :est, :rem, :by_id
+             )"
+        );
+        $ins->execute([
+            ':adm_num' => $admissionNumber,
+            ':eid' => $enquiryId,
+            ':aid' => $admissionId,
+            ':fn' => $fullName,
+            ':em' => $email !== '' ? $email : null,
+            ':mob' => $mobile,
+            ':alt' => $altPhone !== '' ? $altPhone : null,
+            ':addr' => $address !== '' ? $address : null,
+            ':cid' => $courseId,
+            ':cname' => $courseName,
+            ':batch' => $batchName !== '' ? $batchName : null,
+            ':mode' => $trainingMode,
+            ':adate' => $admissionDate,
+            ':sdate' => $startDate,
+            ':edate' => $endDate,
+            ':dur' => $durationLabel !== '' ? $durationLabel : null,
+            ':cns' => $counsellorId > 0 ? $counsellorId : null,
+            ':trn' => $trainerId,
+            ':est' => $enrolStatus,
+            ':rem' => $remarks !== '' ? $remarks : null,
+            ':by_id' => (int)$user['id'],
+        ]);
+        $enrolmentId = (int)$pdo->lastInsertId();
+
+        $studentFeeId = FeeHelper::createStudentFeeAccount($pdo, $enrolmentId, [
+            'course_id' => $courseId,
+            'course_fee' => $body['course_fee'] ?? null,
+            'registration_fee' => $body['registration_fee'] ?? null,
+            'admission_fee' => $body['admission_fee'] ?? null,
+            'additional_charges' => $body['additional_charges'] ?? null,
+            'discount_amount' => $requestedDiscount,
+            'tax_percent' => $body['tax_percent'] ?? null,
+            'installment_plan' => $body['installment_plan'] ?? 'Full Payment',
+            'installments' => $body['installments'] ?? [],
+            'admission_date' => $admissionDate,
+            'fee_notes' => $body['fee_notes'] ?? '',
+        ], (int)$user['id']);
+
+        if ($enquiryId !== null) {
+            Auth::logActivity(
+                $pdo,
+                $enquiryId,
+                (int)$user['id'],
+                'converted_to_enrolment',
+                "Enrolled as {$admissionNumber} in {$courseName}"
+            );
+        }
+
+        Auth::auditLog($pdo, (int)$user['id'], 'enrolments', $enquiryId ? 'converted_from_enquiry' : 'created_direct', $enrolmentId, null, [
+            'admission_number' => $admissionNumber,
+            'enquiry_id' => $enquiryId,
+            'course_name' => $courseName,
+            'enrolment_status' => $enrolStatus,
+            'student_fee_id' => $studentFeeId,
+        ]);
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    Response::ok([
+        'id' => $enrolmentId,
+        'admission_number' => $admissionNumber,
+        'student_fee_id' => $studentFeeId,
+    ], 'Student enrolment created successfully.', 201);
+}
+
+// 2. Update Enrolment Details / Status / Trainer
+if ($action === 'update') {
+    $id = isset($body['id']) && is_numeric($body['id']) ? (int)$body['id'] : 0;
+    if ($id <= 0) {
+        Response::error('Valid enrolment ID is required.', 422);
+    }
+
+    $curStmt = $pdo->prepare("SELECT * FROM crm_enrolments WHERE id = :id LIMIT 1");
+    $curStmt->execute([':id' => $id]);
+    $existing = $curStmt->fetch();
+    if (!$existing) {
+        Response::error('Student enrolment not found.', 404);
+    }
+
+    if (!EnrolmentHelper::canAccessEnrolment($user, $existing, 'edit')) {
+        Response::error('You are not authorized to update this enrolment.', 403);
+    }
+
+    $isTrainer = (($user['role_slug'] ?? '') === 'trainer');
+    $newStatus = isset($body['enrolment_status'])
+        ? Validator::cleanString($body['enrolment_status'], 40)
+        : (string)$existing['enrolment_status'];
+    if (!in_array($newStatus, EnrolmentHelper::VALID_STATUSES, true)) {
+        Response::error('Invalid enrolment status.', 422);
+    }
+
+    if ($newStatus === 'Cancelled' && !EnrolmentHelper::canAccessEnrolment($user, $existing, 'delete')) {
+        Response::error('You do not have permission to cancel enrolments.', 403);
+    }
+
+    if ($isTrainer) {
+        // Trainers can only update academic progress, batch, dates, and remarks
+        $batchName = array_key_exists('batch_name', $body) ? Validator::cleanString($body['batch_name'], 120) : (string)($existing['batch_name'] ?? '');
+        $remarks = array_key_exists('remarks', $body) ? Validator::cleanString($body['remarks'], 1500) : (string)($existing['remarks'] ?? '');
+        $startDate = array_key_exists('start_date', $body) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$body['start_date'])
+            ? (string)$body['start_date']
+            : ($existing['start_date'] ?: null);
+        $endDate = array_key_exists('end_date', $body) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$body['end_date'])
+            ? (string)$body['end_date']
+            : ($existing['end_date'] ?: null);
+
+        $upd = $pdo->prepare(
+            "UPDATE crm_enrolments
+             SET enrolment_status = :est, batch_name = :batch, start_date = :sd, end_date = :ed, remarks = :rem
+             WHERE id = :id"
+        );
+        $upd->execute([
+            ':est' => $newStatus,
+            ':batch' => $batchName !== '' ? $batchName : null,
+            ':sd' => $startDate,
+            ':ed' => $endDate,
+            ':rem' => $remarks !== '' ? $remarks : null,
+            ':id' => $id,
+        ]);
+
+        Auth::auditLog($pdo, (int)$user['id'], 'enrolments', 'trainer_progress_updated', $id, [
+            'enrolment_status' => $existing['enrolment_status'],
+            'batch_name' => $existing['batch_name'],
+        ], [
+            'enrolment_status' => $newStatus,
+            'batch_name' => $batchName,
+        ]);
+
+        Response::ok(['id' => $id, 'enrolment_status' => $newStatus], 'Student training progress updated.');
+    }
+
+    // Full edit by Super Admin / Admin / Admission Officer / Authorized User
+    $fullName = array_key_exists('full_name', $body) ? Validator::cleanString($body['full_name'], 150) : (string)$existing['full_name'];
+    $mobile = array_key_exists('mobile_number', $body) ? Validator::cleanString($body['mobile_number'], 20) : (string)$existing['mobile_number'];
+    $email = array_key_exists('email', $body) ? Validator::cleanString($body['email'], 160) : (string)($existing['email'] ?? '');
+    $altPhone = array_key_exists('alternate_phone', $body) ? Validator::cleanString($body['alternate_phone'], 20) : (string)($existing['alternate_phone'] ?? '');
+    $address = array_key_exists('address', $body) ? Validator::cleanString($body['address'], 1000) : (string)($existing['address'] ?? '');
+    $batchName = array_key_exists('batch_name', $body) ? Validator::cleanString($body['batch_name'], 120) : (string)($existing['batch_name'] ?? '');
+    $durationLabel = array_key_exists('duration_label', $body) ? Validator::cleanString($body['duration_label'], 80) : (string)($existing['duration_label'] ?? '');
+    $trainingMode = array_key_exists('training_mode', $body) ? Validator::cleanString($body['training_mode'], 20) : (string)$existing['training_mode'];
+    if (!in_array($trainingMode, ['Online', 'Offline', 'Hybrid'], true)) {
+        $trainingMode = (string)$existing['training_mode'];
+    }
+    $remarks = array_key_exists('remarks', $body) ? Validator::cleanString($body['remarks'], 1500) : (string)($existing['remarks'] ?? '');
+
+    $startDate = array_key_exists('start_date', $body)
+        ? (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$body['start_date']) ? (string)$body['start_date'] : null)
+        : ($existing['start_date'] ?: null);
+    $endDate = array_key_exists('end_date', $body)
+        ? (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$body['end_date']) ? (string)$body['end_date'] : null)
+        : ($existing['end_date'] ?: null);
+
+    $counsellorId = array_key_exists('counsellor_admin_id', $body)
+        ? (is_numeric($body['counsellor_admin_id']) && (int)$body['counsellor_admin_id'] > 0 ? (int)$body['counsellor_admin_id'] : null)
+        : ($existing['counsellor_admin_id'] ? (int)$existing['counsellor_admin_id'] : null);
+    $trainerId = array_key_exists('trainer_admin_id', $body)
+        ? (is_numeric($body['trainer_admin_id']) && (int)$body['trainer_admin_id'] > 0 ? (int)$body['trainer_admin_id'] : null)
+        : ($existing['trainer_admin_id'] ? (int)$existing['trainer_admin_id'] : null);
+
+    if ($fullName === '' || $mobile === '') {
+        Response::error('Student name and mobile number cannot be empty.', 422);
+    }
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        Response::error('Invalid email address format.', 422);
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $upd = $pdo->prepare(
+            "UPDATE crm_enrolments
+             SET full_name = :fn, email = :em, mobile_number = :mob, alternate_phone = :alt,
+                 address = :addr, batch_name = :batch, training_mode = :mode,
+                 start_date = :sd, end_date = :ed, duration_label = :dur,
+                 counsellor_admin_id = :cns, trainer_admin_id = :trn,
+                 enrolment_status = :est, remarks = :rem
+             WHERE id = :id"
+        );
+        $upd->execute([
+            ':fn' => $fullName,
+            ':em' => $email !== '' ? $email : null,
+            ':mob' => $mobile,
+            ':alt' => $altPhone !== '' ? $altPhone : null,
+            ':addr' => $address !== '' ? $address : null,
+            ':batch' => $batchName !== '' ? $batchName : null,
+            ':mode' => $trainingMode,
+            ':sd' => $startDate,
+            ':ed' => $endDate,
+            ':dur' => $durationLabel !== '' ? $durationLabel : null,
+            ':cns' => $counsellorId,
+            ':trn' => $trainerId,
+            ':est' => $newStatus,
+            ':rem' => $remarks !== '' ? $remarks : null,
+            ':id' => $id,
+        ]);
+
+        if ($newStatus !== $existing['enrolment_status'] && SchemaCompat::hasTable($pdo, 'crm_student_fees')) {
+            $sfId = $pdo->prepare("SELECT id FROM crm_student_fees WHERE enrolment_id = :enid LIMIT 1");
+            $sfId->execute([':enid' => $id]);
+            $foundSfId = $sfId->fetchColumn();
+            if ($foundSfId) {
+                FeeHelper::recalculateStudentFee($pdo, (int)$foundSfId);
+            }
+        }
+
+        if (!empty($existing['enquiry_id']) && $newStatus !== $existing['enrolment_status']) {
+            Auth::logActivity(
+                $pdo,
+                (int)$existing['enquiry_id'],
+                (int)$user['id'],
+                'enrolment_status_updated',
+                "Enrolment {$existing['admission_number']} status changed to {$newStatus}"
+            );
+        }
+
+        Auth::auditLog($pdo, (int)$user['id'], 'enrolments', 'updated', $id, [
+            'full_name' => $existing['full_name'],
+            'enrolment_status' => $existing['enrolment_status'],
+            'batch_name' => $existing['batch_name'],
+            'trainer_admin_id' => $existing['trainer_admin_id'],
+        ], [
+            'full_name' => $fullName,
+            'enrolment_status' => $newStatus,
+            'batch_name' => $batchName,
+            'trainer_admin_id' => $trainerId,
+        ]);
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    Response::ok(['id' => $id, 'enrolment_status' => $newStatus], 'Student enrolment updated successfully.');
+}
+
+Response::error('Unsupported action.', 422);

@@ -8,6 +8,7 @@ import {
   Database,
   ExternalLink,
   FileSpreadsheet,
+  GraduationCap,
   Inbox,
   LogOut,
   Menu,
@@ -16,6 +17,7 @@ import {
   Settings,
   Sun,
   Video,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
@@ -45,12 +47,14 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
 
   const navItems = [
     { path: dashboardPath, label: 'Dashboard', icon: BarChart3, show: true },
-    { path: '/enquiries/', label: 'Enquiries', icon: Inbox, show: true },
+    { path: '/enquiries/', label: 'Enquiries', icon: Inbox, show: hasPermission('enquiries.view') || hasPermission('enquiries.view_assigned') },
+    { path: '/enrolments/', label: 'Student Enrolment', icon: GraduationCap, show: hasPermission('enrolments.view') || hasPermission('enrolments.view_assigned') },
+    { path: '/fees/', label: 'Fee Management', icon: Wallet, show: hasPermission('fees.view') || hasPermission('fees.configure') || hasPermission('fees.collect') || hasPermission('fees.reports') },
     { path: '/followups/', label: 'Follow-ups', icon: CalendarClock, show: hasPermission('followups.manage') },
-    { path: '/calendar/', label: 'Calendar', icon: CalendarDays, show: true },
-    { path: '/meetings/', label: 'Meets & Sessions', icon: Video, show: true },
-    { path: '/tasks/', label: 'Tasks & Reminders', icon: CheckSquare, show: true },
-    { path: '/templates/', label: 'Templates & Rules', icon: MessageSquareText, show: true },
+    { path: '/calendar/', label: 'Calendar', icon: CalendarDays, show: hasPermission('calendar.manage') || hasPermission('enquiries.view') || hasPermission('enquiries.view_assigned') },
+    { path: '/meetings/', label: 'Meets & Sessions', icon: Video, show: hasPermission('meetings.manage') || hasPermission('calendar.manage') },
+    { path: '/tasks/', label: 'Tasks & Reminders', icon: CheckSquare, show: hasPermission('tasks.manage') || hasPermission('calendar.manage') },
+    { path: '/templates/', label: 'Templates & Rules', icon: MessageSquareText, show: hasPermission('templates.manage') },
     { path: '/courses/', label: 'Courses & Statuses', icon: BookOpen, show: hasPermission('courses.manage') || hasPermission('statuses.manage') },
     { path: '/reports/', label: 'Reports & Import', icon: FileSpreadsheet, show: hasPermission('reports.export') || hasPermission('reports.import') || hasPermission('reports.view') },
     { path: '/settings/', label: 'Settings', icon: Settings, show: hasPermission('settings.manage') || hasPermission('users.manage') },

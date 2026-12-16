@@ -1,4 +1,12 @@
-export type RoleSlug = 'super_admin' | 'admin' | 'counsellor';
+export type RoleSlug =
+  | 'super_admin'
+  | 'admin'
+  | 'counsellor'
+  | 'admission_officer'
+  | 'accountant'
+  | 'trainer'
+  | 'management_readonly'
+  | (string & {});
 
 export interface AdminUser {
   id: number;
@@ -292,6 +300,16 @@ export interface EnquiryDetail extends EnquirySummary {
     conversion_date: string;
     remarks?: string | null;
   } | null;
+  enrolment?: {
+    id: number;
+    admission_number: string;
+    course_id?: number | null;
+    course_name: string;
+    enrolment_status: string;
+    payment_status?: string | null;
+    final_fee?: number | string | null;
+    admission_date: string;
+  } | null;
 }
 
 export interface FollowUpItem {
@@ -415,6 +433,12 @@ export interface DashboardStats {
   sessions_count?: number;
   sessions_total_minutes?: number;
   approaching_retention_count?: number;
+  enrolments_total?: number | null;
+  enrolments_active?: number | null;
+  enrolments_completed?: number | null;
+  fees_collected_month?: number | null;
+  fees_outstanding?: number | null;
+  fees_overdue_accounts?: number | null;
 }
 
 export interface DashboardCharts {
@@ -482,6 +506,28 @@ export interface AnalyticsReport {
     total_admissions: number;
     total_fee_quoted: number;
   };
+  enrolments?: {
+    total: number;
+    active: number;
+    completed: number;
+    cancelled: number;
+    by_course: Array<{ course: string; total: number; active: number; completed: number }>;
+  } | null;
+  fees?: {
+    total_expected: number;
+    net_collected: number;
+    total_refunded: number;
+    total_outstanding: number;
+    overdue_amount: number;
+    month_collections: number;
+    course_collections: Array<{
+      course: string;
+      accounts: number;
+      expected_total: number;
+      net_collected: number;
+      outstanding_total: number;
+    }>;
+  } | null;
   import_history: Array<{
     id: number;
     filename: string;
@@ -493,6 +539,247 @@ export interface AnalyticsReport {
     created_at: string;
     imported_by_name?: string | null;
   }>;
+}
+
+export type EnrolmentStatusType =
+  | 'Admission Pending'
+  | 'Enrolled'
+  | 'Active'
+  | 'On Hold'
+  | 'Completed'
+  | 'Cancelled'
+  | 'Dropped Out';
+
+export type FeeStatusType =
+  | 'Unpaid'
+  | 'Partially Paid'
+  | 'Paid in Full'
+  | 'Overdue'
+  | 'Refunded'
+  | 'Cancelled';
+
+export interface EnrolmentSummary {
+  id: number;
+  admission_number: string;
+  enquiry_id?: number | null;
+  enquiry_code?: string | null;
+  admission_id?: number | null;
+  full_name: string;
+  email?: string | null;
+  mobile_number: string;
+  alternate_phone?: string | null;
+  address?: string | null;
+  course_id?: number | null;
+  course_name: string;
+  course_code?: string | null;
+  course_duration?: string | null;
+  course_description?: string | null;
+  batch_name?: string | null;
+  training_mode: 'Online' | 'Offline' | 'Hybrid';
+  admission_date: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  duration_label?: string | null;
+  counsellor_admin_id?: number | null;
+  counsellor_name?: string | null;
+  counsellor_email?: string | null;
+  trainer_admin_id?: number | null;
+  trainer_name?: string | null;
+  trainer_email?: string | null;
+  enrolment_status: EnrolmentStatusType;
+  total_fee?: number | string | null;
+  discount_amount?: number | string | null;
+  final_fee?: number | string | null;
+  payment_status?: FeeStatusType | null;
+  student_fee_id?: number | null;
+  final_payable?: number | string | null;
+  total_paid?: number | string | null;
+  total_refunded?: number | string | null;
+  outstanding_balance?: number | string | null;
+  fee_status?: FeeStatusType | null;
+  installment_plan?: string | null;
+  remarks?: string | null;
+  created_by_admin_id?: number | null;
+  created_by_name?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface EnrolmentDocument {
+  id: number;
+  enrolment_id: number;
+  document_type: 'Photo' | 'ID Proof' | 'Educational Certificate' | 'Admission Form' | 'Other';
+  title: string;
+  original_name: string;
+  mime_type: string;
+  file_size: number;
+  uploaded_by_admin_id?: number | null;
+  uploaded_by_name?: string | null;
+  created_at: string;
+}
+
+export interface FeeStructure {
+  id?: number | null;
+  course_id: number;
+  course_name: string;
+  course_code?: string | null;
+  duration?: string | null;
+  training_mode?: string | null;
+  standard_fee: number | string;
+  registration_fee: number | string;
+  admission_fee: number | string;
+  additional_charges: number | string;
+  tax_percent: number | string;
+  discount_eligible: number | boolean;
+  max_discount_percent: number | string;
+  installments_allowed: number | boolean;
+  default_installments: number;
+  is_active: number | boolean;
+  updated_at?: string | null;
+}
+
+export interface StudentFeeAccount {
+  id: number;
+  enrolment_id: number;
+  admission_number?: string;
+  full_name?: string;
+  mobile_number?: string;
+  email?: string | null;
+  course_id?: number | null;
+  course_name?: string;
+  batch_name?: string | null;
+  admission_date?: string;
+  enrolment_status?: EnrolmentStatusType;
+  counsellor_name?: string | null;
+  course_fee: number | string;
+  registration_fee: number | string;
+  admission_fee: number | string;
+  additional_charges: number | string;
+  discount_amount: number | string;
+  tax_percent: number | string;
+  tax_amount: number | string;
+  final_payable: number | string;
+  total_paid: number | string;
+  total_refunded: number | string;
+  outstanding_balance: number | string;
+  fee_status: FeeStatusType;
+  installment_plan: 'Full Payment' | '2 Installments' | '3 Installments' | 'Custom';
+  notes?: string | null;
+  next_due_date?: string | null;
+  overdue_installments_count?: number;
+  created_at?: string;
+}
+
+export interface FeeInstallment {
+  id: number;
+  student_fee_id: number;
+  installment_number: number;
+  title: string;
+  amount_due: number | string;
+  amount_paid: number | string;
+  due_date: string;
+  paid_date?: string | null;
+  status: 'Pending' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Waived';
+  notes?: string | null;
+  enrolment_id?: number;
+  admission_number?: string;
+  full_name?: string;
+  mobile_number?: string;
+  course_name?: string;
+  remaining_due?: number | string;
+}
+
+export interface PaymentRecord {
+  id: number;
+  student_fee_id: number;
+  enrolment_id: number;
+  installment_id?: number | null;
+  receipt_number: string;
+  amount: number | string;
+  payment_date: string;
+  payment_method: 'Cash' | 'UPI' | 'Bank Transfer' | 'Card' | 'Payment Gateway' | 'Cheque';
+  transaction_reference?: string | null;
+  verification_status: 'Verified' | 'Pending Verification' | 'Failed' | 'Reversed';
+  is_reversed: number | boolean;
+  received_by_admin_id?: number | null;
+  received_by_name?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface FeeAdjustment {
+  id: number;
+  student_fee_id: number;
+  enrolment_id: number;
+  admission_number?: string;
+  student_name?: string;
+  course_name?: string;
+  adjustment_type: 'Fixed Discount' | 'Percentage Discount' | 'Scholarship' | 'Concession';
+  input_value: number | string;
+  calculated_amount: number | string;
+  reason: string;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  requested_by_name?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+}
+
+export interface RefundRecord {
+  id: number;
+  student_fee_id: number;
+  enrolment_id: number;
+  admission_number?: string;
+  student_name?: string;
+  course_name?: string;
+  payment_id?: number | null;
+  amount: number | string;
+  refund_method: string;
+  transaction_reference?: string | null;
+  reason: string;
+  status: 'Requested' | 'Approved' | 'Processed' | 'Rejected';
+  requested_by_name?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+}
+
+export interface AuditLogItem {
+  id: number;
+  user_id?: number | null;
+  user_name?: string | null;
+  module: string;
+  action: string;
+  record_id?: number | null;
+  previous_value_json?: string | null;
+  new_value_json?: string | null;
+  reason?: string | null;
+  created_at: string;
+}
+
+export interface EnrolmentDetailBundle {
+  enrolment: EnrolmentSummary;
+  fee_account: StudentFeeAccount | null;
+  installments: FeeInstallment[];
+  payments: PaymentRecord[];
+  adjustments: FeeAdjustment[];
+  refunds: RefundRecord[];
+  documents: EnrolmentDocument[];
+  followups: FollowUpItem[];
+  communications: CommunicationLog[];
+  meetings: MeetingItem[];
+  activity_logs: Array<{ id: number; action: string; description: string; admin_name?: string | null; created_at: string }>;
+  audit_logs: AuditLogItem[];
+  attendance: { available: boolean; summary: any; note: string };
+  permissions_context: {
+    can_edit_profile: boolean;
+    can_edit_status: boolean;
+    can_manage_documents: boolean;
+    can_view_fees: boolean;
+    can_collect_fees: boolean;
+    can_manage_discounts: boolean;
+    can_manage_refunds: boolean;
+  };
 }
 
 export interface ToastMessage {

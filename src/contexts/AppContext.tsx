@@ -208,7 +208,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const isProtected =
         current === '/admin' ||
         current.startsWith('/admin/') ||
-        ['/dashboard', '/enquiries', '/followups', '/courses', '/counsellors', '/reports', '/settings', '/diagnostics'].some(
+        ['/dashboard', '/enquiries', '/enrolments', '/fees', '/followups', '/calendar', '/meetings', '/tasks', '/templates', '/courses', '/counsellors', '/reports', '/settings', '/diagnostics'].some(
           (p) => current === p || current.startsWith(`${p}/`)
         );
       if (isProtected) {

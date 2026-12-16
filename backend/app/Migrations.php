@@ -52,6 +52,16 @@ final class Migrations
         'crm_message_templates',
         'crm_communication_logs',
         'crm_attachments',
+        'crm_user_permissions',
+        'crm_audit_logs',
+        'crm_enrolments',
+        'crm_enrolment_documents',
+        'crm_fee_structures',
+        'crm_student_fees',
+        'crm_fee_installments',
+        'crm_payments',
+        'crm_fee_adjustments',
+        'crm_refunds',
     ];
 
     public static function getExistingTables(PDO $pdo): array
@@ -545,6 +555,205 @@ final class Migrations
                 $addIndexIfMissing('crm_enquiries', 'idx_crm_enq_next_fu', ['next_followup_date']);
                 $addIndexIfMissing('crm_enquiries', 'idx_crm_enq_lost_reason', ['lost_reason_id']);
                 $addIndexIfMissing('crm_followups', 'idx_crm_fu_priority', ['priority']);
+            }
+        );
+
+        // Step 8: Student Enrolment, Fee Management, RBAC Roles/Permissions & Audit Trail (v2026_12_16_0008)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_16_0008_enrolment_fees_rbac',
+            'Add student enrolment, fee management, installments, payments, discounts/refunds, user overrides, and audit logs',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_16_enrolment_fees_rbac.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_16_enrolment_fees_rbac.sql is missing.');
+                }
+
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        if ($stmtSql !== '') {
+                            $db->exec($stmtSql);
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    $db->exec(trim($buffer));
+                }
+
+                // 1. Seed extended roles (non-destructive INSERT IGNORE)
+                $roles = [
+                    ['admission_officer', 'Admission Officer', 'Manage student enquiries, conversions, enrolments, and admission documents'],
+                    ['accountant', 'Accountant', 'Manage course fee configuration, installments, payments, receipts, discounts, refunds, and financial reports'],
+                    ['trainer', 'Trainer / Faculty', 'View assigned enrolled students and update training/completion progress'],
+                    ['management_readonly', 'Read-Only / Management', 'Read-only oversight of dashboards, enquiries, enrolments, fees, and reports'],
+                ];
+                $roleStmt = $db->prepare(
+                    "INSERT IGNORE INTO crm_roles (slug, name, description, is_system) VALUES (:slug, :name, :desc, 1)"
+                );
+                foreach ($roles as [$slug, $name, $desc]) {
+                    $roleStmt->execute([':slug' => $slug, ':name' => $name, ':desc' => $desc]);
+                }
+
+                // 2. Seed new permissions (non-destructive INSERT IGNORE)
+                $permissions = [
+                    ['reports.view', 'View Analytics & Reports', 'reports'],
+                    ['enrolments.view', 'View All Enrolments', 'enrolments'],
+                    ['enrolments.view_assigned', 'View Assigned Enrolments', 'enrolments'],
+                    ['enrolments.create', 'Create / Convert Enrolments', 'enrolments'],
+                    ['enrolments.edit', 'Edit Enrolment & Status', 'enrolments'],
+                    ['enrolments.delete', 'Cancel / Archive Enrolments', 'enrolments'],
+                    ['enrolments.documents', 'Upload & Download Student Documents', 'enrolments'],
+                    ['fees.view', 'View Student Fees & Receipts', 'fees'],
+                    ['fees.configure', 'Configure Course Fee Structures', 'fees'],
+                    ['fees.collect', 'Record Fee Payments & Installments', 'fees'],
+                    ['fees.discounts', 'Request & Approve Discounts / Concessions', 'fees'],
+                    ['fees.refunds', 'Request & Approve Fee Refunds', 'fees'],
+                    ['fees.reports', 'View & Export Financial Reports', 'fees'],
+                ];
+                $permStmt = $db->prepare(
+                    "INSERT IGNORE INTO crm_permissions (slug, name, module) VALUES (:slug, :name, :mod)"
+                );
+                foreach ($permissions as [$slug, $name, $mod]) {
+                    $permStmt->execute([':slug' => $slug, ':name' => $name, ':mod' => $mod]);
+                }
+
+                // 3. Map role permissions cleanly (INSERT IGNORE preserves any custom edits)
+                $roleIds = $db->query("SELECT slug, id FROM crm_roles")->fetchAll(PDO::FETCH_KEY_PAIR);
+                $permIds = $db->query("SELECT slug, id FROM crm_permissions")->fetchAll(PDO::FETCH_KEY_PAIR);
+
+                $grants = [
+                    'super_admin' => array_keys($permIds),
+                    'admin' => [
+                        'dashboard.view', 'enquiries.view', 'enquiries.create', 'enquiries.edit',
+                        'enquiries.assign', 'enquiries.convert', 'followups.manage',
+                        'calendar.manage', 'meetings.manage', 'tasks.manage', 'templates.manage',
+                        'courses.manage', 'statuses.manage', 'reports.view', 'reports.export', 'reports.import',
+                        'enrolments.view', 'enrolments.create', 'enrolments.edit', 'enrolments.documents',
+                        'fees.view', 'fees.configure', 'fees.collect', 'fees.discounts', 'fees.refunds', 'fees.reports',
+                    ],
+                    'counsellor' => [
+                        'dashboard.view', 'enquiries.view_assigned', 'enquiries.edit', 'enquiries.convert',
+                        'followups.manage', 'calendar.manage', 'meetings.manage', 'tasks.manage',
+                        'enrolments.view_assigned', 'enrolments.create', 'enrolments.documents',
+                    ],
+                    'admission_officer' => [
+                        'dashboard.view', 'enquiries.view', 'enquiries.create', 'enquiries.edit',
+                        'enquiries.assign', 'enquiries.convert', 'followups.manage', 'calendar.manage',
+                        'meetings.manage', 'tasks.manage', 'reports.view',
+                        'enrolments.view', 'enrolments.create', 'enrolments.edit', 'enrolments.documents',
+                        'fees.view',
+                    ],
+                    'accountant' => [
+                        'dashboard.view', 'reports.view', 'reports.export',
+                        'enrolments.view',
+                        'fees.view', 'fees.configure', 'fees.collect', 'fees.discounts', 'fees.refunds', 'fees.reports',
+                    ],
+                    'trainer' => [
+                        'dashboard.view', 'calendar.manage', 'meetings.manage', 'tasks.manage',
+                        'enrolments.view_assigned', 'enrolments.edit',
+                    ],
+                    'management_readonly' => [
+                        'dashboard.view', 'enquiries.view', 'enrolments.view',
+                        'fees.view', 'fees.reports', 'reports.view',
+                    ],
+                ];
+
+                $rpStmt = $db->prepare("INSERT IGNORE INTO crm_role_permissions (role_id, permission_id) VALUES (:rid, :pid)");
+                foreach ($grants as $rSlug => $pList) {
+                    if (!isset($roleIds[$rSlug])) {
+                        continue;
+                    }
+                    foreach ($pList as $pSlug) {
+                        if (isset($permIds[$pSlug])) {
+                            $rpStmt->execute([':rid' => (int)$roleIds[$rSlug], ':pid' => (int)$permIds[$pSlug]]);
+                        }
+                    }
+                }
+
+                // 4. Seed default fee structures for existing active courses if absent
+                $db->exec(
+                    "INSERT IGNORE INTO crm_fee_structures (course_id, standard_fee, registration_fee, admission_fee, additional_charges, tax_percent, discount_eligible, max_discount_percent, installments_allowed, default_installments, is_active)
+                     SELECT c.id, COALESCE(c.fee_amount, 0.00), 0.00, 0.00, 0.00, 0.00, 1, 25.00, 1, 2, c.is_active
+                     FROM crm_courses c
+                     WHERE c.deleted_at IS NULL"
+                );
+
+                // 5. Non-destructive backfill of any existing crm_admissions into crm_enrolments + crm_student_fees
+                $legacyAdmissions = $db->query(
+                    "SELECT adm.*, e.full_name, e.email, e.mobile_number, e.assigned_counsellor_id,
+                            c.duration AS course_duration, c.training_mode AS course_mode, c.fee_amount AS course_fee
+                     FROM crm_admissions adm
+                     INNER JOIN crm_enquiries e ON e.id = adm.enquiry_id
+                     LEFT JOIN crm_courses c ON c.id = adm.selected_course_id
+                     LEFT JOIN crm_enrolments en ON en.enquiry_id = adm.enquiry_id
+                     WHERE en.id IS NULL"
+                )->fetchAll();
+
+                if (!empty($legacyAdmissions)) {
+                    $enIns = $db->prepare(
+                        "INSERT IGNORE INTO crm_enrolments (
+                            admission_number, enquiry_id, admission_id, full_name, email, mobile_number,
+                            course_id, course_name, training_mode, admission_date, duration_label,
+                            counsellor_admin_id, total_fee, discount_amount, final_fee,
+                            payment_status, enrolment_status, remarks, created_by_admin_id
+                         ) VALUES (
+                            :adm_num, :eid, :aid, :fn, :em, :mob,
+                            :cid, :cname, :mode, :adm_date, :dur,
+                            :cns, :tot, 0.00, :fin,
+                            'Unpaid', 'Enrolled', :rem, :by_id
+                         )"
+                    );
+                    $sfIns = $db->prepare(
+                        "INSERT IGNORE INTO crm_student_fees (
+                            enrolment_id, course_fee, final_payable, outstanding_balance, fee_status, installment_plan, created_by_admin_id
+                         ) VALUES (:enid, :cf, :fp, :ob, 'Unpaid', 'Full Payment', :by_id)"
+                    );
+                    foreach ($legacyAdmissions as $la) {
+                        $fee = is_numeric($la['fee_quoted']) ? (float)$la['fee_quoted'] : (float)($la['course_fee'] ?? 0);
+                        $admDate = !empty($la['conversion_date']) ? substr((string)$la['conversion_date'], 0, 10) : date('Y-m-d');
+                        $mode = in_array($la['course_mode'] ?? 'Hybrid', ['Online', 'Offline', 'Hybrid'], true)
+                            ? (string)$la['course_mode']
+                            : 'Hybrid';
+                        $enIns->execute([
+                            ':adm_num' => (string)$la['admission_reference'],
+                            ':eid' => (int)$la['enquiry_id'],
+                            ':aid' => (int)$la['id'],
+                            ':fn' => (string)$la['full_name'],
+                            ':em' => $la['email'] ?: null,
+                            ':mob' => (string)$la['mobile_number'],
+                            ':cid' => $la['selected_course_id'] ?: null,
+                            ':cname' => (string)$la['selected_course_name'],
+                            ':mode' => $mode,
+                            ':adm_date' => $admDate,
+                            ':dur' => $la['course_duration'] ?: null,
+                            ':cns' => $la['assigned_counsellor_id'] ?: $la['converted_by_admin_id'],
+                            ':tot' => $fee,
+                            ':fin' => $fee,
+                            ':rem' => $la['remarks'] ?: null,
+                            ':by_id' => $la['converted_by_admin_id'] ?: null,
+                        ]);
+                        $enId = (int)$db->lastInsertId();
+                        if ($enId > 0) {
+                            $sfIns->execute([
+                                ':enid' => $enId,
+                                ':cf' => $fee,
+                                ':fp' => $fee,
+                                ':ob' => $fee,
+                                ':by_id' => $la['converted_by_admin_id'] ?: null,
+                            ]);
+                        }
+                    }
+                }
             }
         );
 

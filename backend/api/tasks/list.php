@@ -11,7 +11,7 @@ use App\Validator;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
-$user = Auth::requireAuth($pdo);
+$user = Auth::requireAnyPermission($pdo, ['tasks.manage', 'calendar.manage', 'enquiries.view', 'enquiries.view_assigned']);
 
 if (!SchemaCompat::hasTable($pdo, 'crm_tasks')) {
     Response::ok([
