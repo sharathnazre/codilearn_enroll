@@ -24,6 +24,7 @@ if (!in_array($action, ['draft', 'submit'], true)) {
     Response::error('Invalid submission action.', 422);
 }
 
+try {
 $resolved = StudentPortalHelper::resolveTokenSession($pdo, $rawToken);
 if (empty($resolved['valid'])) {
     Response::error((string)($resolved['message'] ?? 'This registration link is invalid or expired.'), 403, [
@@ -465,7 +466,8 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    Response::error('Failed to save student information: ' . $e->getMessage(), 500);
+    Response::logException($e, 'STUDENT_PORTAL_SAVE_TX');
+    Response::error('Unable to save your student information right now. Please try again.', 500);
 }
 
 StudentPortalHelper::logAudit(
@@ -508,3 +510,20 @@ Response::ok([
 ], $action === 'submit'
     ? 'Your student information has been submitted successfully.'
     : 'Progress saved as draft. You can safely close and resume later using this link.');
+} catch (\PDOException $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    Response::logException($e, 'STUDENT_PORTAL_SAVE_DB');
+    $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+    if (in_array($sqlState, ['42S02', '42S22', 'HY000'], true)) {
+        Response::error('The Student Information Portal is temporarily unavailable. Please retry shortly or contact admissions.', 503);
+    }
+    Response::error('Unable to save your student information right now. Please retry.', 500);
+} catch (\Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    Response::logException($e, 'STUDENT_PORTAL_SAVE');
+    Response::error('An internal server error occurred while saving your submission.', 500);
+}

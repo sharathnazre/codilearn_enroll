@@ -162,6 +162,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
   const { publicBundle, previewMode, toast } = useApp();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadRequestId, setLoadRequestId] = useState<string | null>(null);
   const [session, setSession] = useState<StudentPortalPublicSession | null>(null);
 
   const [step, setStep] = useState<number>(1);
@@ -240,6 +241,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
 
     setLoading(true);
     setLoadError(null);
+    setLoadRequestId(null);
     try {
       const res = await api.getStudentPortalSession(token.trim());
       hydrateFromSession(res.data as StudentPortalPublicSession);
@@ -249,6 +251,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           ? err.message
           : 'Unable to load the student registration portal right now. Please try again shortly.';
       setLoadError(message);
+      setLoadRequestId(err instanceof ApiError && err.requestId ? err.requestId : null);
     } finally {
       setLoading(false);
     }
@@ -606,6 +609,11 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           <div>
             <h1 className="text-lg font-bold text-slate-900">Portal Connection Notice</h1>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{loadError}</p>
+            {loadRequestId && (
+              <p className="mt-2 font-mono-tabular text-xs text-slate-500">
+                Reference ID: {loadRequestId}
+              </p>
+            )}
             <button
               type="button"
               onClick={loadSession}

@@ -22,6 +22,7 @@ if ($id <= 0) {
     Response::error('Valid enrolment ID is required.', 422);
 }
 
+try {
 $stmt = $pdo->prepare(
     "SELECT en.*,
             eq.enquiry_code, eq.source_name, eq.status_name AS enquiry_status, eq.profile_type,
@@ -47,6 +48,10 @@ if (!$enrolment) {
 
 if (!EnrolmentHelper::canAccessEnrolment($user, $enrolment, 'view')) {
     Response::error('You are not authorized to view this student profile.', 403);
+}
+
+if (!array_key_exists('student_info_status', $enrolment)) {
+    $enrolment['student_info_status'] = 'Not Sent';
 }
 
 $canViewFees = Auth::hasPermission($user, 'fees.view');
@@ -276,3 +281,17 @@ Response::ok([
         'can_manage_refunds' => Auth::hasPermission($user, 'fees.refunds') && !Auth::isReadOnlyRole($user),
     ],
 ]);
+} catch (\PDOException $e) {
+    Response::logException($e, 'ENROLMENTS_VIEW_DB');
+    $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+    if (in_array($sqlState, ['42S02', '42S22', 'HY000'], true)) {
+        Response::error(
+            'Unable to load student profile because the database schema or connection needs attention. Open Database Diagnostics and verify migrations.',
+            503
+        );
+    }
+    Response::error('Unable to load student profile due to a database error. Please retry.', 500);
+} catch (\Throwable $e) {
+    Response::logException($e, 'ENROLMENTS_VIEW');
+    Response::error('An internal server error occurred while loading the student profile.', 500);
+}

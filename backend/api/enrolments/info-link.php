@@ -35,6 +35,7 @@ if (!in_array($action, ['generate', 'regenerate', 'revoke', 'send_email', 'log_w
     Response::error('Unsupported student info link action.', 422);
 }
 
+try {
 $enStmt = $pdo->prepare("SELECT * FROM crm_enrolments WHERE id = :id LIMIT 1");
 $enStmt->execute([':id' => $enrolmentId]);
 $enrolment = $enStmt->fetch();
@@ -315,3 +316,14 @@ Response::ok([
     'whatsapp_message' => $waMessage,
     'whatsapp_url' => $waUrl,
 ], 'WhatsApp Student Information invitation prepared.');
+} catch (\PDOException $e) {
+    Response::logException($e, 'ENROLMENTS_INFO_LINK_DB');
+    $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+    if (in_array($sqlState, ['42S02', '42S22', 'HY000'], true)) {
+        Response::error('Database schema or connection needs attention. Please verify migrations in Database Diagnostics.', 503);
+    }
+    Response::error('Unable to manage the student registration link right now. Please retry.', 500);
+} catch (\Throwable $e) {
+    Response::logException($e, 'ENROLMENTS_INFO_LINK');
+    Response::error('An internal server error occurred while processing the registration link request.', 500);
+}

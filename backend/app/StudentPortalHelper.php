@@ -204,8 +204,8 @@ final class StudentPortalHelper
     public static function ensurePrivateStorage(): string
     {
         $dir = dirname(__DIR__) . '/storage/uploads/student-portal';
-        if (!is_dir($dir)) {
-            mkdir($dir, 0750, true);
+        if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Student portal storage directory could not be created.');
         }
         $parentHt = dirname($dir) . '/.htaccess';
         $denyRule = "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Deny from all\n</IfModule>\n";
@@ -270,12 +270,14 @@ final class StudentPortalHelper
         }
 
         $hash = self::hashToken($clean);
+        $hasInfoStatusCol = SchemaCompat::hasColumn($pdo, 'crm_enrolments', 'student_info_status');
+        $infoStatusExpr = $hasInfoStatusCol ? 'en.student_info_status' : "'Not Sent' AS student_info_status";
         $stmt = $pdo->prepare(
             "SELECT t.*, en.admission_number, en.enquiry_id, en.full_name AS enrol_full_name,
                     en.email AS enrol_email, en.mobile_number AS enrol_mobile, en.alternate_phone AS enrol_alt_phone,
                     en.address AS enrol_address, en.course_id, en.course_name, en.training_mode,
                     en.batch_name, en.duration_label, en.admission_date, en.enrolment_status,
-                    en.student_info_status
+                    {$infoStatusExpr}
              FROM crm_student_registration_tokens t
              INNER JOIN crm_enrolments en ON en.id = t.enrolment_id
              WHERE t.token_hash = :th
@@ -302,9 +304,12 @@ final class StudentPortalHelper
         }
 
         $enrolmentId = (int)$row['enrolment_id'];
-        $subStmt = $pdo->prepare("SELECT * FROM crm_student_information_submissions WHERE enrolment_id = :enid LIMIT 1");
-        $subStmt->execute([':enid' => $enrolmentId]);
-        $submission = $subStmt->fetch() ?: null;
+        $submission = null;
+        if (SchemaCompat::hasTable($pdo, 'crm_student_information_submissions')) {
+            $subStmt = $pdo->prepare("SELECT * FROM crm_student_information_submissions WHERE enrolment_id = :enid LIMIT 1");
+            $subStmt->execute([':enid' => $enrolmentId]);
+            $submission = $subStmt->fetch() ?: null;
+        }
 
         return [
             'valid' => true,
@@ -317,6 +322,9 @@ final class StudentPortalHelper
 
     public static function ensureSubmissionRecord(PDO $pdo, int $enrolmentId, ?int $tokenId, string $defaultStatus = 'Link Sent'): array
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_student_information_submissions')) {
+            return [];
+        }
         $stmt = $pdo->prepare("SELECT * FROM crm_student_information_submissions WHERE enrolment_id = :enid LIMIT 1");
         $stmt->execute([':enid' => $enrolmentId]);
         $existing = $stmt->fetch();
@@ -325,7 +333,8 @@ final class StudentPortalHelper
         }
         $ins = $pdo->prepare(
             "INSERT INTO crm_student_information_submissions (enrolment_id, token_id, status)
-             VALUES (:enid, :tid, :st)"
+             VALUES (:enid, :tid, :st)
+             ON DUPLICATE KEY UPDATE token_id = COALESCE(VALUES(token_id), token_id)"
         );
         $ins->execute([
             ':enid' => $enrolmentId,
@@ -394,9 +403,11 @@ final class StudentPortalHelper
     public static function buildPrepopulatedStudentData(PDO $pdo, int $enrolmentId, ?array $enrolment = null): array
     {
         if ($enrolment === null) {
+            $hasInfoStatusCol = SchemaCompat::hasColumn($pdo, 'crm_enrolments', 'student_info_status');
+            $infoStatusExpr = $hasInfoStatusCol ? 'student_info_status' : "'Not Sent' AS student_info_status";
             $eStmt = $pdo->prepare(
                 "SELECT id, admission_number, enquiry_id, full_name, email, mobile_number, alternate_phone, address,
-                        course_id, course_name, training_mode, batch_name, duration_label, admission_date, enrolment_status, student_info_status
+                        course_id, course_name, training_mode, batch_name, duration_label, admission_date, enrolment_status, {$infoStatusExpr}
                  FROM crm_enrolments WHERE id = :id LIMIT 1"
             );
             $eStmt->execute([':id' => $enrolmentId]);
@@ -404,20 +415,41 @@ final class StudentPortalHelper
         }
 
         $enquiry = null;
-        if (!empty($enrolment['enquiry_id'])) {
-            $qStmt = $pdo->prepare(
-                "SELECT full_name, mobile_number, alternate_phone, whatsapp_number, email, city_location,
-                        current_status_education, college_university, degree_qualification, year_of_passing,
-                        work_experience_years, current_company, role_designation
-                 FROM crm_enquiries WHERE id = :eid LIMIT 1"
-            );
-            $qStmt->execute([':eid' => (int)$enrolment['enquiry_id']]);
-            $enquiry = $qStmt->fetch() ?: null;
+        if (!empty($enrolment['enquiry_id']) && SchemaCompat::hasTable($pdo, 'crm_enquiries')) {
+            $candidateCols = [
+                'full_name',
+                'mobile_number',
+                'whatsapp_number',
+                'email',
+                'profile_type',
+                'education_level',
+                'college_institution',
+                'department_stream',
+                'year_of_study',
+                'current_job_role',
+                'industry',
+                'total_experience',
+                'preferred_location',
+            ];
+            $selectCols = array_values(array_filter(
+                $candidateCols,
+                static fn (string $c): bool => SchemaCompat::hasColumn($pdo, 'crm_enquiries', $c)
+            ));
+            if (!empty($selectCols)) {
+                $qStmt = $pdo->prepare(
+                    'SELECT ' . implode(', ', $selectCols) . ' FROM crm_enquiries WHERE id = :eid LIMIT 1'
+                );
+                $qStmt->execute([':eid' => (int)$enrolment['enquiry_id']]);
+                $enquiry = $qStmt->fetch() ?: null;
+            }
         }
 
-        $pStmt = $pdo->prepare("SELECT * FROM crm_student_personal_details WHERE enrolment_id = :enid LIMIT 1");
-        $pStmt->execute([':enid' => $enrolmentId]);
-        $personalRow = $pStmt->fetch() ?: null;
+        $personalRow = null;
+        if (SchemaCompat::hasTable($pdo, 'crm_student_personal_details')) {
+            $pStmt = $pdo->prepare("SELECT * FROM crm_student_personal_details WHERE enrolment_id = :enid LIMIT 1");
+            $pStmt->execute([':enid' => $enrolmentId]);
+            $personalRow = $pStmt->fetch() ?: null;
+        }
 
         $personal = [
             'full_name' => (string)($personalRow['full_name'] ?? $enrolment['enrol_full_name'] ?? $enrolment['full_name'] ?? $enquiry['full_name'] ?? ''),
@@ -426,46 +458,56 @@ final class StudentPortalHelper
             'nationality' => (string)($personalRow['nationality'] ?? ''),
             'preferred_language' => (string)($personalRow['preferred_language'] ?? ''),
             'primary_mobile' => (string)($personalRow['primary_mobile'] ?? $enrolment['enrol_mobile'] ?? $enrolment['mobile_number'] ?? $enquiry['mobile_number'] ?? ''),
-            'alternate_mobile' => (string)($personalRow['alternate_mobile'] ?? $enrolment['enrol_alt_phone'] ?? $enrolment['alternate_phone'] ?? $enquiry['alternate_phone'] ?? ''),
+            'alternate_mobile' => (string)($personalRow['alternate_mobile'] ?? $enrolment['enrol_alt_phone'] ?? $enrolment['alternate_phone'] ?? $enquiry['whatsapp_number'] ?? ''),
             'email' => (string)($personalRow['email'] ?? $enrolment['enrol_email'] ?? $enrolment['email'] ?? $enquiry['email'] ?? ''),
             'current_address' => (string)($personalRow['current_address'] ?? $enrolment['enrol_address'] ?? $enrolment['address'] ?? ''),
             'permanent_address' => (string)($personalRow['permanent_address'] ?? ''),
-            'city' => (string)($personalRow['city'] ?? $enquiry['city_location'] ?? ''),
+            'city' => (string)($personalRow['city'] ?? $enquiry['preferred_location'] ?? ''),
             'state' => (string)($personalRow['state'] ?? ''),
             'postal_code' => (string)($personalRow['postal_code'] ?? ''),
             'profile_photo_doc_id' => !empty($personalRow['profile_photo_doc_id']) ? (int)$personalRow['profile_photo_doc_id'] : null,
         ];
 
-        $edStmt = $pdo->prepare(
-            "SELECT id, qualification, course_specialization, institution_college, university_board,
-                    year_of_passing, score_percentage, certificate_doc_id, sort_order
-             FROM crm_student_education_records
-             WHERE enrolment_id = :enid
-             ORDER BY sort_order ASC, id ASC"
-        );
-        $edStmt->execute([':enid' => $enrolmentId]);
-        $education = $edStmt->fetchAll();
+        $education = [];
+        if (SchemaCompat::hasTable($pdo, 'crm_student_education_records')) {
+            $edStmt = $pdo->prepare(
+                "SELECT id, qualification, course_specialization, institution_college, university_board,
+                        year_of_passing, score_percentage, certificate_doc_id, sort_order
+                 FROM crm_student_education_records
+                 WHERE enrolment_id = :enid
+                 ORDER BY sort_order ASC, id ASC"
+            );
+            $edStmt->execute([':enid' => $enrolmentId]);
+            $education = $edStmt->fetchAll();
+        }
 
-        if (empty($education) && $enquiry && (!empty($enquiry['degree_qualification']) || !empty($enquiry['college_university']))) {
+        if (empty($education) && $enquiry && (!empty($enquiry['education_level']) || !empty($enquiry['college_institution']))) {
+            $yearRaw = trim((string)($enquiry['year_of_study'] ?? ''));
+            $yearNum = (is_numeric($yearRaw) && (int)$yearRaw >= 1950 && (int)$yearRaw <= ((int)date('Y') + 6))
+                ? (int)$yearRaw
+                : null;
             $education = [[
                 'id' => null,
-                'qualification' => (string)($enquiry['degree_qualification'] ?? ''),
-                'course_specialization' => '',
-                'institution_college' => (string)($enquiry['college_university'] ?? ''),
+                'qualification' => (string)($enquiry['education_level'] ?? ''),
+                'course_specialization' => (string)($enquiry['department_stream'] ?? ''),
+                'institution_college' => (string)($enquiry['college_institution'] ?? ''),
                 'university_board' => '',
-                'year_of_passing' => !empty($enquiry['year_of_passing']) ? (int)$enquiry['year_of_passing'] : null,
+                'year_of_passing' => $yearNum,
                 'score_percentage' => '',
                 'certificate_doc_id' => null,
                 'sort_order' => 1,
             ]];
         }
 
-        $empStmt = $pdo->prepare("SELECT * FROM crm_student_employment_records WHERE enrolment_id = :enid LIMIT 1");
-        $empStmt->execute([':enid' => $enrolmentId]);
-        $empRow = $empStmt->fetch() ?: null;
+        $empRow = null;
+        if (SchemaCompat::hasTable($pdo, 'crm_student_employment_records')) {
+            $empStmt = $pdo->prepare("SELECT * FROM crm_student_employment_records WHERE enrolment_id = :enid LIMIT 1");
+            $empStmt->execute([':enid' => $enrolmentId]);
+            $empRow = $empStmt->fetch() ?: null;
+        }
 
         $defaultEmpStatus = 'Currently Studying';
-        if ($enquiry && !empty($enquiry['current_company'])) {
+        if ($enquiry && (($enquiry['profile_type'] ?? '') === 'Working Professional' || !empty($enquiry['current_job_role']))) {
             $defaultEmpStatus = 'Employed';
         }
         $prevEmp = [];
@@ -477,17 +519,20 @@ final class StudentPortalHelper
         }
         $employment = [
             'employment_status' => (string)($empRow['employment_status'] ?? $defaultEmpStatus),
-            'company_name' => (string)($empRow['company_name'] ?? $enquiry['current_company'] ?? ''),
-            'job_designation' => (string)($empRow['job_designation'] ?? $enquiry['role_designation'] ?? ''),
-            'industry' => (string)($empRow['industry'] ?? ''),
-            'total_experience' => (string)($empRow['total_experience'] ?? $enquiry['work_experience_years'] ?? ''),
+            'company_name' => (string)($empRow['company_name'] ?? ''),
+            'job_designation' => (string)($empRow['job_designation'] ?? $enquiry['current_job_role'] ?? ''),
+            'industry' => (string)($empRow['industry'] ?? $enquiry['industry'] ?? ''),
+            'total_experience' => (string)($empRow['total_experience'] ?? $enquiry['total_experience'] ?? ''),
             'current_experience' => (string)($empRow['current_experience'] ?? ''),
             'previous_employment' => $prevEmp,
         ];
 
-        $emStmt = $pdo->prepare("SELECT * FROM crm_student_emergency_contacts WHERE enrolment_id = :enid LIMIT 1");
-        $emStmt->execute([':enid' => $enrolmentId]);
-        $emRow = $emStmt->fetch() ?: null;
+        $emRow = null;
+        if (SchemaCompat::hasTable($pdo, 'crm_student_emergency_contacts')) {
+            $emStmt = $pdo->prepare("SELECT * FROM crm_student_emergency_contacts WHERE enrolment_id = :enid LIMIT 1");
+            $emStmt->execute([':enid' => $enrolmentId]);
+            $emRow = $emStmt->fetch() ?: null;
+        }
         $emergency = [
             'contact_name' => (string)($emRow['contact_name'] ?? ''),
             'relationship' => (string)($emRow['relationship'] ?? ''),
@@ -495,15 +540,18 @@ final class StudentPortalHelper
             'alternate_contact' => (string)($emRow['alternate_contact'] ?? ''),
         ];
 
-        $docStmt = $pdo->prepare(
-            "SELECT id, enrolment_id, doc_category, title, original_name, mime_type, file_size,
-                    verification_status, rejection_reason, uploaded_by, created_at, updated_at
-             FROM crm_student_documents
-             WHERE enrolment_id = :enid
-             ORDER BY doc_category ASC, created_at DESC, id DESC"
-        );
-        $docStmt->execute([':enid' => $enrolmentId]);
-        $documents = $docStmt->fetchAll();
+        $documents = [];
+        if (SchemaCompat::hasTable($pdo, 'crm_student_documents')) {
+            $docStmt = $pdo->prepare(
+                "SELECT id, enrolment_id, doc_category, title, original_name, mime_type, file_size,
+                        verification_status, rejection_reason, uploaded_by, created_at, updated_at
+                 FROM crm_student_documents
+                 WHERE enrolment_id = :enid
+                 ORDER BY doc_category ASC, created_at DESC, id DESC"
+            );
+            $docStmt->execute([':enid' => $enrolmentId]);
+            $documents = $docStmt->fetchAll();
+        }
 
         return [
             'personal' => $personal,
@@ -533,18 +581,21 @@ final class StudentPortalHelper
         $subStmt->execute([':enid' => $enrolmentId]);
         $submission = $subStmt->fetch() ?: null;
 
-        $tokStmt = $pdo->prepare(
-            "SELECT t.id, t.enrolment_id, t.token_encrypted, t.status, t.expires_at, t.opened_count,
-                    t.first_opened_at, t.last_opened_at, t.sent_via, t.sent_at, t.revoked_at,
-                    t.created_at, crt.full_name AS created_by_name
-             FROM crm_student_registration_tokens t
-             LEFT JOIN crm_admins crt ON crt.id = t.created_by_admin_id
-             WHERE t.enrolment_id = :enid
-             ORDER BY t.id DESC
-             LIMIT 10"
-        );
-        $tokStmt->execute([':enid' => $enrolmentId]);
-        $tokensRaw = $tokStmt->fetchAll();
+        $tokensRaw = [];
+        if (SchemaCompat::hasTable($pdo, 'crm_student_registration_tokens')) {
+            $tokStmt = $pdo->prepare(
+                "SELECT t.id, t.enrolment_id, t.token_encrypted, t.status, t.expires_at, t.opened_count,
+                        t.first_opened_at, t.last_opened_at, t.sent_via, t.sent_at, t.revoked_at,
+                        t.created_at, crt.full_name AS created_by_name
+                 FROM crm_student_registration_tokens t
+                 LEFT JOIN crm_admins crt ON crt.id = t.created_by_admin_id
+                 WHERE t.enrolment_id = :enid
+                 ORDER BY t.id DESC
+                 LIMIT 10"
+            );
+            $tokStmt->execute([':enid' => $enrolmentId]);
+            $tokensRaw = $tokStmt->fetchAll();
+        }
 
         $activeToken = null;
         $tokenHistory = [];
@@ -572,16 +623,19 @@ final class StudentPortalHelper
 
         $data = self::buildPrepopulatedStudentData($pdo, $enrolmentId, $enrolment);
 
-        $audStmt = $pdo->prepare(
-            "SELECT al.*, a.full_name AS actor_admin_name
-             FROM crm_student_info_audit_logs al
-             LEFT JOIN crm_admins a ON a.id = al.actor_admin_id
-             WHERE al.enrolment_id = :enid
-             ORDER BY al.created_at DESC, al.id DESC
-             LIMIT 80"
-        );
-        $audStmt->execute([':enid' => $enrolmentId]);
-        $auditLogs = $audStmt->fetchAll();
+        $auditLogs = [];
+        if (SchemaCompat::hasTable($pdo, 'crm_student_info_audit_logs')) {
+            $audStmt = $pdo->prepare(
+                "SELECT al.*, a.full_name AS actor_admin_name
+                 FROM crm_student_info_audit_logs al
+                 LEFT JOIN crm_admins a ON a.id = al.actor_admin_id
+                 WHERE al.enrolment_id = :enid
+                 ORDER BY al.created_at DESC, al.id DESC
+                 LIMIT 80"
+            );
+            $audStmt->execute([':enid' => $enrolmentId]);
+            $auditLogs = $audStmt->fetchAll();
+        }
 
         $courseConfig = self::getPortalConfig($pdo, !empty($enrolment['course_id']) ? (int)$enrolment['course_id'] : null);
 
@@ -667,15 +721,16 @@ final class StudentPortalHelper
             $newAlt = trim((string)($personal['alternate_mobile'] ?? ''));
             $newEmail = trim((string)($personal['email'] ?? ''));
 
+            $hasInfoStatusCol = SchemaCompat::hasColumn($pdo, 'crm_enrolments', 'student_info_status');
             $upd = $pdo->prepare(
                 "UPDATE crm_enrolments
                  SET full_name = :fn,
                      mobile_number = :mob,
                      alternate_phone = :alt,
                      email = :em,
-                     address = :addr,
-                     student_info_status = 'Verified'
-                 WHERE id = :id"
+                     address = :addr"
+                     . ($hasInfoStatusCol ? ",\n                     student_info_status = 'Verified'" : '')
+                 . "\n                 WHERE id = :id"
             );
             $upd->execute([
                 ':fn' => substr($newFullName, 0, 150),

@@ -19,6 +19,7 @@ SchemaCompat::requireTable($pdo, 'crm_student_information_submissions', 'Student
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
+try {
 if ($method === 'GET') {
     $user = Auth::requireAnyPermission($pdo, ['student_info.view', 'enrolments.view', 'enrolments.view_assigned']);
     $enrolmentId = isset($_GET['enrolment_id']) && is_numeric($_GET['enrolment_id']) ? (int)$_GET['enrolment_id'] : 0;
@@ -299,3 +300,14 @@ if ($action === 'reject_submission') {
 }
 
 Response::error('Unsupported student review action.', 422);
+} catch (\PDOException $e) {
+    Response::logException($e, 'ENROLMENTS_INFO_REVIEW_DB');
+    $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+    if (in_array($sqlState, ['42S02', '42S22', 'HY000'], true)) {
+        Response::error('Database schema or connection needs attention. Please run Database Diagnostics.', 503);
+    }
+    Response::error('Unable to process student information review due to a database error.', 500);
+} catch (\Throwable $e) {
+    Response::logException($e, 'ENROLMENTS_INFO_REVIEW');
+    Response::error('An internal server error occurred while processing the request.', 500);
+}

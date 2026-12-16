@@ -13,6 +13,7 @@ Security::requireMethod('GET');
 $pdo = crm_db();
 StudentPortalHelper::enforcePublicRateLimit($pdo, 'session', 100, 10);
 
+try {
 $branding = Settings::getBranding($pdo);
 $allSettings = Settings::getAll($pdo, false);
 $general = $allSettings['general'] ?? [];
@@ -144,3 +145,14 @@ Response::ok([
     ],
     'data' => $studentData,
 ]);
+} catch (\PDOException $e) {
+    Response::logException($e, 'STUDENT_PORTAL_SESSION_DB');
+    $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+    if (in_array($sqlState, ['42S02', '42S22', 'HY000'], true)) {
+        Response::error('The Student Information Portal is temporarily unavailable while database setup completes. Please retry shortly or contact admissions.', 503);
+    }
+    Response::error('Unable to load your student registration session right now. Please retry.', 500);
+} catch (\Throwable $e) {
+    Response::logException($e, 'STUDENT_PORTAL_SESSION');
+    Response::error('An internal server error occurred while loading the student registration portal.', 500);
+}

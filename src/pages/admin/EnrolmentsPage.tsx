@@ -1078,13 +1078,15 @@ export const EnrolmentsPage: React.FC = () => {
                 </div>
               )}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span
+                <button
+                  type="button"
+                  onClick={() => navigate(`/enrolments/${en.id}?tab=student_info`)}
                   className={`rounded border px-2 py-0.5 font-semibold ${getStudentInfoStatusBadgeClass(
                     en.student_info_status || 'Not Sent'
                   )}`}
                 >
                   Info Portal: {en.student_info_status || 'Not Sent'}
-                </span>
+                </button>
                 {(hasPermission('student_info.manage') || hasPermission('enrolments.edit') || hasPermission('enrolments.create')) &&
                   user?.role_slug !== 'management_readonly' && (
                     <button

@@ -12,6 +12,9 @@ final class Settings
 {
     public static function getAll(PDO $pdo, bool $includeSecrets = false): array
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_settings')) {
+            return [];
+        }
         $stmt = $pdo->query("SELECT setting_group, setting_key, setting_value, value_type FROM crm_settings");
         $rows = $stmt->fetchAll();
 
@@ -40,6 +43,9 @@ final class Settings
 
     public static function getGroup(PDO $pdo, string $group, bool $includeSecrets = false): array
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_settings')) {
+            return [];
+        }
         $stmt = $pdo->prepare(
             "SELECT setting_key, setting_value, value_type
              FROM crm_settings
@@ -72,6 +78,9 @@ final class Settings
 
     public static function getValue(PDO $pdo, string $key, mixed $default = null): mixed
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_settings')) {
+            return $default;
+        }
         $stmt = $pdo->prepare("SELECT setting_value, value_type FROM crm_settings WHERE setting_key = :k LIMIT 1");
         $stmt->execute([':k' => $key]);
         $row = $stmt->fetch();
@@ -144,10 +153,12 @@ final class Settings
 
     public static function getTheme(PDO $pdo): array
     {
-        $stmt = $pdo->query("SELECT * FROM crm_theme_settings ORDER BY id ASC LIMIT 1");
-        $theme = $stmt->fetch();
-        if ($theme) {
-            return $theme;
+        if (SchemaCompat::hasTable($pdo, 'crm_theme_settings')) {
+            $stmt = $pdo->query("SELECT * FROM crm_theme_settings ORDER BY id ASC LIMIT 1");
+            $theme = $stmt ? $stmt->fetch() : false;
+            if ($theme) {
+                return $theme;
+            }
         }
         return [
             'mode' => 'light',
@@ -172,6 +183,9 @@ final class Settings
 
     public static function getMenus(PDO $pdo): array
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_menus') || !SchemaCompat::hasTable($pdo, 'crm_menu_items')) {
+            return [];
+        }
         $menus = $pdo->query("SELECT * FROM crm_menus ORDER BY id ASC")->fetchAll();
         $items = $pdo->query("SELECT * FROM crm_menu_items ORDER BY sort_order ASC, id ASC")->fetchAll();
 
@@ -195,6 +209,9 @@ final class Settings
 
     public static function getFooter(PDO $pdo): array
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_footer_sections') || !SchemaCompat::hasTable($pdo, 'crm_footer_links')) {
+            return [];
+        }
         $sections = $pdo->query("SELECT * FROM crm_footer_sections ORDER BY sort_order ASC, id ASC")->fetchAll();
         $links = $pdo->query("SELECT * FROM crm_footer_links ORDER BY sort_order ASC, id ASC")->fetchAll();
 
@@ -219,6 +236,9 @@ final class Settings
 
     public static function getMedia(PDO $pdo): array
     {
+        if (!SchemaCompat::hasTable($pdo, 'crm_media')) {
+            return [];
+        }
         $rows = $pdo->query("SELECT * FROM crm_media ORDER BY id ASC")->fetchAll();
         $result = [];
         foreach ($rows as $row) {

@@ -17,6 +17,7 @@ SchemaCompat::requireTable($pdo, 'crm_student_documents', 'Student Portal Docume
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
+try {
 // 1. GET: Download or preview a document (scoped strictly by valid student token OR authenticated RBAC staff)
 if ($method === 'GET') {
     $docId = isset($_GET['doc_id']) && is_numeric($_GET['doc_id']) ? (int)$_GET['doc_id'] : 0;
@@ -314,3 +315,14 @@ Response::ok([
         'created_at' => date('Y-m-d H:i:s'),
     ],
 ], 'Document uploaded securely.', 201);
+} catch (\PDOException $e) {
+    Response::logException($e, 'STUDENT_PORTAL_DOCUMENT_DB');
+    $sqlState = (string)($e->errorInfo[0] ?? $e->getCode());
+    if (in_array($sqlState, ['42S02', '42S22', 'HY000'], true)) {
+        Response::error('Document service is temporarily unavailable. Please retry shortly.', 503);
+    }
+    Response::error('Unable to process document request due to a database error.', 500);
+} catch (\Throwable $e) {
+    Response::logException($e, 'STUDENT_PORTAL_DOCUMENT');
+    Response::error('An internal server error occurred while processing the document.', 500);
+}

@@ -104,7 +104,7 @@ try {
                 ':fn' => (string)$enquiryRow['full_name'],
                 ':em' => $enquiryRow['email'] ?: null,
                 ':mob' => (string)$enquiryRow['mobile_number'],
-                ':alt' => $enquiryRow['alternate_phone'] ?: null,
+                ':alt' => !empty($enquiryRow['whatsapp_number']) ? (string)$enquiryRow['whatsapp_number'] : null,
                 ':cid' => $selectedCourseId,
                 ':cname' => $selectedCourseName,
                 ':mode' => $mode,

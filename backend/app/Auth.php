@@ -91,6 +91,19 @@ final class Auth
         return in_array($permission, $user['permissions'] ?? [], true);
     }
 
+    public static function hasAnyPermission(array $user, array $permissions): bool
+    {
+        if (($user['role_slug'] ?? '') === 'super_admin') {
+            return true;
+        }
+        foreach ($permissions as $permission) {
+            if (self::hasPermission($user, (string)$permission)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static function isReadOnlyRole(array $user): bool
     {
         return ($user['role_slug'] ?? '') === 'management_readonly';

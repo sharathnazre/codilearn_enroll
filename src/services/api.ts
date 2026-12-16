@@ -28,6 +28,7 @@ export interface ApiEnvelope<T = any> {
   message: string;
   data: T;
   errors?: Record<string, string>;
+  request_id?: string;
 }
 
 export class ApiError extends Error {
@@ -36,6 +37,7 @@ export class ApiError extends Error {
   isBackendUnavailable: boolean;
   isPreviewMode: boolean;
   endpointUrl?: string;
+  requestId?: string;
 
   constructor(
     message: string,
@@ -43,7 +45,8 @@ export class ApiError extends Error {
     errors?: Record<string, string>,
     isBackendUnavailable = false,
     isPreviewMode = false,
-    endpointUrl?: string
+    endpointUrl?: string,
+    requestId?: string
   ) {
     super(message);
     this.name = 'ApiError';
@@ -52,6 +55,7 @@ export class ApiError extends Error {
     this.isBackendUnavailable = isBackendUnavailable;
     this.isPreviewMode = isPreviewMode;
     this.endpointUrl = endpointUrl;
+    this.requestId = requestId;
   }
 }
 
@@ -453,7 +457,8 @@ async function request<T>(
       parsed?.errors,
       false,
       false,
-      url
+      url,
+      typeof parsed?.request_id === 'string' ? parsed.request_id : undefined
     );
   }
 

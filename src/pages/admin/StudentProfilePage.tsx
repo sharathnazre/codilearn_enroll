@@ -86,6 +86,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [staff, setStaff] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
     'overview' | 'student_info' | 'fees' | 'adjustments' | 'documents' | 'timeline'
   >('overview');
@@ -173,6 +174,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const loadProfile = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setErrorRequestId(null);
     try {
       const [res, staffRes] = await Promise.all([
         api.viewEnrolment(enrolmentId),
@@ -183,6 +185,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
       if (staffRes?.data?.users) setStaff(staffRes.data.users);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load student profile.');
+      setErrorRequestId(err instanceof ApiError && err.requestId ? err.requestId : null);
     } finally {
       setLoading(false);
     }
@@ -640,7 +643,29 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
         </div>
       ) : error || !bundle || !en ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-          {error || 'Student enrolment not found.'}
+          <div className="font-semibold">Unable to Load Student Profile</div>
+          <p className="mt-1">{error || 'Student enrolment not found.'}</p>
+          {errorRequestId && (
+            <p className="mt-1.5 font-mono-tabular text-xs text-red-700/80 dark:text-red-300/80">
+              Reference ID: {errorRequestId}
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={loadProfile}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/enrolments/')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-slate-900 dark:text-red-200"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to Enrolments
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-6">
