@@ -24,16 +24,51 @@ import { AdminLayout } from '../../layouts/AdminLayout';
 import { useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
 import type {
+  AdmissionRules,
   Course,
   FeeAdjustment,
   FeeInstallment,
   FeeStructure,
+  PaymentType,
   RefundRecord,
   StudentFeeAccount,
 } from '../../types/crm';
 import { formatDateOnly, formatDateTime } from '../../utils/validation';
 import { todayIsoDate } from '../../utils/crmHelpers';
 import { FeeReceiptModal } from '../../components/FeeReceiptModal';
+
+const FEE_STATUS_OPTIONS = [
+  'Unpaid',
+  'Partially Paid',
+  'Paid',
+  'Overdue',
+  'Refund Pending',
+  'Partially Refunded',
+  'Refunded',
+  'Cancelled',
+] as const;
+
+const PAYMENT_METHODS = ['UPI', 'Bank Transfer', 'Cash', 'Card', 'Payment Gateway', 'Cheque', 'Other'] as const;
+const ELECTRONIC_REF_METHODS = ['UPI', 'Bank Transfer', 'Card', 'Cheque'];
+
+function getFeeStatusBadgeClass(status?: string | null): string {
+  switch (status) {
+    case 'Paid':
+    case 'Paid in Full':
+      return 'bg-emerald-50 text-emerald-700';
+    case 'Partially Paid':
+      return 'bg-sky-50 text-sky-700';
+    case 'Overdue':
+      return 'bg-red-50 text-red-700';
+    case 'Refund Pending':
+      return 'bg-amber-50 text-amber-800';
+    case 'Partially Refunded':
+    case 'Refunded':
+      return 'bg-purple-50 text-purple-700';
+    default:
+      return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+  }
+}
 
 export const FeesPage: React.FC = () => {
   const { navigate, user, hasPermission, toast } = useApp();
@@ -70,6 +105,12 @@ export const FeesPage: React.FC = () => {
   const [refunds, setRefunds] = useState<RefundRecord[]>([]);
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [staff, setStaff] = useState<any[]>([]);
+  const [admissionRules, setAdmissionRules] = useState<AdmissionRules>({
+    require_advance_for_enrolment: false,
+    auto_confirm_on_advance_payment: true,
+    require_tx_ref_for_non_cash: true,
+  });
 
   // Filters
   const [search, setSearch] = useState('');
@@ -90,7 +131,10 @@ export const FeesPage: React.FC = () => {
   } | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(todayIsoDate());
-  const [payMethod, setPayMethod] = useState<'UPI' | 'Bank Transfer' | 'Cash' | 'Card' | 'Payment Gateway' | 'Cheque'>('UPI');
+  const [payMethod, setPayMethod] = useState<(typeof PAYMENT_METHODS)[number]>('UPI');
+  const [payType, setPayType] = useState<PaymentType>('Installment');
+  const [payReceivedById, setPayReceivedById] = useState('');
+  const [payGatewayVerified, setPayGatewayVerified] = useState(true);
   const [payTxRef, setPayTxRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
   const [savingPay, setSavingPay] = useState(false);
@@ -106,7 +150,7 @@ export const FeesPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [feesRes, adjRes, refRes, structRes, crsRes] = await Promise.allSettled([
+      const [feesRes, adjRes, refRes, structRes, crsRes, staffRes] = await Promise.allSettled([
         hasPermission('fees.view') || hasPermission('fees.reports')
           ? api.listFees({
               page,
@@ -125,6 +169,7 @@ export const FeesPage: React.FC = () => {
           : Promise.resolve(null),
         api.listFeeStructures(),
         api.listCourses(true),
+        canCollect ? api.listUsers(true) : Promise.resolve(null),
       ]);
 
       if (feesRes.status === 'fulfilled' && feesRes.value) {
@@ -147,16 +192,22 @@ export const FeesPage: React.FC = () => {
       if (structRes.status === 'fulfilled') {
         if (structRes.value.data.migration_required) setMigrationRequired(true);
         setStructures(structRes.value.data.structures || []);
+        if (structRes.value.data.admission_rules) {
+          setAdmissionRules(structRes.value.data.admission_rules);
+        }
       }
       if (crsRes.status === 'fulfilled') {
         setCourses(crsRes.value.data.courses || []);
+      }
+      if (staffRes.status === 'fulfilled' && staffRes.value?.data?.users) {
+        setStaff(staffRes.value.data.users);
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load fee management workspace.');
     } finally {
       setLoading(false);
     }
-  }, [page, search, statusFilter, courseFilter, overdueOnly, hasPermission]);
+  }, [page, search, statusFilter, courseFilter, overdueOnly, hasPermission, canCollect]);
 
   useEffect(() => {
     loadFees();
@@ -165,6 +216,14 @@ export const FeesPage: React.FC = () => {
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payAccount) return;
+    if (
+      admissionRules.require_tx_ref_for_non_cash &&
+      ELECTRONIC_REF_METHODS.includes(payMethod) &&
+      !payTxRef.trim()
+    ) {
+      toast('error', 'Reference Required', `Transaction reference / UTR is required for ${payMethod} payments.`);
+      return;
+    }
     setSavingPay(true);
     try {
       const res = await api.recordPayment({
@@ -172,12 +231,18 @@ export const FeesPage: React.FC = () => {
         amount: Number(payAmount),
         payment_date: payDate,
         payment_method: payMethod,
+        payment_type: payType,
         transaction_reference: payTxRef.trim(),
         installment_id: payAccount.installment_id,
-        gateway_verified: true,
+        received_by_admin_id: payReceivedById ? Number(payReceivedById) : undefined,
+        gateway_verified: payMethod === 'Payment Gateway' ? payGatewayVerified : true,
         notes: payNotes.trim(),
       });
-      toast('success', 'Payment Recorded', `Receipt #${res.data.receipt_number}`);
+      toast(
+        'success',
+        res.data?.auto_confirmed_enrolment ? 'Payment Recorded & Enrolment Confirmed' : 'Payment Recorded',
+        `Receipt #${res.data.receipt_number}`
+      );
       setPayAccount(null);
       loadFees();
       if (res.data?.payment_id && res.data?.verification_status === 'Verified') {
@@ -402,7 +467,7 @@ export const FeesPage: React.FC = () => {
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">All Fee Statuses</option>
-              {['Unpaid', 'Partially Paid', 'Paid in Full', 'Overdue', 'Refunded', 'Cancelled'].map((s) => (
+              {FEE_STATUS_OPTIONS.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -497,13 +562,7 @@ export const FeesPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-3">
                         <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                            sf.fee_status === 'Paid in Full'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : sf.fee_status === 'Overdue'
-                              ? 'bg-red-50 text-red-700'
-                              : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                          }`}
+                          className={`rounded px-2 py-0.5 text-[10px] font-semibold ${getFeeStatusBadgeClass(sf.fee_status)}`}
                         >
                           {sf.fee_status}
                         </span>
@@ -522,6 +581,10 @@ export const FeesPage: React.FC = () => {
                               });
                               setPayAmount(String(sf.outstanding_balance));
                               setPayDate(todayIsoDate());
+                              setPayMethod('UPI');
+                              setPayType(Number(sf.total_paid || 0) <= 0 ? 'Advance' : 'Installment');
+                              setPayReceivedById(user?.id ? String(user.id) : '');
+                              setPayGatewayVerified(true);
                               setPayTxRef('');
                               setPayNotes('');
                             }}
@@ -658,6 +721,10 @@ export const FeesPage: React.FC = () => {
                             });
                             setPayAmount(String(d.remaining_due || 0));
                             setPayDate(todayIsoDate());
+                            setPayMethod('UPI');
+                            setPayType('Installment');
+                            setPayReceivedById(user?.id ? String(user.id) : '');
+                            setPayGatewayVerified(true);
                             setPayTxRef('');
                             setPayNotes(`Installment: ${d.title}`);
                           }}
@@ -862,7 +929,7 @@ export const FeesPage: React.FC = () => {
       {/* Quick Payment Collection Modal */}
       {payAccount && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                 <CreditCard className="h-4 w-4 text-emerald-600" /> Collect Fee Payment
@@ -877,10 +944,23 @@ export const FeesPage: React.FC = () => {
                   {payAccount.student_name} ({payAccount.admission_number})
                 </div>
                 <div className="text-slate-500">
-                  Max Collectible: <strong className="font-mono-tabular">₹{payAccount.outstanding.toLocaleString('en-IN')}</strong>
+                  Max Collectible: <strong className="font-mono-tabular">₹{payAccount.outstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Payment Type *</label>
+                  <select
+                    value={payType}
+                    onChange={(e) => setPayType(e.target.value as PaymentType)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="Advance">Advance Payment</option>
+                    <option value="Installment">Installment Payment</option>
+                    <option value="Full">Full Fee Payment</option>
+                    <option value="Other">Other Collection</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block font-medium mb-1">Amount (INR) *</label>
                   <input
@@ -894,6 +974,8 @@ export const FeesPage: React.FC = () => {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Date *</label>
                   <input
@@ -904,29 +986,61 @@ export const FeesPage: React.FC = () => {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
+                <div>
+                  <label className="block font-medium mb-1">Method *</label>
+                  <select
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as any)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block font-medium mb-1">Method *</label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as any)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-                >
-                  {['UPI', 'Bank Transfer', 'Cash', 'Card', 'Payment Gateway', 'Cheque'].map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">
+                    Transaction Ref / UTR{' '}
+                    {admissionRules.require_tx_ref_for_non_cash && ELECTRONIC_REF_METHODS.includes(payMethod) ? '*' : ''}
+                  </label>
+                  <input
+                    required={Boolean(admissionRules.require_tx_ref_for_non_cash && ELECTRONIC_REF_METHODS.includes(payMethod))}
+                    value={payTxRef}
+                    onChange={(e) => setPayTxRef(e.target.value)}
+                    placeholder={ELECTRONIC_REF_METHODS.includes(payMethod) ? 'Required UTR / Ref #' : 'Optional reference'}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Received By</label>
+                  <select
+                    value={payReceivedById}
+                    onChange={(e) => setPayReceivedById(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">Current User ({user?.full_name || 'Staff'})</option>
+                    {staff.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block font-medium mb-1">Transaction Reference / UTR</label>
-                <input
-                  value={payTxRef}
-                  onChange={(e) => setPayTxRef(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
-                />
-              </div>
+              {payMethod === 'Payment Gateway' && (
+                <label className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={payGatewayVerified}
+                    onChange={(e) => setPayGatewayVerified(e.target.checked)}
+                  />
+                  Gateway settlement confirmed (if unchecked or blank ref, saved as Pending Verification)
+                </label>
+              )}
               <div>
                 <label className="block font-medium mb-1">Notes</label>
                 <input
@@ -940,7 +1054,7 @@ export const FeesPage: React.FC = () => {
                   Cancel
                 </button>
                 <button type="submit" disabled={savingPay} className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white disabled:opacity-50">
-                  {savingPay ? 'Recording...' : 'Save Payment'}
+                  {savingPay ? 'Recording...' : 'Save Payment & View Receipt'}
                 </button>
               </div>
             </form>

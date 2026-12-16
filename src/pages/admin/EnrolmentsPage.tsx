@@ -16,6 +16,7 @@ import { AdminLayout } from '../../layouts/AdminLayout';
 import { useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
 import type {
+  AdmissionRules,
   Course,
   EnrolmentStatusType,
   EnrolmentSummary,
@@ -26,6 +27,7 @@ import type {
 import { formatDateOnly } from '../../utils/validation';
 import {
   INSTALLMENT_PLAN_OPTIONS,
+  addMonthsIso,
   buildEqualInstallmentDrafts,
   formatInstallmentPlanValue,
   parseInstallmentPlanCount,
@@ -63,12 +65,16 @@ function getEnrolmentStatusClass(status: string): string {
 
 function getPaymentBadgeClass(status?: string | null): string {
   switch (status) {
+    case 'Paid':
     case 'Paid in Full':
       return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900';
     case 'Partially Paid':
       return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900';
     case 'Overdue':
       return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900';
+    case 'Refund Pending':
+      return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900';
+    case 'Partially Refunded':
     case 'Refunded':
       return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-900';
     default:
@@ -79,6 +85,7 @@ function getPaymentBadgeClass(status?: string | null): string {
 export const EnrolmentsPage: React.FC = () => {
   const { navigate, user, hasPermission, toast } = useApp();
   const canViewFees = hasPermission('fees.view');
+  const canCollectFees = hasPermission('fees.collect') && user?.role_slug !== 'management_readonly';
   const canConfigureFees = hasPermission('fees.configure') && user?.role_slug !== 'management_readonly';
   const canApplyDiscount =
     (hasPermission('fees.discounts') || hasPermission('fees.configure')) &&
@@ -110,6 +117,11 @@ export const EnrolmentsPage: React.FC = () => {
   // Reference lists
   const [courses, setCourses] = useState<Course[]>([]);
   const [feeStructures, setFeeStructures] = useState<FeeStructure[]>([]);
+  const [admissionRules, setAdmissionRules] = useState<AdmissionRules>({
+    require_advance_for_enrolment: false,
+    auto_confirm_on_advance_payment: true,
+    require_tx_ref_for_non_cash: true,
+  });
   const [staff, setStaff] = useState<any[]>([]);
   const [enquiriesList, setEnquiriesList] = useState<EnquirySummary[]>([]);
 
@@ -142,6 +154,19 @@ export const EnrolmentsPage: React.FC = () => {
   const [additionalCharges, setAdditionalCharges] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('0');
   const [taxPercent, setTaxPercent] = useState('0');
+
+  // Advance Payment Before Enrolment
+  const [advanceAmount, setAdvanceAmount] = useState('0');
+  const [advanceDate, setAdvanceDate] = useState(todayIsoDate());
+  const [advanceMethod, setAdvanceMethod] = useState<
+    'UPI' | 'Bank Transfer' | 'Cash' | 'Card' | 'Payment Gateway' | 'Cheque' | 'Other'
+  >('UPI');
+  const [advanceTxRef, setAdvanceTxRef] = useState('');
+  const [advanceNotes, setAdvanceNotes] = useState('');
+  const [advanceReceivedById, setAdvanceReceivedById] = useState('');
+  const [advanceGatewayVerified, setAdvanceGatewayVerified] = useState(false);
+
+  // Remaining Balance Installment Plan
   const [installmentPlan, setInstallmentPlan] = useState<InstallmentPlanType>('Full Payment');
   const [intervalMode, setIntervalMode] = useState<'monthly' | 'custom_days'>('monthly');
   const [customIntervalDays, setCustomIntervalDays] = useState('30');
@@ -191,7 +216,12 @@ export const EnrolmentsPage: React.FC = () => {
       api.listEnquiries({ per_page: 100 }),
     ]);
     if (cRes.status === 'fulfilled') setCourses(cRes.value.data.courses || []);
-    if (fsRes.status === 'fulfilled') setFeeStructures(fsRes.value.data.structures || []);
+    if (fsRes.status === 'fulfilled') {
+      setFeeStructures(fsRes.value.data.structures || []);
+      if (fsRes.value.data.admission_rules) {
+        setAdmissionRules(fsRes.value.data.admission_rules);
+      }
+    }
     if (uRes.status === 'fulfilled') setStaff(uRes.value.data.users || []);
     if (eRes.status === 'fulfilled') {
       setEnquiriesList((eRes.value.data.items || []).filter((e: EnquirySummary) => e.status_name !== 'Converted'));
@@ -325,26 +355,58 @@ export const EnrolmentsPage: React.FC = () => {
     const tp = Math.min(100, Math.max(0, Number(taxPercent || 0)));
     const tax = Number(((net * tp) / 100).toFixed(2));
     const finalPayable = Number((net + tax).toFixed(2));
-    return { gross, disc, net, tax, finalPayable };
-  }, [courseFee, registrationFee, admissionFee, additionalCharges, discountAmount, taxPercent]);
+    const rawAdvance = canCollectFees ? Math.max(0, Number(Number(advanceAmount || 0).toFixed(2))) : 0;
+    const exceedsFinalPayable = rawAdvance > finalPayable + 0.009;
+    const clampedAdvance = Math.min(finalPayable, rawAdvance);
+    const isGatewayPending =
+      rawAdvance > 0 &&
+      advanceMethod === 'Payment Gateway' &&
+      (!advanceGatewayVerified || advanceTxRef.trim() === '');
+    const verifiedAdvance = isGatewayPending ? 0 : clampedAdvance;
+    const remainingBalance = Math.max(0, Number((finalPayable - verifiedAdvance).toFixed(2)));
+    return {
+      gross,
+      disc,
+      net,
+      tax,
+      finalPayable,
+      rawAdvance,
+      exceedsFinalPayable,
+      isGatewayPending,
+      verifiedAdvance,
+      remainingBalance,
+    };
+  }, [
+    courseFee,
+    registrationFee,
+    admissionFee,
+    additionalCharges,
+    discountAmount,
+    taxPercent,
+    canCollectFees,
+    advanceAmount,
+    advanceMethod,
+    advanceGatewayVerified,
+    advanceTxRef,
+  ]);
 
-  // Keep installment start date synchronized with admission date unless manually edited
+  // Keep installment start date synchronized with admission date (or +1 month when verified advance paid) unless manually edited
   useEffect(() => {
     if (!startDateEdited && admissionDate) {
-      setInstallmentStartDate(admissionDate);
+      setInstallmentStartDate(feePreview.verifiedAdvance > 0 ? addMonthsIso(admissionDate, 1) : admissionDate);
     }
-  }, [admissionDate, startDateEdited]);
+  }, [admissionDate, startDateEdited, feePreview.verifiedAdvance]);
 
-  // Automatically recalculate installment schedule when final payable, plan count, start date, or interval changes
+  // Automatically recalculate remaining-balance installment schedule when remainingBalance, plan count, start date, or interval changes
   useEffect(() => {
-    if (feePreview.finalPayable <= 0) {
+    if (feePreview.remainingBalance <= 0.009) {
       setInstallmentRows([]);
       return;
     }
     const planCount = installmentsAllowedForCourse ? parseInstallmentPlanCount(installmentPlan) : 1;
     setInstallmentRows(
       buildEqualInstallmentDrafts(
-        feePreview.finalPayable,
+        feePreview.remainingBalance,
         planCount,
         installmentStartDate || admissionDate,
         intervalMode,
@@ -352,7 +414,7 @@ export const EnrolmentsPage: React.FC = () => {
       )
     );
   }, [
-    feePreview.finalPayable,
+    feePreview.remainingBalance,
     installmentPlan,
     installmentsAllowedForCourse,
     installmentStartDate,
@@ -362,26 +424,26 @@ export const EnrolmentsPage: React.FC = () => {
   ]);
 
   const scheduleSummary = useMemo(() => {
+    const target = feePreview.remainingBalance;
     const total = Number(
       installmentRows.reduce((sum, r) => sum + Math.max(0, Number(r.amount_due || 0)), 0).toFixed(2)
     );
-    const diff = Number((feePreview.finalPayable - total).toFixed(2));
+    const diff = Number((target - total).toFixed(2));
     const allRowsValid =
       installmentRows.length > 0 &&
       installmentRows.every(
         (r) => Number(r.amount_due || 0) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(r.due_date)
       );
-    const isBalanced =
-      feePreview.finalPayable <= 0 || (allRowsValid && Math.abs(diff) <= 0.009);
-    return { total, diff, allRowsValid, isBalanced };
-  }, [installmentRows, feePreview.finalPayable]);
+    const isBalanced = target <= 0.009 || (allRowsValid && Math.abs(diff) <= 0.01);
+    return { target, total, diff, allRowsValid, isBalanced };
+  }, [installmentRows, feePreview.remainingBalance]);
 
   const handleResetEqualSplit = () => {
-    if (feePreview.finalPayable <= 0) return;
+    if (feePreview.remainingBalance <= 0.009) return;
     const planCount = installmentsAllowedForCourse ? parseInstallmentPlanCount(installmentPlan) : 1;
     setInstallmentRows(
       buildEqualInstallmentDrafts(
-        feePreview.finalPayable,
+        feePreview.remainingBalance,
         planCount,
         installmentStartDate || admissionDate,
         intervalMode,
@@ -391,14 +453,14 @@ export const EnrolmentsPage: React.FC = () => {
   };
 
   const handleAutoBalanceFinalRow = () => {
-    if (installmentRows.length === 0 || feePreview.finalPayable <= 0) return;
+    if (installmentRows.length === 0 || feePreview.remainingBalance <= 0.009) return;
     const lastIdx = installmentRows.length - 1;
     const prefixTotal = installmentRows
       .slice(0, lastIdx)
       .reduce((sum, r) => sum + Math.max(0, Number(r.amount_due || 0)), 0);
-    const targetLast = Number((feePreview.finalPayable - prefixTotal).toFixed(2));
+    const targetLast = Number((feePreview.remainingBalance - prefixTotal).toFixed(2));
     if (targetLast <= 0) {
-      toast('warning', 'Cannot Auto-Balance', 'Earlier installments exceed or equal the Final Payable amount.');
+      toast('warning', 'Cannot Auto-Balance', 'Earlier installments exceed or equal the Remaining Balance.');
       return;
     }
     setInstallmentRows((prev) =>
@@ -442,6 +504,13 @@ export const EnrolmentsPage: React.FC = () => {
     setAdditionalCharges('0');
     setDiscountAmount('0');
     setTaxPercent('0');
+    setAdvanceAmount('0');
+    setAdvanceDate(today);
+    setAdvanceMethod('UPI');
+    setAdvanceTxRef('');
+    setAdvanceNotes('');
+    setAdvanceReceivedById(user ? String(user.id) : '');
+    setAdvanceGatewayVerified(false);
     setInstallmentPlan('Full Payment');
     setIntervalMode('monthly');
     setCustomIntervalDays('30');
@@ -458,10 +527,13 @@ export const EnrolmentsPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleSubmitEnrolment = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitEnrolment = async (saveAsPending: boolean) => {
     if (mode === 'convert' && !selectedEnquiryId) {
       toast('warning', 'Select Enquiry', 'Choose an existing enquiry to convert.');
+      return;
+    }
+    if (!fullName.trim() || !mobileNumber.trim()) {
+      toast('warning', 'Required Fields', 'Student full name and mobile number are required.');
       return;
     }
     if (!courseId) {
@@ -472,11 +544,43 @@ export const EnrolmentsPage: React.FC = () => {
       toast('warning', 'Confirm Duplicate', 'Review the duplicate student warning and confirm to proceed.');
       return;
     }
-    if (canCustomizeSchedule && feePreview.finalPayable > 0 && !scheduleSummary.isBalanced) {
+    if (feePreview.exceedsFinalPayable) {
+      toast(
+        'warning',
+        'Invalid Advance Amount',
+        `Advance payment cannot exceed Final Payable fee (₹${feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}).`
+      );
+      return;
+    }
+    if (
+      canCollectFees &&
+      feePreview.rawAdvance > 0 &&
+      admissionRules.require_tx_ref_for_non_cash &&
+      ['UPI', 'Bank Transfer', 'Card', 'Cheque'].includes(advanceMethod) &&
+      !advanceTxRef.trim()
+    ) {
+      toast('warning', 'Reference Required', `Transaction reference number is required for ${advanceMethod} advance payments.`);
+      return;
+    }
+    if (
+      !saveAsPending &&
+      admissionRules.require_advance_for_enrolment &&
+      feePreview.finalPayable > 0 &&
+      feePreview.rawAdvance <= 0 &&
+      enrolStatus !== 'Admission Pending'
+    ) {
+      toast(
+        'warning',
+        'Advance Required',
+        'Admissions Rules require an advance payment to confirm enrolment. Enter an advance amount or click "Save as Pending Admission".'
+      );
+      return;
+    }
+    if (canCustomizeSchedule && feePreview.remainingBalance > 0.009 && !scheduleSummary.isBalanced) {
       toast(
         'warning',
         'Check Installment Schedule',
-        `Installment amounts must all be positive and sum to ₹${feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`
+        `Installment amounts must all be positive and sum to Remaining Balance (₹${feePreview.remainingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}).`
       );
       return;
     }
@@ -501,10 +605,11 @@ export const EnrolmentsPage: React.FC = () => {
         duration_label: durationLabel.trim(),
         counsellor_admin_id: counsellorId ? Number(counsellorId) : undefined,
         trainer_admin_id: trainerId ? Number(trainerId) : undefined,
-        enrolment_status: enrolStatus,
+        enrolment_status: saveAsPending ? 'Admission Pending' : enrolStatus,
+        save_as_pending: saveAsPending,
         admission_number: admissionNumber.trim() || undefined,
         remarks: remarks.trim(),
-        installment_plan: effectivePlan,
+        installment_plan: feePreview.remainingBalance <= 0.009 ? 'Full Payment' : effectivePlan,
         confirm_duplicate: confirmDuplicate,
       };
 
@@ -518,7 +623,19 @@ export const EnrolmentsPage: React.FC = () => {
       if (canApplyDiscount) {
         payload.discount_amount = Number(discountAmount || 0);
       }
-      if (canCustomizeSchedule && feePreview.finalPayable > 0 && installmentRows.length > 0) {
+      if (canCollectFees && feePreview.rawAdvance > 0) {
+        payload.advance_payment = {
+          amount: feePreview.rawAdvance,
+          payment_date: advanceDate || admissionDate,
+          payment_method: advanceMethod,
+          transaction_reference: advanceTxRef.trim(),
+          notes: advanceNotes.trim(),
+          received_by_admin_id: advanceReceivedById ? Number(advanceReceivedById) : undefined,
+          gateway_verified: advanceGatewayVerified,
+          idempotency_key: `adv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+        };
+      }
+      if (canCustomizeSchedule && feePreview.remainingBalance > 0.009 && installmentRows.length > 0) {
         payload.installment_start_date = installmentStartDate || admissionDate;
         payload.interval_days = intervalMode === 'custom_days' ? Math.max(1, Number(customIntervalDays || 30)) : 0;
         payload.installments = installmentRows.map((r, idx) => ({
@@ -531,11 +648,25 @@ export const EnrolmentsPage: React.FC = () => {
 
       const res = await api.saveEnrolment(payload);
 
-      toast('success', 'Student Enrolled', `Admission #${res.data.admission_number || ''} created.`);
+      if (res.data?.advance_payment_id && res.data?.advance_verification_status === 'Verified') {
+        toast(
+          'success',
+          'Enrolled & Advance Receipt Ready',
+          `Admission #${res.data.admission_number || ''} · Receipt #${res.data.advance_receipt_number || ''}`
+        );
+      } else if (res.data?.enrolment_status === 'Admission Pending') {
+        toast('info', 'Saved as Admission Pending', `Admission #${res.data.admission_number || ''} saved.`);
+      } else {
+        toast('success', 'Student Enrolled', `Admission #${res.data.admission_number || ''} created.`);
+      }
       setModalOpen(false);
       loadData();
       if (res.data?.id) {
-        navigate(`/enrolments/${res.data.id}`);
+        const receiptParam =
+          res.data.advance_payment_id && res.data.advance_verification_status === 'Verified'
+            ? `?receipt_payment_id=${res.data.advance_payment_id}`
+            : '';
+        navigate(`/enrolments/${res.data.id}${receiptParam}`);
       }
     } catch (err) {
       if (err instanceof ApiError && err.errors && (err.errors as any).requires_confirmation) {
@@ -547,6 +678,11 @@ export const EnrolmentsPage: React.FC = () => {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmitEnrolment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitEnrolment(false);
   };
 
   const trainers = staff.filter((s) => s.role_slug === 'trainer' || s.role_slug === 'admin' || s.role_slug === 'super_admin');
@@ -709,7 +845,7 @@ export const EnrolmentsPage: React.FC = () => {
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
           >
             <option value="">All Fee Statuses</option>
-            {['Unpaid', 'Partially Paid', 'Paid in Full', 'Overdue', 'Refunded', 'Cancelled'].map((ps) => (
+            {['Unpaid', 'Partially Paid', 'Paid', 'Overdue', 'Refund Pending', 'Partially Refunded', 'Refunded', 'Cancelled'].map((ps) => (
               <option key={ps} value={ps}>
                 {ps}
               </option>
@@ -1288,10 +1424,10 @@ export const EnrolmentsPage: React.FC = () => {
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="block text-[11px] text-slate-500 mb-1">Installment Plan</label>
+                    <label className="block text-[11px] text-slate-500 mb-1">Remaining Balance Installment Plan</label>
                     <select
-                      value={installmentsAllowedForCourse ? installmentPlan : 'Full Payment'}
-                      disabled={!installmentsAllowedForCourse}
+                      value={feePreview.remainingBalance <= 0.009 ? 'Full Payment' : installmentsAllowedForCourse ? installmentPlan : 'Full Payment'}
+                      disabled={!installmentsAllowedForCourse || feePreview.remainingBalance <= 0.009}
                       onChange={(e) => setInstallmentPlan(e.target.value as InstallmentPlanType)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:disabled:bg-slate-800"
                     >
@@ -1304,19 +1440,192 @@ export const EnrolmentsPage: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Advance Payment / Initial Collection Section */}
+                {canCollectFees && (
+                  <div className="rounded-lg border border-indigo-200 bg-white p-3.5 space-y-3 dark:border-indigo-900/50 dark:bg-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          Advance Payment / Initial Collection
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Collect an initial payment before enrolment confirmation. Installments split only the remaining balance.
+                        </div>
+                      </div>
+                      {admissionRules.require_advance_for_enrolment && (
+                        <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+                          Advance Required to Confirm
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] text-slate-500 mb-1">Advance Amount (INR)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={feePreview.finalPayable}
+                          step="0.01"
+                          value={advanceAmount}
+                          onChange={(e) => setAdvanceAmount(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-sm dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {[0, 5000, 10000, 15000].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={preset > feePreview.finalPayable}
+                              onClick={() => setAdvanceAmount(String(preset))}
+                              className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              ₹{preset.toLocaleString('en-IN')}
+                            </button>
+                          ))}
+                          {feePreview.finalPayable > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setAdvanceAmount(feePreview.finalPayable.toFixed(2))}
+                              className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            >
+                              Full Fee
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">Payment Date</label>
+                        <input
+                          type="date"
+                          value={advanceDate}
+                          onChange={(e) => setAdvanceDate(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">Payment Method</label>
+                        <select
+                          value={advanceMethod}
+                          onChange={(e) => setAdvanceMethod(e.target.value as any)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          {['UPI', 'Bank Transfer', 'Cash', 'Card', 'Payment Gateway', 'Cheque', 'Other'].map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {feePreview.rawAdvance > 0 && (
+                        <>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">
+                              Transaction Reference{' '}
+                              {admissionRules.require_tx_ref_for_non_cash &&
+                              ['UPI', 'Bank Transfer', 'Card', 'Cheque'].includes(advanceMethod)
+                                ? '*'
+                                : '(Optional)'}
+                            </label>
+                            <input
+                              value={advanceTxRef}
+                              onChange={(e) => setAdvanceTxRef(e.target.value)}
+                              placeholder="UTR / Ref / Cheque #"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-950"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-500 mb-1">Received By</label>
+                            <select
+                              value={advanceReceivedById}
+                              onChange={(e) => setAdvanceReceivedById(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                            >
+                              {staff.map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.full_name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] text-slate-500 mb-1">Payment Notes</label>
+                            <input
+                              value={advanceNotes}
+                              onChange={(e) => setAdvanceNotes(e.target.value)}
+                              placeholder="Optional initial collection notes..."
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                            />
+                          </div>
+                          {advanceMethod === 'Payment Gateway' && (
+                            <div className="sm:col-span-4 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={advanceGatewayVerified}
+                                  onChange={(e) => setAdvanceGatewayVerified(e.target.checked)}
+                                />
+                                Confirm Gateway transaction is settled and verified (with reference #)
+                              </label>
+                              {feePreview.isGatewayPending && (
+                                <div className="mt-1">
+                                  Unverified gateway payments are saved as <strong>Pending Verification</strong> and keep the student in <strong>Admission Pending</strong> status until verified.
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {feePreview.exceedsFinalPayable && (
+                      <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                        Advance payment cannot exceed Final Payable (₹{feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}).
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Live Final Payable / Advance / Remaining Balance Strip */}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-500">Final Payable</div>
+                    <div className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                      ₹{feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900/50 dark:bg-emerald-950/30">
+                    <div className="text-[10px] uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                      {feePreview.isGatewayPending ? 'Advance (Pending Verification)' : 'Advance Collected Now'}
+                    </div>
+                    <div className="font-mono-tabular text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                      ₹{feePreview.verifiedAdvance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 dark:border-indigo-900/50 dark:bg-indigo-950/30">
+                    <div className="text-[10px] uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                      Remaining Balance (Installment Base)
+                    </div>
+                    <div className="font-mono-tabular text-sm font-bold text-indigo-700 dark:text-indigo-300">
+                      ₹{feePreview.remainingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Dynamic Installment Schedule Section */}
-                {feePreview.finalPayable > 0 && installmentRows.length > 0 && (
+                {feePreview.remainingBalance > 0.009 && installmentRows.length > 0 ? (
                   <div className="border-t border-slate-200 pt-3.5 space-y-3 dark:border-slate-800">
                     <div className="flex flex-wrap items-end justify-between gap-2">
                       <div>
                         <div className="text-xs font-bold text-slate-900 dark:text-white">
-                          Installment Schedule ({installmentRows.length}{' '}
+                          Remaining Balance Installment Schedule ({installmentRows.length}{' '}
                           {installmentRows.length === 1 ? 'Installment' : 'Installments'})
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {canCustomizeSchedule
-                            ? 'Adjust individual amounts, due dates, or intervals before saving.'
-                            : 'Auto-calculated schedule based on selected installment plan.'}
+                            ? 'Calculated on Remaining Balance after Advance. Adjust individual amounts or due dates before saving.'
+                            : 'Auto-calculated schedule based on Remaining Balance after Advance.'}
                         </div>
                       </div>
 
@@ -1534,20 +1843,24 @@ export const EnrolmentsPage: React.FC = () => {
                     >
                       <span className="font-medium">
                         {scheduleSummary.isBalanced
-                          ? 'Schedule balanced: installment sum matches Final Payable exactly.'
+                          ? 'Schedule balanced: installment sum matches Remaining Balance exactly.'
                           : !scheduleSummary.allRowsValid
                           ? 'Every installment requires a positive amount and valid due date.'
-                          : `Installment sum differs from Final Payable by ${
+                          : `Installment sum differs from Remaining Balance by ${
                               scheduleSummary.diff > 0 ? '+' : '-'
                             }₹${Math.abs(scheduleSummary.diff).toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`}
                       </span>
                       <span className="font-mono-tabular font-bold">
                         Scheduled: ₹{scheduleSummary.total.toLocaleString('en-IN', { minimumFractionDigits: 2 })} / ₹
-                        {feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        {feePreview.remainingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                   </div>
-                )}
+                ) : feePreview.finalPayable > 0 && feePreview.verifiedAdvance >= feePreview.finalPayable - 0.01 ? (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                    Full course fee is covered by the initial advance payment — no remaining installments required.
+                  </div>
+                ) : null}
               </div>
 
               <div>
@@ -1561,7 +1874,7 @@ export const EnrolmentsPage: React.FC = () => {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -1570,11 +1883,23 @@ export const EnrolmentsPage: React.FC = () => {
                   Cancel
                 </button>
                 <button
+                  type="button"
+                  disabled={submitting || feePreview.exceedsFinalPayable}
+                  onClick={() => submitEnrolment(true)}
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  Save as Pending Admission
+                </button>
+                <button
                   type="submit"
-                  disabled={submitting || (canCustomizeSchedule && feePreview.finalPayable > 0 && !scheduleSummary.isBalanced)}
+                  disabled={
+                    submitting ||
+                    feePreview.exceedsFinalPayable ||
+                    (canCustomizeSchedule && feePreview.remainingBalance > 0.009 && !scheduleSummary.isBalanced)
+                  }
                   className="rounded-lg bg-[var(--crm-btn-bg)] px-5 py-2 text-xs font-semibold text-white disabled:opacity-50"
                 >
-                  {submitting ? 'Creating Enrolment...' : 'Confirm Student Enrolment'}
+                  {submitting ? 'Saving...' : 'Confirm Student Enrolment'}
                 </button>
               </div>
             </form>

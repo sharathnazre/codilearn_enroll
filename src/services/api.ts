@@ -221,6 +221,11 @@ export function stripBasePath(rawPath: string): string {
       path = '/';
     }
   }
+  const qIdx = path.indexOf('?');
+  if (qIdx >= 0) path = path.slice(0, qIdx);
+  const hIdx = path.indexOf('#');
+  if (hIdx >= 0) path = path.slice(0, hIdx);
+
   if (!path.startsWith('/')) {
     path = `/${path}`;
   }
@@ -240,12 +245,20 @@ export function stripBasePath(rawPath: string): string {
 
 export function buildAppPath(routePath: string): string {
   const basePath = getBasePath();
+  const qIdx = routePath.indexOf('?');
+  const hIdx = routePath.indexOf('#');
+  let splitAt = -1;
+  if (qIdx >= 0 && hIdx >= 0) splitAt = Math.min(qIdx, hIdx);
+  else if (qIdx >= 0) splitAt = qIdx;
+  else if (hIdx >= 0) splitAt = hIdx;
+  const suffix = splitAt >= 0 ? routePath.slice(splitAt) : '';
+
   const internal = stripBasePath(routePath);
   const formatted = formatCanonicalRoutePath(internal);
   if (formatted === '/') {
-    return basePath ? `${basePath}/` : '/';
+    return `${basePath ? `${basePath}/` : '/'}${suffix}`;
   }
-  return `${basePath}${formatted}`;
+  return `${basePath}${formatted}${suffix}`;
 }
 
 export function buildAppUrl(routePath = '/'): string {
@@ -694,7 +707,18 @@ export const api = {
     }),
   viewEnrolment: (id: number) => request<any>('enrolments/view.php', { query: { id } }),
   saveEnrolment: (payload: Record<string, any>) =>
-    request<{ id: number; admission_number?: string; student_fee_id?: number; enrolment_status?: string }>('enrolments/save.php', {
+    request<{
+      id: number;
+      admission_number?: string;
+      student_fee_id?: number;
+      enrolment_status?: string;
+      final_payable?: number;
+      verified_advance_paid?: number;
+      remaining_balance?: number;
+      advance_payment_id?: number | null;
+      advance_receipt_number?: string | null;
+      advance_verification_status?: string | null;
+    }>('enrolments/save.php', {
       method: 'POST',
       body: payload,
     }),
@@ -720,7 +744,15 @@ export const api = {
 
   // Student Fee Management
   listFeeStructures: () =>
-    request<{ migration_required?: boolean; structures: any[] }>('fees/structures.php'),
+    request<{
+      migration_required?: boolean;
+      structures: any[];
+      admission_rules?: {
+        require_advance_for_enrolment: boolean;
+        auto_confirm_on_advance_payment: boolean;
+        require_tx_ref_for_non_cash: boolean;
+      };
+    }>('fees/structures.php'),
   saveFeeStructure: (payload: Record<string, any>) =>
     request<any>('fees/structures.php', { method: 'POST', body: payload }),
   listFees: (query: Record<string, any> = {}) =>
@@ -758,6 +790,7 @@ export const api = {
       payment_id: number;
       receipt_number: string;
       verification_status: string;
+      auto_confirmed_enrolment?: boolean;
       summary: any;
     }>('fees/payments.php', { method: 'POST', body });
   },

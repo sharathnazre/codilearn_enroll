@@ -19,7 +19,7 @@ $body = Security::getJsonBody();
 $group = Validator::cleanString($body['group'] ?? '', 64);
 $values = isset($body['values']) && is_array($body['values']) ? $body['values'] : null;
 
-$allowedGroups = ['general', 'header', 'footer', 'enquiry_form', 'autosave', 'email', 'social'];
+$allowedGroups = ['general', 'header', 'footer', 'enquiry_form', 'autosave', 'email', 'social', 'admissions'];
 if (!in_array($group, $allowedGroups, true) || $values === null) {
     Response::error('Valid settings group and values object are required.', 422);
 }

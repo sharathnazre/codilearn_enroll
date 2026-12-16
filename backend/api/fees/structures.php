@@ -45,6 +45,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         Response::ok([
             'migration_required' => true,
             'structures' => $fallback,
+            'admission_rules' => FeeHelper::getAdmissionRules($pdo),
         ]);
     }
 
@@ -71,6 +72,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     Response::ok([
         'migration_required' => false,
         'structures' => $rows,
+        'admission_rules' => FeeHelper::getAdmissionRules($pdo),
     ]);
 }
 

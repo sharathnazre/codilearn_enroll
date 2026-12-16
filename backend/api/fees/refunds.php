@@ -155,12 +155,19 @@ try {
         Response::error('Student fee account not found.', 404);
     }
 
-    $refundableBalance = FeeHelper::roundMoney((float)$sf['total_paid'] - (float)$sf['total_refunded']);
+    $pendingStmt = $pdo->prepare(
+        "SELECT COALESCE(SUM(amount), 0) FROM crm_refunds WHERE student_fee_id = :sfid AND status IN ('Requested','Approved')"
+    );
+    $pendingStmt->execute([':sfid' => $studentFeeId]);
+    $pendingRefunds = (float)$pendingStmt->fetchColumn();
+
+    $refundableBalance = FeeHelper::roundMoney((float)$sf['total_paid'] - (float)$sf['total_refunded'] - $pendingRefunds);
     if ($refundableBalance <= 0 || $amount > $refundableBalance + 0.01) {
         $pdo->rollBack();
-        Response::error(sprintf('Refund amount (%.2f) exceeds refundable paid balance (%.2f).', $amount, max(0.0, $refundableBalance)), 422);
+        Response::error(sprintf('Refund amount (%.2f) exceeds available refundable paid balance (%.2f).', $amount, max(0.0, $refundableBalance)), 422);
     }
 
+    $dbRefundMethod = FeeHelper::normalizePaymentMethodForTable($pdo, 'crm_refunds', 'refund_method', $method);
     $status = $autoProcess ? 'Processed' : 'Requested';
     $ins = $pdo->prepare(
         "INSERT INTO crm_refunds (
@@ -176,7 +183,7 @@ try {
         ':enid' => (int)$sf['enrolment_id'],
         ':pid' => $paymentId,
         ':amt' => $amount,
-        ':rm' => $method,
+        ':rm' => $dbRefundMethod,
         ':tx' => $txRef !== '' ? $txRef : null,
         ':rsn' => $reason,
         ':st' => $status,
@@ -186,7 +193,7 @@ try {
     ]);
     $refundId = (int)$pdo->lastInsertId();
 
-    $summary = $autoProcess ? FeeHelper::recalculateStudentFee($pdo, $studentFeeId) : null;
+    $summary = FeeHelper::recalculateStudentFee($pdo, $studentFeeId);
 
     Auth::auditLog($pdo, (int)$actor['id'], 'refunds', $autoProcess ? 'refund_processed' : 'refund_requested', $studentFeeId, [
         'total_paid' => $sf['total_paid'],

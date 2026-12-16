@@ -5,6 +5,7 @@ require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
 use App\EnrolmentHelper;
+use App\FeeHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -118,6 +119,29 @@ if ($canViewFees && SchemaCompat::hasTable($pdo, 'crm_student_fees')) {
         );
         $refStmt->execute([':sfid' => $studentFeeId]);
         $refunds = $refStmt->fetchAll();
+
+        // Compute derived summary totals (Advance vs Subsequent, Net Collected, Overdue count)
+        $hasPaymentType = SchemaCompat::hasColumn($pdo, 'crm_payments', 'payment_type');
+        $totalAdvancePaid = 0.0;
+        foreach ($payments as $pRow) {
+            if (($pRow['verification_status'] ?? '') === 'Verified' && empty($pRow['is_reversed'])) {
+                if ($hasPaymentType && (($pRow['payment_type'] ?? 'Installment') === 'Advance')) {
+                    $totalAdvancePaid = FeeHelper::roundMoney($totalAdvancePaid + (float)$pRow['amount']);
+                }
+            }
+        }
+        $totalPaidVal = FeeHelper::roundMoney((float)$feeAccount['total_paid']);
+        $totalRefundedVal = FeeHelper::roundMoney((float)$feeAccount['total_refunded']);
+        $overdueCount = 0;
+        foreach ($installments as $instRow) {
+            if (($instRow['status'] ?? '') === 'Overdue') {
+                $overdueCount++;
+            }
+        }
+        $feeAccount['total_advance_paid'] = $totalAdvancePaid;
+        $feeAccount['subsequent_paid'] = max(0.0, FeeHelper::roundMoney($totalPaidVal - $totalAdvancePaid));
+        $feeAccount['net_collected'] = max(0.0, FeeHelper::roundMoney($totalPaidVal - $totalRefundedVal));
+        $feeAccount['overdue_installments_count'] = $overdueCount;
     }
 }
 
@@ -233,6 +257,7 @@ Response::ok([
         'summary' => null,
         'note' => 'Batch attendance tracking is an optional future module and is not enabled yet.',
     ],
+    'admission_rules' => FeeHelper::getAdmissionRules($pdo),
     'permissions_context' => [
         'can_edit_profile' => EnrolmentHelper::canAccessEnrolment($user, $enrolment, 'edit') && !$isTrainer,
         'can_edit_status' => EnrolmentHelper::canAccessEnrolment($user, $enrolment, 'edit'),

@@ -204,6 +204,97 @@ if ($action === 'create' || $action === 'convert') {
         }
     }
 
+    // Extract & validate optional Advance Payment Before Enrolment
+    $advRaw = isset($body['advance_payment']) && is_array($body['advance_payment']) ? $body['advance_payment'] : [];
+    $advAmountRaw = $advRaw['amount'] ?? ($body['advance_amount'] ?? 0);
+    $advAmount = is_numeric($advAmountRaw) ? FeeHelper::roundMoney((float)$advAmountRaw) : 0.0;
+    $advMethod = Validator::cleanString((string)($advRaw['payment_method'] ?? ($body['advance_payment_method'] ?? 'UPI')), 40);
+    $advDate = Validator::cleanString((string)($advRaw['payment_date'] ?? ($body['advance_payment_date'] ?? $admissionDate)), 20);
+    $advTxRef = Validator::cleanString((string)($advRaw['transaction_reference'] ?? ($body['advance_transaction_reference'] ?? '')), 120);
+    $advNotes = Validator::cleanString((string)($advRaw['notes'] ?? ($body['advance_notes'] ?? '')), 500);
+    $advReceivedById = isset($advRaw['received_by_admin_id']) && is_numeric($advRaw['received_by_admin_id'])
+        ? (int)$advRaw['received_by_admin_id']
+        : (isset($body['advance_received_by_admin_id']) && is_numeric($body['advance_received_by_admin_id']) ? (int)$body['advance_received_by_admin_id'] : (int)$user['id']);
+    $advGatewayVerified = !empty($advRaw['gateway_verified']) || !empty($body['advance_gateway_verified']);
+    $advIdempotencyKey = Validator::cleanString((string)($advRaw['idempotency_key'] ?? ($body['advance_idempotency_key'] ?? '')), 80);
+
+    if ($advAmount < 0) {
+        Response::error('Advance payment amount cannot be negative.', 422);
+    }
+
+    // Prevent duplicate enrolment + advance creation on retry
+    if ($advIdempotencyKey !== '' && SchemaCompat::hasTable($pdo, 'crm_payments')) {
+        $idemChk = $pdo->prepare(
+            "SELECT p.id, p.student_fee_id, p.enrolment_id, p.receipt_number, p.verification_status, p.amount,
+                    en.admission_number, en.enrolment_status, sf.final_payable, sf.outstanding_balance
+             FROM crm_payments p
+             INNER JOIN crm_enrolments en ON en.id = p.enrolment_id
+             INNER JOIN crm_student_fees sf ON sf.id = p.student_fee_id
+             WHERE p.idempotency_key = :ik
+             LIMIT 1"
+        );
+        $idemChk->execute([':ik' => $advIdempotencyKey]);
+        if ($dupAdv = $idemChk->fetch()) {
+            Response::ok([
+                'id' => (int)$dupAdv['enrolment_id'],
+                'admission_number' => (string)$dupAdv['admission_number'],
+                'enrolment_status' => (string)$dupAdv['enrolment_status'],
+                'student_fee_id' => (int)$dupAdv['student_fee_id'],
+                'final_payable' => (float)$dupAdv['final_payable'],
+                'verified_advance_paid' => $dupAdv['verification_status'] === 'Verified' ? (float)$dupAdv['amount'] : 0.0,
+                'remaining_balance' => (float)$dupAdv['outstanding_balance'],
+                'advance_payment_id' => (int)$dupAdv['id'],
+                'advance_receipt_number' => (string)$dupAdv['receipt_number'],
+                'advance_verification_status' => (string)$dupAdv['verification_status'],
+                'duplicate_prevented' => true,
+            ], 'Enrolment and advance payment already recorded.');
+        }
+    }
+
+    if ($advAmount > 0 && !Auth::hasPermission($user, 'fees.collect')) {
+        Response::error('You do not have permission (fees.collect) to collect advance payments.', 403);
+    }
+
+    $effCourseFee = $canConfigureFees && isset($body['course_fee']) && is_numeric($body['course_fee'])
+        ? (float)$body['course_fee']
+        : (float)($structure['standard_fee'] ?? 0.0);
+    $effRegFee = $canConfigureFees && isset($body['registration_fee']) && is_numeric($body['registration_fee'])
+        ? (float)$body['registration_fee']
+        : (float)($structure['registration_fee'] ?? 0.0);
+    $effAdmFee = $canConfigureFees && isset($body['admission_fee']) && is_numeric($body['admission_fee'])
+        ? (float)$body['admission_fee']
+        : (float)($structure['admission_fee'] ?? 0.0);
+    $effAddFee = $canConfigureFees && isset($body['additional_charges']) && is_numeric($body['additional_charges'])
+        ? (float)$body['additional_charges']
+        : (float)($structure['additional_charges'] ?? 0.0);
+    $effDiscount = $canApplyDiscount ? $requestedDiscount : 0.0;
+    $effTaxPct = $canConfigureFees && isset($body['tax_percent']) && is_numeric($body['tax_percent'])
+        ? (float)$body['tax_percent']
+        : (float)($structure['tax_percent'] ?? 0.0);
+
+    $estBreakdown = FeeHelper::computeBreakdown($effCourseFee, $effRegFee, $effAdmFee, $effAddFee, $effDiscount, $effTaxPct);
+    if ($advAmount > $estBreakdown['final_payable'] + 0.01) {
+        Response::error(
+            sprintf('Advance payment (%.2f) cannot exceed Final Payable fee (%.2f).', $advAmount, $estBreakdown['final_payable']),
+            422
+        );
+    }
+
+    $rules = FeeHelper::getAdmissionRules($pdo);
+    $saveAsPending = !empty($body['save_as_pending']);
+    $advWillBePending = ($advAmount > 0 && $advMethod === 'Payment Gateway' && (!$advGatewayVerified || $advTxRef === ''));
+
+    if ($saveAsPending || $advWillBePending) {
+        $enrolStatus = 'Admission Pending';
+    } elseif (!empty($rules['require_advance_for_enrolment']) && $estBreakdown['final_payable'] > 0 && $advAmount <= 0 && $enrolStatus !== 'Admission Pending') {
+        Response::error(
+            'Advance payment is required to confirm enrolment under Admissions Rules. Collect an advance payment or choose "Save as Pending Admission".',
+            422
+        );
+    } elseif ($advAmount > 0 && !$advWillBePending && $enrolStatus === 'Admission Pending' && !empty($rules['auto_confirm_on_advance_payment'])) {
+        $enrolStatus = 'Enrolled';
+    }
+
     $pdo->beginTransaction();
     try {
         $admissionId = null;
@@ -277,6 +368,7 @@ if ($action === 'create' || $action === 'convert') {
         ]);
         $enrolmentId = (int)$pdo->lastInsertId();
 
+        $feeMeta = [];
         $studentFeeId = FeeHelper::createStudentFeeAccount($pdo, $enrolmentId, [
             'course_id' => $courseId,
             'course_fee' => $canConfigureFees ? ($body['course_fee'] ?? null) : null,
@@ -287,19 +379,31 @@ if ($action === 'create' || $action === 'convert') {
             'tax_percent' => $canConfigureFees ? ($body['tax_percent'] ?? null) : null,
             'installment_plan' => $requestedPlan,
             'installments' => $canCustomizeSchedule ? $requestedInstallments : [],
-            'installment_start_date' => $canCustomizeSchedule ? ($body['installment_start_date'] ?? $admissionDate) : $admissionDate,
+            'installment_start_date' => $canCustomizeSchedule ? ($body['installment_start_date'] ?? null) : null,
             'interval_days' => $canCustomizeSchedule ? ($body['interval_days'] ?? 0) : 0,
             'admission_date' => $admissionDate,
             'fee_notes' => $body['fee_notes'] ?? '',
-        ], (int)$user['id']);
+            'advance_payment' => $advAmount > 0 ? [
+                'amount' => $advAmount,
+                'payment_date' => $advDate,
+                'payment_method' => $advMethod,
+                'transaction_reference' => $advTxRef,
+                'notes' => $advNotes,
+                'received_by_admin_id' => $advReceivedById,
+                'gateway_verified' => $advGatewayVerified,
+                'idempotency_key' => $advIdempotencyKey,
+            ] : null,
+        ], (int)$user['id'], $feeMeta);
 
         if ($enquiryId !== null) {
             Auth::logActivity(
                 $pdo,
                 $enquiryId,
                 (int)$user['id'],
-                'converted_to_enrolment',
-                "Enrolled as {$admissionNumber} in {$courseName}"
+                $enrolStatus === 'Admission Pending' ? 'admission_pending_created' : 'converted_to_enrolment',
+                $enrolStatus === 'Admission Pending'
+                    ? "Saved pending admission {$admissionNumber} for {$courseName}"
+                    : "Enrolled as {$admissionNumber} in {$courseName}"
             );
         }
 
@@ -309,6 +413,8 @@ if ($action === 'create' || $action === 'convert') {
             'course_name' => $courseName,
             'enrolment_status' => $enrolStatus,
             'student_fee_id' => $studentFeeId,
+            'advance_amount' => $advAmount,
+            'advance_receipt_number' => $feeMeta['advance_receipt_number'] ?? null,
         ]);
 
         $pdo->commit();
@@ -319,11 +425,27 @@ if ($action === 'create' || $action === 'convert') {
         throw $e;
     }
 
+    $msg = 'Student enrolment created successfully.';
+    if ($advWillBePending) {
+        $msg = 'Student saved as Admission Pending until Gateway advance payment reference is verified.';
+    } elseif (!empty($feeMeta['advance_receipt_number'])) {
+        $msg = sprintf('Student enrolled and advance receipt #%s generated.', $feeMeta['advance_receipt_number']);
+    } elseif ($enrolStatus === 'Admission Pending') {
+        $msg = 'Student saved as Admission Pending. Collect advance payment anytime to confirm enrolment.';
+    }
+
     Response::ok([
         'id' => $enrolmentId,
         'admission_number' => $admissionNumber,
+        'enrolment_status' => $enrolStatus,
         'student_fee_id' => $studentFeeId,
-    ], 'Student enrolment created successfully.', 201);
+        'final_payable' => $feeMeta['final_payable'] ?? $estBreakdown['final_payable'],
+        'verified_advance_paid' => $feeMeta['verified_advance_paid'] ?? 0.0,
+        'remaining_balance' => $feeMeta['remaining_balance'] ?? $estBreakdown['final_payable'],
+        'advance_payment_id' => $feeMeta['advance_payment_id'] ?? null,
+        'advance_receipt_number' => $feeMeta['advance_receipt_number'] ?? null,
+        'advance_verification_status' => $feeMeta['advance_verification_status'] ?? null,
+    ], $msg, 201);
 }
 
 // 2. Update Enrolment Details / Status / Trainer

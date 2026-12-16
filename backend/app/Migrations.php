@@ -757,6 +757,94 @@ final class Migrations
             }
         );
 
+        // Step 9: Advance Payment Before Enrolment, Extended Payment Methods/Statuses & Admission Rules (v2026_12_16_0009)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_16_0009_advance_payment_receipt_workflow',
+            'Add advance vs installment payment tracking, Cheque method, Refund Pending/Partially Refunded statuses, and admissions rules settings',
+            static function (PDO $db): void {
+                $colInfoStmt = $db->prepare(
+                    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                     LIMIT 1"
+                );
+                $getColType = static function (string $table, string $col) use ($colInfoStmt): ?string {
+                    $colInfoStmt->execute([':t' => $table, ':c' => $col]);
+                    $val = $colInfoStmt->fetchColumn();
+                    return $val === false ? null : (string)$val;
+                };
+
+                // 1. Add crm_payments.payment_type if missing
+                if ($getColType('crm_payments', 'id') !== null && $getColType('crm_payments', 'payment_type') === null) {
+                    $db->exec(
+                        "ALTER TABLE `crm_payments`
+                         ADD COLUMN `payment_type` ENUM('Advance','Installment','Full','Other') NOT NULL DEFAULT 'Installment' AFTER `installment_id`"
+                    );
+                }
+
+                // 2. Extend crm_payments.payment_method ENUM to include Cheque
+                $payMethodType = $getColType('crm_payments', 'payment_method');
+                if ($payMethodType !== null && stripos($payMethodType, "'Cheque'") === false) {
+                    $db->exec(
+                        "ALTER TABLE `crm_payments`
+                         MODIFY COLUMN `payment_method` ENUM('Cash','Bank Transfer','UPI','Card','Payment Gateway','Cheque','Other') NOT NULL DEFAULT 'UPI'"
+                    );
+                }
+
+                // 3. Extend crm_refunds.refund_method ENUM to include Cheque
+                $refMethodType = $getColType('crm_refunds', 'refund_method');
+                if ($refMethodType !== null && stripos($refMethodType, "'Cheque'") === false) {
+                    $db->exec(
+                        "ALTER TABLE `crm_refunds`
+                         MODIFY COLUMN `refund_method` ENUM('Cash','Bank Transfer','UPI','Card','Payment Gateway','Cheque','Other') NOT NULL DEFAULT 'Bank Transfer'"
+                    );
+                }
+
+                // 4. Extend crm_student_fees.fee_status ENUM to include Refund Pending & Partially Refunded
+                $feeStatusType = $getColType('crm_student_fees', 'fee_status');
+                if ($feeStatusType !== null && (stripos($feeStatusType, "'Refund Pending'") === false || stripos($feeStatusType, "'Partially Refunded'") === false)) {
+                    $db->exec(
+                        "ALTER TABLE `crm_student_fees`
+                         MODIFY COLUMN `fee_status` ENUM('Unpaid','Partially Paid','Paid','Overdue','Refund Pending','Partially Refunded','Refunded','Cancelled') NOT NULL DEFAULT 'Unpaid'"
+                    );
+                }
+
+                // 5. Extend crm_enrolments.payment_status ENUM to include Refund Pending & Partially Refunded
+                $enrolPayStatusType = $getColType('crm_enrolments', 'payment_status');
+                if ($enrolPayStatusType !== null && (stripos($enrolPayStatusType, "'Refund Pending'") === false || stripos($enrolPayStatusType, "'Partially Refunded'") === false)) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enrolments`
+                         MODIFY COLUMN `payment_status` ENUM('Unpaid','Partially Paid','Paid','Overdue','Refund Pending','Partially Refunded','Refunded','Cancelled') NOT NULL DEFAULT 'Unpaid'"
+                    );
+                }
+
+                // 6. Execute 2026_12_16_advance_payment_receipt_workflow.sql (admissions settings)
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_16_advance_payment_receipt_workflow.sql';
+                if (is_file($migrationPath)) {
+                    $sql = (string)file_get_contents($migrationPath);
+                    $lines = preg_split('/\R/', $sql) ?: [];
+                    $buffer = '';
+                    foreach ($lines as $line) {
+                        $trimmed = trim($line);
+                        if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                            continue;
+                        }
+                        $buffer .= $line . "\n";
+                        if (str_ends_with($trimmed, ';')) {
+                            $stmtSql = trim($buffer);
+                            $buffer = '';
+                            if ($stmtSql !== '') {
+                                $db->exec($stmtSql);
+                            }
+                        }
+                    }
+                    if (trim($buffer) !== '') {
+                        $db->exec(trim($buffer));
+                    }
+                }
+            }
+        );
+
         return $report;
     }
 

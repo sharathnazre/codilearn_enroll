@@ -26,10 +26,16 @@ import type {
   EnrolmentStatusType,
   FeeAdjustment,
   PaymentRecord,
+  PaymentType,
   RefundRecord,
 } from '../../types/crm';
 import { formatDateOnly, formatDateTime } from '../../utils/validation';
-import { todayIsoDate } from '../../utils/crmHelpers';
+import {
+  INSTALLMENT_PLAN_OPTIONS,
+  addMonthsIso,
+  buildEqualInstallmentDrafts,
+  todayIsoDate,
+} from '../../utils/crmHelpers';
 import { FeeReceiptModal } from '../../components/FeeReceiptModal';
 
 interface StudentProfilePageProps {
@@ -46,7 +52,27 @@ const VALID_STATUSES: EnrolmentStatusType[] = [
   'Cancelled',
 ];
 
-const PAYMENT_METHODS = ['UPI', 'Bank Transfer', 'Cash', 'Card', 'Payment Gateway', 'Cheque'] as const;
+const PAYMENT_METHODS = ['UPI', 'Bank Transfer', 'Cash', 'Card', 'Payment Gateway', 'Cheque', 'Other'] as const;
+const ELECTRONIC_REF_METHODS = ['UPI', 'Bank Transfer', 'Card', 'Cheque'];
+
+function getFeeStatusBadgeClass(status?: string | null): string {
+  switch (status) {
+    case 'Paid':
+    case 'Paid in Full':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900';
+    case 'Partially Paid':
+      return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900';
+    case 'Overdue':
+      return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900';
+    case 'Refund Pending':
+      return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900';
+    case 'Partially Refunded':
+    case 'Refunded':
+      return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-900';
+    default:
+      return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+  }
+}
 
 export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmentId }) => {
   const { navigate, user, hasPermission, toast } = useApp();
@@ -84,8 +110,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(todayIsoDate());
   const [payMethod, setPayMethod] = useState<(typeof PAYMENT_METHODS)[number]>('UPI');
+  const [payType, setPayType] = useState<PaymentType>('Installment');
   const [payTxRef, setPayTxRef] = useState('');
   const [payInstallmentId, setPayInstallmentId] = useState('');
+  const [payReceivedById, setPayReceivedById] = useState('');
   const [payGatewayVerified, setPayGatewayVerified] = useState(true);
   const [payNotes, setPayNotes] = useState('');
   const [savingPay, setSavingPay] = useState(false);
@@ -101,6 +129,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [instPlanMode, setInstPlanMode] = useState<'auto' | 'custom'>('auto');
   const [instAutoCount, setInstAutoCount] = useState(2);
   const [instStartDate, setInstStartDate] = useState(todayIsoDate());
+  const [instIntervalMode, setInstIntervalMode] = useState<'monthly' | 'custom_days'>('monthly');
+  const [instIntervalDays, setInstIntervalDays] = useState(30);
   const [instCustomRows, setInstCustomRows] = useState<Array<{ title: string; amount_due: string; due_date: string }>>([]);
   const [savingInst, setSavingInst] = useState(false);
 
@@ -153,9 +183,24 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
     loadProfile();
   }, [loadProfile]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const rcpId = Number(sp.get('receipt_payment_id') || 0);
+    if (rcpId > 0) {
+      setActiveTab('fees');
+      setReceiptPaymentId(rcpId);
+      sp.delete('receipt_payment_id');
+      const nextSearch = sp.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [enrolmentId]);
+
   const en = bundle?.enrolment;
   const ctx = bundle?.permissions_context;
   const fee = bundle?.fee_account;
+  const admissionRules = bundle?.admission_rules;
   const isTrainer = user?.role_slug === 'trainer';
 
   const openEditModal = () => {
@@ -223,34 +268,61 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
     }
   };
 
-  const openPaymentModal = (installmentId?: number, suggestedAmount?: number) => {
+  const openPaymentModal = (installmentId?: number, suggestedAmount?: number, forcedPaymentType?: PaymentType) => {
     const out = Number(fee?.outstanding_balance || 0);
+    const defaultType: PaymentType =
+      forcedPaymentType ||
+      (installmentId
+        ? 'Installment'
+        : en?.enrolment_status === 'Admission Pending'
+        ? 'Advance'
+        : 'Installment');
     setPayAmount(suggestedAmount && suggestedAmount > 0 ? String(suggestedAmount) : out > 0 ? String(out) : '');
     setPayDate(todayIsoDate());
     setPayMethod('UPI');
+    setPayType(defaultType);
     setPayTxRef('');
     setPayInstallmentId(installmentId ? String(installmentId) : '');
+    setPayReceivedById(user?.id ? String(user.id) : '');
     setPayGatewayVerified(true);
-    setPayNotes('');
+    setPayNotes(defaultType === 'Advance' ? 'Initial advance fee collection' : '');
     setPayOpen(true);
   };
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fee) return;
+    if (
+      admissionRules?.require_tx_ref_for_non_cash &&
+      ELECTRONIC_REF_METHODS.includes(payMethod) &&
+      !payTxRef.trim()
+    ) {
+      toast('error', 'Reference Required', `Transaction reference / UTR is required for ${payMethod} payments.`);
+      return;
+    }
     setSavingPay(true);
     try {
+      const effectiveType: PaymentType =
+        payType === 'Advance' && Number(payAmount) >= Number(fee.outstanding_balance) - 0.01 && Number(fee.total_paid || 0) <= 0.01
+          ? 'Full'
+          : payType;
       const res = await api.recordPayment({
         student_fee_id: fee.id,
         amount: Number(payAmount),
         payment_date: payDate,
         payment_method: payMethod,
+        payment_type: effectiveType,
         transaction_reference: payTxRef.trim(),
         installment_id: payInstallmentId ? Number(payInstallmentId) : undefined,
+        received_by_admin_id: payReceivedById ? Number(payReceivedById) : undefined,
         gateway_verified: payMethod === 'Payment Gateway' ? payGatewayVerified : true,
         notes: payNotes.trim(),
       });
-      toast('success', 'Payment Recorded', `Receipt #${res.data.receipt_number}`);
+      toast(
+        'success',
+        res.data?.auto_confirmed_enrolment ? 'Payment Recorded & Admission Confirmed' : 'Payment Recorded',
+        `Receipt #${res.data.receipt_number}`
+      );
       setPayOpen(false);
       loadProfile();
       if (res.data?.payment_id && res.data?.verification_status === 'Verified') {
@@ -267,11 +339,17 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
     e.preventDefault();
     if (!verifyTarget) return;
     try {
-      await api.verifyPayment(verifyTarget.id, verifyTxRef.trim());
-      toast('success', 'Payment Verified');
+      const res = await api.verifyPayment(verifyTarget.id, verifyTxRef.trim());
+      const verifiedId = verifyTarget.id;
+      toast(
+        'success',
+        res.data?.auto_confirmed_enrolment ? 'Payment Verified & Enrolment Confirmed' : 'Payment Verified',
+        `Receipt #${verifyTarget.receipt_number} is now verified.`
+      );
       setVerifyTarget(null);
       setVerifyTxRef('');
       loadProfile();
+      setReceiptPaymentId(verifiedId);
     } catch (err) {
       toast('error', 'Verify Failed', err instanceof ApiError ? err.message : 'Could not verify payment.');
     }
@@ -293,6 +371,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
   const openInstallmentModal = () => {
     if (!fee) return;
+    const verifiedAdvance = Number(fee.total_advance_paid || 0);
+    const remainingTarget = Math.max(0, Number(fee.final_payable || 0) - verifiedAdvance);
+    const defaultStart = verifiedAdvance > 0 ? addMonthsIso(en?.admission_date || todayIsoDate(), 1) : (en?.admission_date || todayIsoDate());
     const existing = bundle?.installments || [];
     if (existing.length > 0) {
       setInstCustomRows(
@@ -302,25 +383,45 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
           due_date: i.due_date,
         }))
       );
+      setInstAutoCount(Math.max(1, Math.min(12, existing.length)));
     } else {
-      setInstCustomRows([
-        { title: 'Installment 1', amount_due: String(fee.final_payable), due_date: todayIsoDate() },
-      ]);
+      const drafts = buildEqualInstallmentDrafts(remainingTarget, 2, defaultStart, 'monthly', 30);
+      setInstCustomRows(drafts.map((d) => ({ title: d.title, amount_due: d.amount_due, due_date: d.due_date })));
+      setInstAutoCount(2);
     }
     setInstPlanMode('auto');
-    setInstAutoCount(2);
-    setInstStartDate(en?.admission_date || todayIsoDate());
+    setInstIntervalMode('monthly');
+    setInstIntervalDays(30);
+    setInstStartDate(defaultStart);
     setInstOpen(true);
   };
 
   const handleSaveInstallments = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fee) return;
+    const verifiedAdvance = Number(fee.total_advance_paid || 0);
+    const remainingTarget = Math.max(0, Number(fee.final_payable || 0) - verifiedAdvance);
+    if (instPlanMode === 'custom') {
+      const sum = instCustomRows.reduce((acc, r) => acc + Number(r.amount_due || 0), 0);
+      if (Math.abs(sum - remainingTarget) > 0.05) {
+        toast(
+          'error',
+          'Schedule Mismatch',
+          `Custom installment amounts (₹${sum.toFixed(2)}) must equal the Remaining Balance after Advance (₹${remainingTarget.toFixed(2)}).`
+        );
+        return;
+      }
+    }
     setSavingInst(true);
     try {
       const payload =
         instPlanMode === 'auto'
-          ? { student_fee_id: fee.id, count: instAutoCount, start_date: instStartDate }
+          ? {
+              student_fee_id: fee.id,
+              count: instAutoCount,
+              start_date: instStartDate,
+              interval_days: instIntervalMode === 'custom_days' ? instIntervalDays : 0,
+            }
           : {
               student_fee_id: fee.id,
               installment_plan: 'Custom',
@@ -544,8 +645,13 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               <div className="flex flex-wrap items-center gap-3">
                 {ctx?.can_view_fees && fee && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-right dark:border-slate-800 dark:bg-slate-950">
-                    <div className="text-[11px] text-slate-500">Fee Status: <strong className="text-slate-900 dark:text-white">{fee.fee_status}</strong></div>
-                    <div className="font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
+                    <div className="flex items-center justify-end gap-1.5 text-[11px] text-slate-500">
+                      <span>Fee Status:</span>
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getFeeStatusBadgeClass(fee.fee_status)}`}>
+                        {fee.fee_status}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
                       Due ₹{Number(fee.outstanding_balance || 0).toLocaleString('en-IN')} / ₹{Number(fee.final_payable || 0).toLocaleString('en-IN')}
                     </div>
                   </div>
@@ -571,6 +677,32 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               </div>
             </div>
           </div>
+
+          {/* Admission Pending Banner */}
+          {en.enrolment_status === 'Admission Pending' && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              <div>
+                <div className="font-bold text-sm">Admission Pending Confirmation</div>
+                <p className="mt-0.5 text-amber-800 dark:text-amber-300">
+                  {bundle.payments.some((p) => p.verification_status === 'Pending Verification' && !p.is_reversed)
+                    ? 'A gateway payment is currently Pending Verification. Verify its transaction reference under Fees & Installments to confirm enrolment.'
+                    : 'No verified advance payment has been settled yet. Collect an advance payment or verify a pending payment to confirm this student as Enrolled.'}
+                </p>
+              </div>
+              {ctx?.can_collect_fees && fee && Number(fee.outstanding_balance) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('fees');
+                    openPaymentModal(undefined, Number(fee.outstanding_balance), 'Advance');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 font-semibold text-white hover:bg-amber-700 shrink-0"
+                >
+                  <IndianRupee className="h-3.5 w-3.5" /> Collect Advance &amp; Confirm Enrolment
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Section Tabs */}
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
@@ -672,37 +804,48 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                 </div>
               ) : (
                 <>
-                  {/* Breakdown KPI Cards */}
+                  {/* Fee Breakdown KPI Cards */}
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                      <div className="text-[11px] text-slate-500">Course + Extras</div>
-                      <div className="mt-1 font-mono-tabular text-base font-bold">
-                        ₹{(Number(fee.course_fee) + Number(fee.registration_fee) + Number(fee.admission_fee) + Number(fee.additional_charges)).toLocaleString('en-IN')}
-                      </div>
-                      <div className="text-[10px] text-slate-400">
-                        Disc: -₹{Number(fee.discount_amount).toLocaleString('en-IN')} · Tax: +₹{Number(fee.tax_amount).toLocaleString('en-IN')}
-                      </div>
-                    </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                       <div className="text-[11px] text-slate-500">Final Payable</div>
                       <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
-                        ₹{Number(fee.final_payable).toLocaleString('en-IN')}
+                        ₹{Number(fee.final_payable).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </div>
                       <div className="text-[10px] text-slate-400">{fee.installment_plan}</div>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                      <div className="text-[11px] text-slate-500">Verified Paid</div>
-                      <div className="mt-1 font-mono-tabular text-base font-bold text-emerald-600">
-                        ₹{Number(fee.total_paid).toLocaleString('en-IN')}
+                      <div className="text-[11px] text-slate-500">Advance Received</div>
+                      <div className="mt-1 font-mono-tabular text-base font-bold text-sky-600">
+                        ₹{Number(fee.total_advance_paid ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </div>
-                      <div className="text-[10px] text-slate-400">Refunded: ₹{Number(fee.total_refunded).toLocaleString('en-IN')}</div>
+                      <div className="text-[10px] text-slate-400">
+                        Subsequent: ₹{Number(fee.subsequent_paid ?? Math.max(0, Number(fee.total_paid) - Number(fee.total_advance_paid ?? 0))).toLocaleString('en-IN')}
+                      </div>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                      <div className="text-[11px] text-slate-500">Outstanding Due</div>
-                      <div className="mt-1 font-mono-tabular text-base font-bold text-red-600">
-                        ₹{Number(fee.outstanding_balance).toLocaleString('en-IN')}
+                      <div className="text-[11px] text-slate-500">Total Verified Paid</div>
+                      <div className="mt-1 font-mono-tabular text-base font-bold text-emerald-600">
+                        ₹{Number(fee.total_paid).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </div>
-                      <div className="text-[10px] text-slate-400">{fee.fee_status}</div>
+                      <div className="text-[10px] text-slate-400">
+                        Refunded: ₹{Number(fee.total_refunded).toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                      <div className="text-[11px] text-slate-500">Remaining Balance</div>
+                      <div className="mt-1 font-mono-tabular text-base font-bold text-red-600">
+                        ₹{Number(fee.outstanding_balance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getFeeStatusBadgeClass(fee.fee_status)}`}>
+                          {fee.fee_status}
+                        </span>
+                        {Number(fee.overdue_installments_count || 0) > 0 && (
+                          <span className="text-[10px] font-semibold text-red-600">
+                            · {fee.overdue_installments_count} overdue
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="col-span-2 sm:col-span-1 flex flex-col justify-center gap-2">
                       {ctx.can_collect_fees && Number(fee.outstanding_balance) > 0 && (
@@ -714,7 +857,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                           + Record Payment
                         </button>
                       )}
-                      {ctx.can_collect_fees && (
+                      {ctx.can_collect_fees && Math.max(0, Number(fee.final_payable) - Number(fee.total_advance_paid || 0)) > 0.01 && (
                         <button
                           type="button"
                           onClick={openInstallmentModal}
@@ -726,9 +869,49 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     </div>
                   </div>
 
+                  {/* Itemized Course Fee Breakdown */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white mb-2.5">Itemized Course Fee Structure</div>
+                    <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-6">
+                      <div>
+                        <div className="text-[11px] text-slate-500">Course Fee</div>
+                        <div className="font-mono-tabular font-semibold">₹{Number(fee.course_fee).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Registration</div>
+                        <div className="font-mono-tabular font-semibold">₹{Number(fee.registration_fee).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Admission Fee</div>
+                        <div className="font-mono-tabular font-semibold">₹{Number(fee.admission_fee).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Additional</div>
+                        <div className="font-mono-tabular font-semibold">₹{Number(fee.additional_charges).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Discount</div>
+                        <div className="font-mono-tabular font-semibold text-emerald-600">-₹{Number(fee.discount_amount).toLocaleString('en-IN')}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Tax ({Number(fee.tax_percent || 0)}%)</div>
+                        <div className="font-mono-tabular font-semibold">+₹{Number(fee.tax_amount).toLocaleString('en-IN')}</div>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Installments Table */}
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Installment Schedule</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Installment Schedule {Number(fee.total_advance_paid || 0) > 0 ? '(Remaining Balance After Advance)' : ''}
+                      </h3>
+                      {Number(fee.total_advance_paid || 0) > 0 && (
+                        <span className="font-mono-tabular text-[11px] text-slate-500">
+                          Schedule Base: ₹{Math.max(0, Number(fee.final_payable) - Number(fee.total_advance_paid || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      )}
+                    </div>
                     <table className="w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
@@ -737,6 +920,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                           <th className="py-2 font-medium">Due Date</th>
                           <th className="py-2 text-right font-medium">Amount Due</th>
                           <th className="py-2 text-right font-medium">Paid</th>
+                          <th className="py-2 text-right font-medium">Remaining</th>
                           <th className="py-2 font-medium pl-3">Status</th>
                           {ctx.can_collect_fees && <th className="py-2 text-right font-medium">Action</th>}
                         </tr>
@@ -744,8 +928,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {bundle.installments.length === 0 ? (
                           <tr>
-                            <td colSpan={7} className="py-6 text-center text-slate-400">
-                              No installment schedule rows configured yet.
+                            <td colSpan={8} className="py-6 text-center text-slate-400">
+                              {Number(fee.outstanding_balance) <= 0.01
+                                ? 'No pending installments — fee settled in full.'
+                                : 'No installment schedule rows configured yet.'}
                             </td>
                           </tr>
                         ) : (
@@ -756,13 +942,18 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                 <td className="py-2.5 font-mono-tabular">{inst.installment_number}</td>
                                 <td className="py-2.5 font-medium text-slate-900 dark:text-white">{inst.title}</td>
                                 <td className="py-2.5 font-mono-tabular">{formatDateOnly(inst.due_date)}</td>
-                                <td className="py-2.5 text-right font-mono-tabular">₹{Number(inst.amount_due).toLocaleString('en-IN')}</td>
-                                <td className="py-2.5 text-right font-mono-tabular text-emerald-600">₹{Number(inst.amount_paid).toLocaleString('en-IN')}</td>
+                                <td className="py-2.5 text-right font-mono-tabular">₹{Number(inst.amount_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                <td className="py-2.5 text-right font-mono-tabular text-emerald-600">₹{Number(inst.amount_paid).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                <td className="py-2.5 text-right font-mono-tabular font-semibold text-slate-700 dark:text-slate-200">
+                                  ₹{rem.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </td>
                                 <td className="py-2.5 pl-3">
                                   <span
                                     className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
                                       inst.status === 'Paid'
                                         ? 'bg-emerald-50 text-emerald-700'
+                                        : inst.status === 'Partially Paid'
+                                        ? 'bg-sky-50 text-sky-700'
                                         : inst.status === 'Overdue'
                                         ? 'bg-red-50 text-red-700'
                                         : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -776,7 +967,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                     {rem > 0.01 && Number(fee.outstanding_balance) > 0 && (
                                       <button
                                         type="button"
-                                        onClick={() => openPaymentModal(inst.id, Math.min(rem, Number(fee.outstanding_balance)))}
+                                        onClick={() =>
+                                          openPaymentModal(inst.id, Math.min(rem, Number(fee.outstanding_balance)), 'Installment')
+                                        }
                                         className="font-semibold text-[var(--crm-primary)] hover:underline"
                                       >
                                         Pay ₹{rem.toLocaleString('en-IN')}
@@ -799,6 +992,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                           <th className="py-2 font-medium">Receipt #</th>
+                          <th className="py-2 font-medium">Type</th>
                           <th className="py-2 font-medium">Date</th>
                           <th className="py-2 font-medium">Method / Ref</th>
                           <th className="py-2 text-right font-medium">Amount</th>
@@ -809,7 +1003,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {bundle.payments.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-6 text-center text-slate-400">
+                            <td colSpan={7} className="py-6 text-center text-slate-400">
                               No fee payments recorded yet.
                             </td>
                           </tr>
@@ -817,12 +1011,26 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                           bundle.payments.map((p) => (
                             <tr key={p.id} className={p.is_reversed ? 'opacity-60' : ''}>
                               <td className="py-2.5 font-mono-tabular font-bold text-slate-900 dark:text-white">{p.receipt_number}</td>
+                              <td className="py-2.5">
+                                <span
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                    p.payment_type === 'Advance'
+                                      ? 'bg-sky-50 text-sky-700'
+                                      : p.payment_type === 'Full'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {p.payment_type || 'Installment'}
+                                </span>
+                              </td>
                               <td className="py-2.5 font-mono-tabular">{formatDateOnly(p.payment_date)}</td>
                               <td className="py-2.5">
                                 <div>{p.payment_method}</div>
                                 {p.transaction_reference && <div className="font-mono-tabular text-[11px] text-slate-400">{p.transaction_reference}</div>}
+                                {p.received_by_name && <div className="text-[11px] text-slate-400">By {p.received_by_name}</div>}
                               </td>
-                              <td className="py-2.5 text-right font-mono-tabular font-bold">₹{Number(p.amount).toLocaleString('en-IN')}</td>
+                              <td className="py-2.5 text-right font-mono-tabular font-bold">₹{Number(p.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                               <td className="py-2.5 pl-3">
                                 <span
                                   className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
@@ -842,7 +1050,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                   onClick={() => setReceiptPaymentId(p.id)}
                                   className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium hover:bg-slate-50 dark:border-slate-700"
                                 >
-                                  <Printer className="h-3 w-3" /> Receipt
+                                  <Printer className="h-3 w-3" /> {p.verification_status === 'Verified' && !p.is_reversed ? 'Receipt' : 'Details'}
                                 </button>
                                 {ctx.can_collect_fees && p.verification_status === 'Pending Verification' && !p.is_reversed && (
                                   <button
@@ -1508,7 +1716,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
       {/* Record Payment Modal */}
       {payOpen && fee && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                 <CreditCard className="h-4 w-4 text-emerald-600" /> Record Fee Payment
@@ -1518,10 +1726,31 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               </button>
             </div>
             <form onSubmit={handleRecordPayment} className="mt-4 space-y-3 text-xs">
-              <div className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-950">
-                Remaining Outstanding: <strong className="font-mono-tabular">₹{Number(fee.outstanding_balance).toLocaleString('en-IN')}</strong>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-950">
+                <span>
+                  Remaining Outstanding:{' '}
+                  <strong className="font-mono-tabular">₹{Number(fee.outstanding_balance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
+                </span>
+                {en?.enrolment_status === 'Admission Pending' && (
+                  <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    Admission Pending
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Payment Type *</label>
+                  <select
+                    value={payType}
+                    onChange={(e) => setPayType(e.target.value as PaymentType)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="Advance">Advance Payment</option>
+                    <option value="Installment">Installment Payment</option>
+                    <option value="Full">Full Fee Payment</option>
+                    <option value="Other">Other Collection</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block font-medium mb-1">Amount (INR) *</label>
                   <input
@@ -1535,6 +1764,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Payment Date *</label>
                   <input
@@ -1545,8 +1776,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Payment Method *</label>
                   <select
@@ -1561,28 +1790,71 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     ))}
                   </select>
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium mb-1">Installment (optional)</label>
+                  <label className="block font-medium mb-1">Target Installment</label>
                   <select
                     value={payInstallmentId}
-                    onChange={(e) => setPayInstallmentId(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPayInstallmentId(val);
+                      if (val) {
+                        const inst = bundle?.installments.find((i) => String(i.id) === val);
+                        if (inst) {
+                          const rem = Math.max(0, Number(inst.amount_due) - Number(inst.amount_paid));
+                          if (rem > 0) {
+                            setPayAmount(String(Math.min(rem, Number(fee.outstanding_balance)).toFixed(2)));
+                          }
+                        }
+                        setPayType('Installment');
+                      }
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   >
-                    <option value="">Auto-allocate oldest</option>
-                    {bundle?.installments.map((inst) => (
-                      <option key={inst.id} value={inst.id}>
-                        #{inst.installment_number} {inst.title}
+                    <option value="">Auto-allocate oldest due</option>
+                    {bundle?.installments
+                      .filter((inst) => Math.max(0, Number(inst.amount_due) - Number(inst.amount_paid)) > 0.01)
+                      .map((inst) => {
+                        const rem = Math.max(0, Number(inst.amount_due) - Number(inst.amount_paid));
+                        return (
+                          <option key={inst.id} value={inst.id}>
+                            #{inst.installment_number} {inst.title} (Due ₹{rem.toLocaleString('en-IN')})
+                          </option>
+                        );
+                      })}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Received By</label>
+                  <select
+                    value={payReceivedById}
+                    onChange={(e) => setPayReceivedById(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">Current User ({user?.full_name || 'Staff'})</option>
+                    {staff.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.full_name}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
               <div>
-                <label className="block font-medium mb-1">Transaction Reference / UTR / Receipt Ref</label>
+                <label className="block font-medium mb-1">
+                  Transaction Reference / UTR / Cheque #{' '}
+                  {admissionRules?.require_tx_ref_for_non_cash && ELECTRONIC_REF_METHODS.includes(payMethod) ? '*' : ''}
+                </label>
                 <input
+                  required={Boolean(admissionRules?.require_tx_ref_for_non_cash && ELECTRONIC_REF_METHODS.includes(payMethod))}
                   value={payTxRef}
                   onChange={(e) => setPayTxRef(e.target.value)}
-                  placeholder="Optional UTR / Bank Ref / Cheque #"
+                  placeholder={
+                    ELECTRONIC_REF_METHODS.includes(payMethod)
+                      ? 'Required UTR / Bank Ref / Card Auth / Cheque #'
+                      : 'Optional reference'
+                  }
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
@@ -1597,10 +1869,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                 </label>
               )}
               <div>
-                <label className="block font-medium mb-1">Notes</label>
+                <label className="block font-medium mb-1">Payment Notes</label>
                 <input
                   value={payNotes}
                   onChange={(e) => setPayNotes(e.target.value)}
+                  placeholder="Optional collection notes..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
@@ -1609,7 +1882,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   Cancel
                 </button>
                 <button type="submit" disabled={savingPay} className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white disabled:opacity-50">
-                  {savingPay ? 'Recording...' : 'Record Payment'}
+                  {savingPay ? 'Recording...' : 'Record Payment & Generate Receipt'}
                 </button>
               </div>
             </form>
@@ -1673,131 +1946,238 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
       )}
 
       {/* Installment Schedule Modal */}
-      {instOpen && fee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">Configure Installment Schedule</h3>
-              <button type="button" onClick={() => setInstOpen(false)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveInstallments} className="mt-4 space-y-4 text-xs">
-              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-950">
-                <span>Total Final Payable (Schedule must match)</span>
-                <strong className="font-mono-tabular">₹{Number(fee.final_payable).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
-              </div>
+      {instOpen && fee && (() => {
+        const verifiedAdvance = Number(fee.total_advance_paid || 0);
+        const remainingTarget = Math.max(0, Number(fee.final_payable || 0) - verifiedAdvance);
+        const previewAuto = buildEqualInstallmentDrafts(
+          remainingTarget,
+          instAutoCount,
+          instStartDate,
+          instIntervalMode,
+          instIntervalDays
+        );
+        const customSum = instCustomRows.reduce((acc, r) => acc + Number(r.amount_due || 0), 0);
+        const customDiff = Math.round((remainingTarget - customSum) * 100) / 100;
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setInstPlanMode('auto')}
-                  className={`rounded-lg px-3 py-1.5 font-medium ${instPlanMode === 'auto' ? 'bg-[var(--crm-primary)] text-white' : 'border border-slate-300 dark:border-slate-700'}`}
-                >
-                  Auto Equal Split
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInstPlanMode('custom')}
-                  className={`rounded-lg px-3 py-1.5 font-medium ${instPlanMode === 'custom' ? 'bg-[var(--crm-primary)] text-white' : 'border border-slate-300 dark:border-slate-700'}`}
-                >
-                  Custom Installments
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+            <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">Configure Installment Schedule</h3>
+                <button type="button" onClick={() => setInstOpen(false)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-
-              {instPlanMode === 'auto' ? (
-                <div className="grid grid-cols-2 gap-3">
+              <form onSubmit={handleSaveInstallments} className="mt-4 space-y-4 text-xs">
+                <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-950">
                   <div>
-                    <label className="block font-medium mb-1">Number of Installments</label>
-                    <select
-                      value={instAutoCount}
-                      onChange={(e) => setInstAutoCount(Number(e.target.value))}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
-                    >
-                      <option value={1}>Full Payment (1 Installment)</option>
-                      {[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
-                        <option key={n} value={n}>
-                          {n} Equal Installments
-                        </option>
-                      ))}
-                    </select>
+                    <div className="text-[11px] text-slate-500">Final Payable</div>
+                    <div className="font-mono-tabular font-bold">₹{Number(fee.final_payable).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
                   </div>
                   <div>
-                    <label className="block font-medium mb-1">First Due Date</label>
-                    <input
-                      type="date"
-                      value={instStartDate}
-                      onChange={(e) => setInstStartDate(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
-                    />
+                    <div className="text-[11px] text-slate-500">Verified Advance Deducted</div>
+                    <div className="font-mono-tabular font-bold text-sky-600">-₹{verifiedAdvance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Remaining Balance to Schedule</div>
+                    <div className="font-mono-tabular font-bold text-slate-900 dark:text-white">₹{remainingTarget.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
                   </div>
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {instCustomRows.map((row, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                      <input
-                        value={row.title}
-                        onChange={(e) =>
-                          setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)))
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setInstPlanMode('auto')}
+                      className={`rounded-lg px-3 py-1.5 font-medium ${instPlanMode === 'auto' ? 'bg-[var(--crm-primary)] text-white' : 'border border-slate-300 dark:border-slate-700'}`}
+                    >
+                      Auto Equal Split (1–12)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInstPlanMode('custom');
+                        if (instCustomRows.length === 0) {
+                          setInstCustomRows(previewAuto.map((d) => ({ title: d.title, amount_due: d.amount_due, due_date: d.due_date })));
                         }
-                        placeholder="Title"
-                        className="col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={row.amount_due}
-                        onChange={(e) =>
-                          setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, amount_due: e.target.value } : x)))
-                        }
-                        placeholder="Amount"
-                        className="col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
-                      />
-                      <input
-                        type="date"
-                        value={row.due_date}
-                        onChange={(e) =>
-                          setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, due_date: e.target.value } : x)))
-                        }
-                        className="col-span-3 rounded-lg border border-slate-300 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-950"
-                      />
+                      }}
+                      className={`rounded-lg px-3 py-1.5 font-medium ${instPlanMode === 'custom' ? 'bg-[var(--crm-primary)] text-white' : 'border border-slate-300 dark:border-slate-700'}`}
+                    >
+                      Custom Installments
+                    </button>
+                  </div>
+                  {instPlanMode === 'custom' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInstCustomRows(previewAuto.map((d) => ({ title: d.title, amount_due: d.amount_due, due_date: d.due_date })))
+                      }
+                      className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                    >
+                      Reset to {instAutoCount} Equal Split
+                    </button>
+                  )}
+                </div>
+
+                {instPlanMode === 'auto' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="block font-medium mb-1">Installment Plan</label>
+                        <select
+                          value={instAutoCount}
+                          onChange={(e) => setInstAutoCount(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          {INSTALLMENT_PLAN_OPTIONS.map((opt) => (
+                            <option key={opt.count} value={opt.count}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">First Due Date</label>
+                        <input
+                          type="date"
+                          value={instStartDate}
+                          onChange={(e) => setInstStartDate(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Interval Schedule</label>
+                        <div className="flex gap-1.5">
+                          <select
+                            value={instIntervalMode}
+                            onChange={(e) => setInstIntervalMode(e.target.value as 'monthly' | 'custom_days')}
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2 py-2 dark:border-slate-700 dark:bg-slate-950"
+                          >
+                            <option value="monthly">Monthly</option>
+                            <option value="custom_days">Custom Days</option>
+                          </select>
+                          {instIntervalMode === 'custom_days' && (
+                            <input
+                              type="number"
+                              min="1"
+                              max="365"
+                              value={instIntervalDays}
+                              onChange={(e) => setInstIntervalDays(Math.max(1, Number(e.target.value || 30)))}
+                              className="w-16 rounded-lg border border-slate-300 px-2 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                              title="Days between installments"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                      <table className="w-full text-left text-[11px]">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                            <th className="px-3 py-1.5">#</th>
+                            <th className="px-3 py-1.5">Title</th>
+                            <th className="px-3 py-1.5">Due Date</th>
+                            <th className="px-3 py-1.5 text-right">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {previewAuto.map((r) => (
+                            <tr key={r.installment_number}>
+                              <td className="px-3 py-1.5 font-mono-tabular">{r.installment_number}</td>
+                              <td className="px-3 py-1.5">{r.title}</td>
+                              <td className="px-3 py-1.5 font-mono-tabular">{formatDateOnly(r.due_date)}</td>
+                              <td className="px-3 py-1.5 text-right font-mono-tabular font-semibold">₹{Number(r.amount_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between rounded bg-slate-50 px-3 py-1.5 text-[11px] dark:bg-slate-950">
+                      <span>
+                        Custom Sum: <strong className="font-mono-tabular">₹{customSum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
+                      </span>
+                      <span className={Math.abs(customDiff) <= 0.05 ? 'font-semibold text-emerald-600' : 'font-semibold text-red-600'}>
+                        {Math.abs(customDiff) <= 0.05
+                          ? 'Matches Remaining Balance'
+                          : `Difference: ${customDiff > 0 ? '+' : ''}₹${customDiff.toFixed(2)}`}
+                      </span>
+                    </div>
+                    {instCustomRows.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          value={row.title}
+                          onChange={(e) =>
+                            setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)))
+                          }
+                          placeholder="Title"
+                          className="col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={row.amount_due}
+                          onChange={(e) =>
+                            setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, amount_due: e.target.value } : x)))
+                          }
+                          placeholder="Amount"
+                          className="col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        <input
+                          type="date"
+                          value={row.due_date}
+                          onChange={(e) =>
+                            setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, due_date: e.target.value } : x)))
+                          }
+                          className="col-span-3 rounded-lg border border-slate-300 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setInstCustomRows((prev) => prev.filter((_, i) => i !== idx))}
+                          disabled={instCustomRows.length <= 1}
+                          className="col-span-1 text-red-500 hover:text-red-700 disabled:opacity-30"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                    {instCustomRows.length < 12 && (
                       <button
                         type="button"
-                        onClick={() => setInstCustomRows((prev) => prev.filter((_, i) => i !== idx))}
-                        className="col-span-1 text-red-500 hover:text-red-700"
+                        onClick={() =>
+                          setInstCustomRows((prev) => [
+                            ...prev,
+                            {
+                              title: `Installment ${prev.length + 1}`,
+                              amount_due: '0',
+                              due_date: addMonthsIso(instStartDate, prev.length),
+                            },
+                          ])
+                        }
+                        className="rounded border border-slate-300 px-2.5 py-1 font-medium dark:border-slate-700"
                       >
-                        <X className="h-4 w-4" />
+                        + Add Installment Row
                       </button>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setInstCustomRows((prev) => [
-                        ...prev,
-                        { title: `Installment ${prev.length + 1}`, amount_due: '0', due_date: todayIsoDate() },
-                      ])
-                    }
-                    className="rounded border border-slate-300 px-2.5 py-1 font-medium dark:border-slate-700"
-                  >
-                    + Add Installment Row
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setInstOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700">
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={savingInst} className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 font-semibold text-white">
+                    {savingInst ? 'Saving...' : 'Save Schedule'}
                   </button>
                 </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setInstOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingInst} className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 font-semibold text-white">
-                  {savingInst ? 'Saving...' : 'Save Schedule'}
-                </button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <FeeReceiptModal paymentId={receiptPaymentId} onClose={() => setReceiptPaymentId(null)} />
     </AdminLayout>

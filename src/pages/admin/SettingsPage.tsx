@@ -107,7 +107,16 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
     setError(null);
     try {
       const res = await api.getAdminSettings();
-      setGroups(res.data.settings || {});
+      const loadedSettings = res.data.settings || {};
+      setGroups({
+        ...loadedSettings,
+        admissions: {
+          require_advance_for_enrolment: false,
+          auto_confirm_on_advance_payment: true,
+          require_tx_ref_for_non_cash: true,
+          ...(loadedSettings.admissions || {}),
+        },
+      });
       setTheme(res.data.theme || DEFAULT_THEME);
       setMedia(res.data.media || {});
 
@@ -393,38 +402,110 @@ export const SettingsPage: React.FC<{ initialTab?: SettingsTabId }> = ({ initial
             </div>
           ) : (
             <>
-              {/* 1. General Settings */}
+              {/* 1. General Settings & Admissions Rules */}
               {activeTab === 'general' && (
-                <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">General Institute Settings</h2>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {[
-                      ['institute_name', 'Institute Name'],
-                      ['website_url', 'Website URL'],
-                      ['contact_email', 'Contact Email'],
-                      ['contact_phone', 'Contact Phone'],
-                      ['whatsapp_number', 'WhatsApp Number (digits with country code)'],
-                      ['address', 'Address'],
-                    ].map(([k, lbl]) => (
-                      <div key={k}>
-                        <label className="block text-xs font-medium mb-1">{lbl}</label>
-                        <input
-                          value={g('general')[k] ?? ''}
-                          onChange={(e) => setGroupField('general', k, e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-                        />
-                      </div>
-                    ))}
+                <div className="space-y-6">
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">General Institute Settings</h2>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {[
+                        ['institute_name', 'Institute Name'],
+                        ['website_url', 'Website URL'],
+                        ['contact_email', 'Contact Email'],
+                        ['contact_phone', 'Contact Phone'],
+                        ['whatsapp_number', 'WhatsApp Number (digits with country code)'],
+                        ['address', 'Address'],
+                      ].map(([k, lbl]) => (
+                        <div key={k}>
+                          <label className="block text-xs font-medium mb-1">{lbl}</label>
+                          <input
+                            value={g('general')[k] ?? ''}
+                            onChange={(e) => setGroupField('general', k, e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveGroup('general')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save General Settings
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => handleSaveGroup('general')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    Save General Settings
-                  </button>
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">Admissions &amp; Advance Payment Rules</h2>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Control advance collection requirements, automatic Admission Pending confirmation, and transaction reference enforcement across Enrolment and Fee modules.
+                      </p>
+                    </div>
+                    <div className="space-y-3 text-xs">
+                      <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/60">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={Boolean(g('admissions').require_advance_for_enrolment ?? false)}
+                          onChange={(e) => setGroupField('admissions', 'require_advance_for_enrolment', e.target.checked)}
+                        />
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            Require Advance Payment for Immediate Enrolment Confirmation
+                          </div>
+                          <div className="text-slate-500">
+                            When enabled, creating an enrolment without an advance payment requires saving as Admission Pending until a verified payment is recorded.
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/60">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={Boolean(g('admissions').auto_confirm_on_advance_payment ?? true)}
+                          onChange={(e) => setGroupField('admissions', 'auto_confirm_on_advance_payment', e.target.checked)}
+                        />
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            Auto-Confirm Admission Pending When Verified Payment Is Collected
+                          </div>
+                          <div className="text-slate-500">
+                            Automatically promotes a student from Admission Pending to Enrolled as soon as a verified advance or fee payment is recorded or gateway-verified.
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-950/60">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={Boolean(g('admissions').require_tx_ref_for_non_cash ?? true)}
+                          onChange={(e) => setGroupField('admissions', 'require_tx_ref_for_non_cash', e.target.checked)}
+                        />
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            Require Transaction Reference / UTR for Electronic &amp; Cheque Payments
+                          </div>
+                          <div className="text-slate-500">
+                            Enforces a non-empty UTR, transaction ID, card approval code, or cheque number for UPI, Bank Transfer, Card, and Cheque receipts.
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveGroup('admissions')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save Admissions Rules
+                    </button>
+                  </div>
                 </div>
               )}
 

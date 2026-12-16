@@ -6,8 +6,8 @@ namespace App;
 use PDO;
 
 /**
- * Authoritative server-side Fee Calculation, Installment Allocation, Payment Reconciliation,
- * and Student Fee Account Synchronization.
+ * Authoritative server-side Fee Calculation, Advance Payment Handling,
+ * Installment Allocation, Payment Reconciliation, and Student Fee Account Synchronization.
  *
  * Financial totals and statuses are ALWAYS calculated and verified server-side.
  */
@@ -18,6 +18,8 @@ final class FeeHelper
         'Partially Paid',
         'Paid',
         'Overdue',
+        'Refund Pending',
+        'Partially Refunded',
         'Refunded',
         'Cancelled',
     ];
@@ -28,12 +30,115 @@ final class FeeHelper
         'UPI',
         'Card',
         'Payment Gateway',
+        'Cheque',
         'Other',
     ];
+
+    public const VALID_PAYMENT_TYPES = [
+        'Advance',
+        'Installment',
+        'Full',
+        'Other',
+    ];
+
+    public const ELECTRONIC_REF_REQUIRED_METHODS = [
+        'UPI',
+        'Bank Transfer',
+        'Card',
+        'Cheque',
+    ];
+
+    private static array $enumCache = [];
 
     public static function roundMoney(float $amount): float
     {
         return round($amount, 2);
+    }
+
+    /**
+     * Reads configurable Admission & Advance Payment rules from crm_settings ('admissions' group).
+     */
+    public static function getAdmissionRules(PDO $pdo): array
+    {
+        $defaults = [
+            'require_advance_for_enrolment' => false,
+            'auto_confirm_on_advance_payment' => true,
+            'require_tx_ref_for_non_cash' => true,
+        ];
+
+        if (!SchemaCompat::hasTable($pdo, 'crm_settings')) {
+            return $defaults;
+        }
+
+        $group = Settings::getGroup($pdo, 'admissions');
+        return [
+            'require_advance_for_enrolment' => array_key_exists('require_advance_for_enrolment', $group)
+                ? (bool)$group['require_advance_for_enrolment']
+                : $defaults['require_advance_for_enrolment'],
+            'auto_confirm_on_advance_payment' => array_key_exists('auto_confirm_on_advance_payment', $group)
+                ? (bool)$group['auto_confirm_on_advance_payment']
+                : $defaults['auto_confirm_on_advance_payment'],
+            'require_tx_ref_for_non_cash' => array_key_exists('require_tx_ref_for_non_cash', $group)
+                ? (bool)$group['require_tx_ref_for_non_cash']
+                : $defaults['require_tx_ref_for_non_cash'],
+        ];
+    }
+
+    /**
+     * Safely checks whether a DB ENUM column already supports a specific option
+     * so production queries never crash with SQLSTATE 1265 prior to running v2026_12_16_0009.
+     */
+    public static function hasEnumValue(PDO $pdo, string $table, string $column, string $value): bool
+    {
+        $key = $table . '.' . $column;
+        if (!array_key_exists($key, self::$enumCache)) {
+            if (!SchemaCompat::hasColumn($pdo, $table, $column)) {
+                self::$enumCache[$key] = '';
+            } else {
+                $stmt = $pdo->prepare(
+                    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                     LIMIT 1"
+                );
+                $stmt->execute([':t' => $table, ':c' => $column]);
+                self::$enumCache[$key] = (string)($stmt->fetchColumn() ?: '');
+            }
+        }
+        $colType = self::$enumCache[$key];
+        if ($colType === '') {
+            return false;
+        }
+        return stripos($colType, "'" . $value . "'") !== false;
+    }
+
+    public static function normalizePaymentMethodForTable(PDO $pdo, string $table, string $column, string $method): string
+    {
+        if (self::hasEnumValue($pdo, $table, $column, $method)) {
+            return $method;
+        }
+        return self::hasEnumValue($pdo, $table, $column, 'Other') ? 'Other' : 'Bank Transfer';
+    }
+
+    public static function normalizeFeeStatusForTable(PDO $pdo, string $table, string $column, string $status, float $outstanding = 0.0): string
+    {
+        if (self::hasEnumValue($pdo, $table, $column, $status)) {
+            return $status;
+        }
+        if ($status === 'Partially Refunded') {
+            return $outstanding > 0.009 ? 'Partially Paid' : 'Refunded';
+        }
+        if ($status === 'Refund Pending') {
+            return $outstanding > 0.009 ? 'Partially Paid' : 'Paid';
+        }
+        return 'Partially Paid';
+    }
+
+    private static function abortInTx(PDO $pdo, string $message, int $code = 422, array $extra = []): never
+    {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        Response::error($message, $code, $extra);
     }
 
     /**
@@ -119,9 +224,253 @@ final class FeeHelper
     }
 
     /**
-     * Creates a Student Fee Account (and initial installment schedule) inside an open transaction.
+     * Validates & records a payment inside an open transaction, updates balance/installments,
+     * and optionally auto-confirms 'Admission Pending' -> 'Enrolled' upon verified collection.
      */
-    public static function createStudentFeeAccount(PDO $pdo, int $enrolmentId, array $input, int $actorId): int
+    public static function recordPaymentInternal(PDO $pdo, array $sf, array $enrolment, array $input, int $actorId): array
+    {
+        $studentFeeId = (int)$sf['id'];
+        $enrolmentId = (int)$sf['enrolment_id'];
+        $amount = isset($input['amount']) && is_numeric($input['amount']) ? self::roundMoney((float)$input['amount']) : 0.0;
+        $paymentDate = Validator::cleanString($input['payment_date'] ?? date('Y-m-d'), 20);
+        $method = Validator::cleanString($input['payment_method'] ?? 'UPI', 40);
+        $paymentType = Validator::cleanString($input['payment_type'] ?? 'Installment', 30);
+        $txRef = Validator::cleanString($input['transaction_reference'] ?? '', 120);
+        $installmentId = isset($input['installment_id']) && is_numeric($input['installment_id']) && (int)$input['installment_id'] > 0
+            ? (int)$input['installment_id']
+            : null;
+        $idempotencyKey = Validator::cleanString($input['idempotency_key'] ?? '', 80);
+        $notes = Validator::cleanString($input['notes'] ?? '', 500);
+        $gatewayConfirmed = !empty($input['gateway_verified']);
+
+        $receivedById = isset($input['received_by_admin_id']) && is_numeric($input['received_by_admin_id']) && (int)$input['received_by_admin_id'] > 0
+            ? (int)$input['received_by_admin_id']
+            : $actorId;
+
+        if ($amount <= 0) {
+            self::abortInTx($pdo, 'Payment amount must be greater than zero.', 422);
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $paymentDate)) {
+            self::abortInTx($pdo, 'Payment date must be in YYYY-MM-DD format.', 422);
+        }
+        if (!in_array($method, self::VALID_PAYMENT_METHODS, true)) {
+            self::abortInTx($pdo, 'Invalid payment method.', 422);
+        }
+        if (!in_array($paymentType, self::VALID_PAYMENT_TYPES, true)) {
+            $paymentType = 'Installment';
+        }
+
+        // Verify received_by_admin_id exists in crm_admins
+        $recChk = $pdo->prepare("SELECT id FROM crm_admins WHERE id = :id LIMIT 1");
+        $recChk->execute([':id' => $receivedById]);
+        if (!$recChk->fetchColumn()) {
+            $receivedById = $actorId;
+        }
+
+        // Enforce transaction reference for electronic/non-cash methods when enabled
+        $rules = self::getAdmissionRules($pdo);
+        if (!empty($rules['require_tx_ref_for_non_cash']) && in_array($method, self::ELECTRONIC_REF_REQUIRED_METHODS, true) && $txRef === '') {
+            self::abortInTx($pdo, "Transaction reference number is required for {$method} payments.", 422);
+        }
+
+        // Validate optional targeted installment
+        if ($installmentId !== null) {
+            $instChk = $pdo->prepare(
+                "SELECT id, amount_due, amount_paid, status FROM crm_fee_installments
+                 WHERE id = :iid AND student_fee_id = :sfid LIMIT 1"
+            );
+            $instChk->execute([':iid' => $installmentId, ':sfid' => $studentFeeId]);
+            $instRow = $instChk->fetch();
+            if (!$instRow) {
+                self::abortInTx($pdo, 'Selected installment does not belong to this student fee account.', 422);
+            }
+            if (in_array((string)$instRow['status'], ['Cancelled', 'Waived'], true)) {
+                self::abortInTx($pdo, 'Cannot apply payment to a cancelled or waived installment.', 422);
+            }
+        }
+
+        // Idempotency guard against duplicate clicks / retries
+        if ($idempotencyKey !== '') {
+            $idemStmt = $pdo->prepare("SELECT id, receipt_number, verification_status, amount FROM crm_payments WHERE idempotency_key = :ik LIMIT 1");
+            $idemStmt->execute([':ik' => $idempotencyKey]);
+            $existingIdem = $idemStmt->fetch();
+            if ($existingIdem) {
+                return [
+                    'payment_id' => (int)$existingIdem['id'],
+                    'receipt_number' => (string)$existingIdem['receipt_number'],
+                    'verification_status' => (string)$existingIdem['verification_status'],
+                    'amount' => (float)$existingIdem['amount'],
+                    'duplicate_prevented' => true,
+                    'auto_confirmed_enrolment' => false,
+                    'summary' => self::recalculateStudentFee($pdo, $studentFeeId),
+                ];
+            }
+        }
+
+        // Duplicate transaction reference prevention across active payments
+        if ($txRef !== '') {
+            $txChk = $pdo->prepare(
+                "SELECT id, receipt_number FROM crm_payments
+                 WHERE LOWER(transaction_reference) = LOWER(:tx) AND is_reversed = 0 AND verification_status <> 'Failed'
+                 LIMIT 1"
+            );
+            $txChk->execute([':tx' => $txRef]);
+            if ($dupTx = $txChk->fetch()) {
+                self::abortInTx(
+                    $pdo,
+                    'A payment with transaction reference "' . $txRef . '" is already recorded (Receipt #' . $dupTx['receipt_number'] . ').',
+                    409
+                );
+            }
+        }
+
+        if (($sf['fee_status'] ?? '') === 'Cancelled' || ($enrolment['enrolment_status'] ?? '') === 'Cancelled') {
+            self::abortInTx($pdo, 'Cannot record payments on a cancelled enrolment.', 422);
+        }
+
+        $outstanding = self::roundMoney((float)$sf['outstanding_balance']);
+        if ($outstanding <= 0) {
+            self::abortInTx($pdo, 'This student fee account has already been settled in full.', 422);
+        }
+        if ($amount > $outstanding + 0.01) {
+            self::abortInTx(
+                $pdo,
+                sprintf('Payment amount (%.2f) cannot exceed remaining outstanding balance (%.2f).', $amount, $outstanding),
+                422
+            );
+        }
+
+        // Payment Gateway verification rule: never trust unverified gateway completion without tx reference + confirmation
+        $verificationStatus = 'Verified';
+        if ($method === 'Payment Gateway' && (!$gatewayConfirmed || $txRef === '')) {
+            $verificationStatus = 'Pending Verification';
+        }
+
+        $dbMethod = self::normalizePaymentMethodForTable($pdo, 'crm_payments', 'payment_method', $method);
+        $finalNotes = $notes;
+        if ($dbMethod !== $method) {
+            $finalNotes = trim("[Method: {$method}] " . $finalNotes);
+        }
+
+        $receiptNumber = EnrolmentHelper::generateReceiptNumber($pdo);
+        $hasPaymentTypeCol = SchemaCompat::hasColumn($pdo, 'crm_payments', 'payment_type');
+
+        if ($hasPaymentTypeCol) {
+            $ins = $pdo->prepare(
+                "INSERT INTO crm_payments (
+                    student_fee_id, enrolment_id, installment_id, payment_type, receipt_number, amount,
+                    payment_date, payment_method, transaction_reference, verification_status,
+                    idempotency_key, received_by_admin_id, notes
+                 ) VALUES (
+                    :sfid, :enid, :iid, :ptype, :rcp, :amt,
+                    :pdate, :pmeth, :tx, :vstat,
+                    :ikey, :aid, :notes
+                 )"
+            );
+            $ins->execute([
+                ':sfid' => $studentFeeId,
+                ':enid' => $enrolmentId,
+                ':iid' => $installmentId,
+                ':ptype' => $paymentType,
+                ':rcp' => $receiptNumber,
+                ':amt' => $amount,
+                ':pdate' => $paymentDate,
+                ':pmeth' => $dbMethod,
+                ':tx' => $txRef !== '' ? $txRef : null,
+                ':vstat' => $verificationStatus,
+                ':ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
+                ':aid' => $receivedById > 0 ? $receivedById : null,
+                ':notes' => $finalNotes !== '' ? $finalNotes : null,
+            ]);
+        } else {
+            $ins = $pdo->prepare(
+                "INSERT INTO crm_payments (
+                    student_fee_id, enrolment_id, installment_id, receipt_number, amount,
+                    payment_date, payment_method, transaction_reference, verification_status,
+                    idempotency_key, received_by_admin_id, notes
+                 ) VALUES (
+                    :sfid, :enid, :iid, :rcp, :amt,
+                    :pdate, :pmeth, :tx, :vstat,
+                    :ikey, :aid, :notes
+                 )"
+            );
+            $ins->execute([
+                ':sfid' => $studentFeeId,
+                ':enid' => $enrolmentId,
+                ':iid' => $installmentId,
+                ':rcp' => $receiptNumber,
+                ':amt' => $amount,
+                ':pdate' => $paymentDate,
+                ':pmeth' => $dbMethod,
+                ':tx' => $txRef !== '' ? $txRef : null,
+                ':vstat' => $verificationStatus,
+                ':ikey' => $idempotencyKey !== '' ? $idempotencyKey : null,
+                ':aid' => $receivedById > 0 ? $receivedById : null,
+                ':notes' => $finalNotes !== '' ? $finalNotes : null,
+            ]);
+        }
+        $paymentId = (int)$pdo->lastInsertId();
+
+        // Auto-confirm 'Admission Pending' -> 'Enrolled' if verified payment collected & rule enabled
+        $autoConfirmed = false;
+        if ($verificationStatus === 'Verified' && (string)($enrolment['enrolment_status'] ?? '') === 'Admission Pending' && !empty($rules['auto_confirm_on_advance_payment'])) {
+            $pdo->prepare("UPDATE crm_enrolments SET enrolment_status = 'Enrolled' WHERE id = :enid")
+                ->execute([':enid' => $enrolmentId]);
+            $autoConfirmed = true;
+
+            Auth::auditLog($pdo, $actorId, 'enrolments', 'auto_confirmed_on_payment', $enrolmentId, [
+                'enrolment_status' => 'Admission Pending',
+            ], [
+                'enrolment_status' => 'Enrolled',
+                'payment_id' => $paymentId,
+                'receipt_number' => $receiptNumber,
+            ], 'Auto-confirmed upon verified payment collection.');
+        }
+
+        $summary = self::recalculateStudentFee($pdo, $studentFeeId);
+
+        if (!empty($enrolment['enquiry_id'])) {
+            Auth::logActivity(
+                $pdo,
+                (int)$enrolment['enquiry_id'],
+                $actorId,
+                $paymentType === 'Advance' ? 'advance_payment_recorded' : 'fee_payment_recorded',
+                sprintf('Recorded %s (%s) payment of %.2f (Receipt %s)', $method, $paymentType, $amount, $receiptNumber)
+            );
+        }
+
+        Auth::auditLog($pdo, $actorId, 'fees', 'payment_recorded', $studentFeeId, [
+            'outstanding_balance' => $outstanding,
+            'fee_status' => $sf['fee_status'] ?? null,
+        ], [
+            'payment_id' => $paymentId,
+            'payment_type' => $paymentType,
+            'receipt_number' => $receiptNumber,
+            'amount' => $amount,
+            'payment_method' => $method,
+            'verification_status' => $verificationStatus,
+            'received_by_admin_id' => $receivedById,
+            'new_outstanding' => $summary['outstanding_balance'] ?? null,
+            'new_fee_status' => $summary['fee_status'] ?? null,
+        ]);
+
+        return [
+            'payment_id' => $paymentId,
+            'receipt_number' => $receiptNumber,
+            'verification_status' => $verificationStatus,
+            'amount' => $amount,
+            'payment_type' => $paymentType,
+            'duplicate_prevented' => false,
+            'auto_confirmed_enrolment' => $autoConfirmed,
+            'summary' => $summary,
+        ];
+    }
+
+    /**
+     * Creates a Student Fee Account, optional initial Advance Payment, and remaining-balance installment schedule
+     * inside an open transaction. Returns student_fee_id (preserving existing callers like enquiries/convert.php).
+     */
+    public static function createStudentFeeAccount(PDO $pdo, int $enrolmentId, array $input, int $actorId, ?array &$resultMeta = null): int
     {
         $courseId = isset($input['course_id']) && is_numeric($input['course_id']) ? (int)$input['course_id'] : null;
         $structure = self::resolveCourseStructure($pdo, $courseId);
@@ -151,6 +500,25 @@ final class FeeHelper
             $plan = 'Full Payment';
         }
         $notes = Validator::cleanString($input['fee_notes'] ?? '', 1000);
+
+        // Validate optional Advance Payment BEFORE inserting or generating installments
+        $advanceInput = isset($input['advance_payment']) && is_array($input['advance_payment'])
+            ? $input['advance_payment']
+            : null;
+        $advanceAmount = ($advanceInput !== null && isset($advanceInput['amount']) && is_numeric($advanceInput['amount']))
+            ? self::roundMoney((float)$advanceInput['amount'])
+            : 0.0;
+
+        if ($advanceAmount < 0) {
+            self::abortInTx($pdo, 'Advance payment amount cannot be negative.', 422);
+        }
+        if ($advanceAmount > $calc['final_payable'] + 0.01) {
+            self::abortInTx(
+                $pdo,
+                sprintf('Advance payment (%.2f) cannot exceed Final Payable fee (%.2f).', $advanceAmount, $calc['final_payable']),
+                422
+            );
+        }
 
         $ins = $pdo->prepare(
             "INSERT INTO crm_student_fees (
@@ -216,7 +584,38 @@ final class FeeHelper
             ]);
         }
 
-        // Create initial installment schedule if requested
+        // Record Advance Payment if > 0
+        $advancePaymentResult = null;
+        $verifiedAdvancePaid = 0.0;
+        if ($advanceAmount > 0 && $advanceInput !== null) {
+            $sfStmt = $pdo->prepare("SELECT * FROM crm_student_fees WHERE id = :id LIMIT 1");
+            $sfStmt->execute([':id' => $studentFeeId]);
+            $sfRow = $sfStmt->fetch() ?: [];
+
+            $enStmt = $pdo->prepare("SELECT * FROM crm_enrolments WHERE id = :id LIMIT 1");
+            $enStmt->execute([':id' => $enrolmentId]);
+            $enRow = $enStmt->fetch() ?: [];
+
+            $advanceType = ($advanceAmount >= $calc['final_payable'] - 0.01) ? 'Full' : 'Advance';
+            $advancePaymentResult = self::recordPaymentInternal($pdo, $sfRow, $enRow, [
+                'amount' => $advanceAmount,
+                'payment_date' => $advanceInput['payment_date'] ?? ($input['admission_date'] ?? date('Y-m-d')),
+                'payment_method' => $advanceInput['payment_method'] ?? 'UPI',
+                'payment_type' => $advanceType,
+                'transaction_reference' => $advanceInput['transaction_reference'] ?? '',
+                'notes' => $advanceInput['notes'] ?? 'Initial advance payment at enrolment',
+                'received_by_admin_id' => $advanceInput['received_by_admin_id'] ?? $actorId,
+                'gateway_verified' => !empty($advanceInput['gateway_verified']),
+                'idempotency_key' => $advanceInput['idempotency_key'] ?? '',
+            ], $actorId);
+
+            if (($advancePaymentResult['verification_status'] ?? '') === 'Verified') {
+                $verifiedAdvancePaid = self::roundMoney((float)$advancePaymentResult['amount']);
+            }
+        }
+
+        // Create remaining balance installment schedule (Final Payable - Verified Advance)
+        $remainingForSchedule = max(0.0, self::roundMoney($calc['final_payable'] - $verifiedAdvancePaid));
         $customInstallments = isset($input['installments']) && is_array($input['installments'])
             ? $input['installments']
             : [];
@@ -225,20 +624,38 @@ final class FeeHelper
             : date('Y-m-d');
         $installmentStartDate = !empty($input['installment_start_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$input['installment_start_date'])
             ? (string)$input['installment_start_date']
-            : $admissionDate;
+            : ($verifiedAdvancePaid > 0 ? self::addMonthsIso($admissionDate, 1) : $admissionDate);
         $intervalDays = isset($input['interval_days']) && is_numeric($input['interval_days'])
             ? max(0, min(365, (int)$input['interval_days']))
             : 0;
 
-        if ($calc['final_payable'] > 0) {
+        if ($remainingForSchedule > 0.009) {
             if (!empty($customInstallments)) {
-                self::saveInstallmentSchedule($pdo, $studentFeeId, $customInstallments, $calc['final_payable']);
+                self::saveInstallmentSchedule($pdo, $studentFeeId, $customInstallments, $remainingForSchedule);
             } else {
                 $count = self::parseInstallmentPlanCount($plan) ?? 1;
-                $generated = self::buildEqualInstallments($calc['final_payable'], $count, $installmentStartDate, $intervalDays);
-                self::saveInstallmentSchedule($pdo, $studentFeeId, $generated, $calc['final_payable']);
+                $generated = self::buildEqualInstallments($remainingForSchedule, $count, $installmentStartDate, $intervalDays);
+                self::saveInstallmentSchedule($pdo, $studentFeeId, $generated, $remainingForSchedule);
             }
+        } elseif ($calc['final_payable'] > 0 && $verifiedAdvancePaid >= $calc['final_payable'] - 0.01) {
+            // Fully settled upfront by advance/full payment
+            $pdo->prepare("UPDATE crm_student_fees SET installment_plan = 'Full Payment' WHERE id = :id")
+                ->execute([':id' => $studentFeeId]);
         }
+
+        $summary = self::recalculateStudentFee($pdo, $studentFeeId);
+
+        $resultMeta = [
+            'student_fee_id' => $studentFeeId,
+            'final_payable' => $calc['final_payable'],
+            'verified_advance_paid' => $verifiedAdvancePaid,
+            'remaining_balance' => $summary['outstanding_balance'] ?? $remainingForSchedule,
+            'advance_payment_id' => $advancePaymentResult['payment_id'] ?? null,
+            'advance_receipt_number' => $advancePaymentResult['receipt_number'] ?? null,
+            'advance_verification_status' => $advancePaymentResult['verification_status'] ?? null,
+            'auto_confirmed_enrolment' => $advancePaymentResult['auto_confirmed_enrolment'] ?? false,
+            'summary' => $summary,
+        ];
 
         return $studentFeeId;
     }
@@ -316,12 +733,12 @@ final class FeeHelper
     }
 
     /**
-     * Replaces pending/unpaid installment schedule or writes fresh installments summing to $finalPayable.
+     * Replaces pending/unpaid installment schedule or writes fresh installments summing to $targetBalance.
      */
-    public static function saveInstallmentSchedule(PDO $pdo, int $studentFeeId, array $rows, float $finalPayable): void
+    public static function saveInstallmentSchedule(PDO $pdo, int $studentFeeId, array $rows, float $targetBalance): void
     {
         if (count($rows) < 1 || count($rows) > 12) {
-            Response::error('Installment schedule must contain between 1 and 12 installments.', 422);
+            self::abortInTx($pdo, 'Installment schedule must contain between 1 and 12 installments.', 422);
         }
 
         $clean = [];
@@ -330,7 +747,7 @@ final class FeeHelper
             $amt = isset($r['amount_due']) && is_numeric($r['amount_due']) ? self::roundMoney((float)$r['amount_due']) : 0.0;
             $due = Validator::cleanString($r['due_date'] ?? '', 20);
             if ($amt <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $due)) {
-                Response::error('Each installment requires a positive amount_due and valid YYYY-MM-DD due_date.', 422);
+                self::abortInTx($pdo, 'Each installment requires a positive amount_due and valid YYYY-MM-DD due_date.', 422);
             }
             $title = Validator::cleanString($r['title'] ?? ('Installment ' . ($idx + 1)), 100);
             $clean[] = [
@@ -343,14 +760,14 @@ final class FeeHelper
             $sum = self::roundMoney($sum + $amt);
         }
 
-        if ($finalPayable > 0 && abs($sum - self::roundMoney($finalPayable)) > 0.01) {
-            Response::error(
-                sprintf('Installment total (%.2f) must match Final Payable (%.2f).', $sum, $finalPayable),
+        if ($targetBalance > 0 && abs($sum - self::roundMoney($targetBalance)) > 0.02) {
+            self::abortInTx(
+                $pdo,
+                sprintf('Installment total (%.2f) must match Remaining Balance after Advance (%.2f).', $sum, $targetBalance),
                 422
             );
         }
 
-        // Preserve any already-paid payments by re-allocating after rebuilding schedule
         $pdo->prepare("DELETE FROM crm_fee_installments WHERE student_fee_id = :sfid")->execute([':sfid' => $studentFeeId]);
         $ins = $pdo->prepare(
             "INSERT INTO crm_fee_installments (student_fee_id, installment_number, title, amount_due, due_date, amount_paid, status, notes)
@@ -373,7 +790,8 @@ final class FeeHelper
     }
 
     /**
-     * Authoritative recalculation of net paid, refunded, outstanding balance, installment allocations,
+     * Authoritative recalculation of verified advance/subsequent collections, refunds,
+     * remaining balance, targeted + sequential installment allocations,
      * and synchronized fee_status + crm_enrolments.payment_status.
      */
     public static function recalculateStudentFee(PDO $pdo, int $studentFeeId): array
@@ -391,26 +809,46 @@ final class FeeHelper
             return [];
         }
 
-        // Recalculate discount total from approved adjustments if present, without clobbering manual admission discount unless adjustments exist
-        $verifiedPaidStmt = $pdo->prepare(
-            "SELECT COALESCE(SUM(amount), 0) FROM crm_payments
-             WHERE student_fee_id = :sfid AND verification_status = 'Verified' AND is_reversed = 0"
+        $hasPaymentType = SchemaCompat::hasColumn($pdo, 'crm_payments', 'payment_type');
+        $payStmt = $pdo->prepare(
+            "SELECT id, installment_id, amount, payment_date" . ($hasPaymentType ? ", payment_type" : "") . "
+             FROM crm_payments
+             WHERE student_fee_id = :sfid AND verification_status = 'Verified' AND is_reversed = 0
+             ORDER BY payment_date ASC, id ASC"
         );
-        $verifiedPaidStmt->execute([':sfid' => $studentFeeId]);
-        $grossPaid = self::roundMoney((float)$verifiedPaidStmt->fetchColumn());
+        $payStmt->execute([':sfid' => $studentFeeId]);
+        $verifiedPayments = $payStmt->fetchAll();
 
-        $refundStmt = $pdo->prepare(
+        $grossPaid = 0.0;
+        $totalAdvancePaid = 0.0;
+        foreach ($verifiedPayments as $vp) {
+            $pAmt = self::roundMoney((float)$vp['amount']);
+            $grossPaid = self::roundMoney($grossPaid + $pAmt);
+            if ($hasPaymentType && (($vp['payment_type'] ?? 'Installment') === 'Advance')) {
+                $totalAdvancePaid = self::roundMoney($totalAdvancePaid + $pAmt);
+            }
+        }
+        $subsequentPaid = max(0.0, self::roundMoney($grossPaid - $totalAdvancePaid));
+
+        $processedRefundStmt = $pdo->prepare(
             "SELECT COALESCE(SUM(amount), 0) FROM crm_refunds
-             WHERE student_fee_id = :sfid AND status IN ('Approved','Processed')"
+             WHERE student_fee_id = :sfid AND status = 'Processed'"
         );
-        $refundStmt->execute([':sfid' => $studentFeeId]);
-        $totalRefunded = self::roundMoney((float)$refundStmt->fetchColumn());
+        $processedRefundStmt->execute([':sfid' => $studentFeeId]);
+        $totalRefunded = self::roundMoney((float)$processedRefundStmt->fetchColumn());
+
+        $pendingRefundStmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount), 0) FROM crm_refunds
+             WHERE student_fee_id = :sfid AND status IN ('Requested','Approved')"
+        );
+        $pendingRefundStmt->execute([':sfid' => $studentFeeId]);
+        $pendingRefundAmount = self::roundMoney((float)$pendingRefundStmt->fetchColumn());
 
         $finalPayable = self::roundMoney((float)$sf['final_payable']);
         $netPaid = max(0.0, self::roundMoney($grossPaid - $totalRefunded));
         $outstanding = max(0.0, self::roundMoney($finalPayable - $netPaid));
 
-        // Allocate netPaid sequentially across active installments
+        // Fetch active installments
         $instStmt = $pdo->prepare(
             "SELECT * FROM crm_fee_installments
              WHERE student_fee_id = :sfid AND status NOT IN ('Cancelled','Waived')
@@ -419,9 +857,63 @@ final class FeeHelper
         $instStmt->execute([':sfid' => $studentFeeId]);
         $installments = $instStmt->fetchAll();
 
-        $remainingCredit = $netPaid;
+        $installmentsTotal = 0.0;
+        $instById = [];
+        $allocatedByInstId = [];
+        foreach ($installments as $inst) {
+            $iid = (int)$inst['id'];
+            $installmentsTotal = self::roundMoney($installmentsTotal + (float)$inst['amount_due']);
+            $instById[$iid] = $inst;
+            $allocatedByInstId[$iid] = 0.0;
+        }
+
+        // Determine if schedule was generated on Remaining Balance after Advance vs full Final Payable
+        $isPostAdvanceSchedule = $totalAdvancePaid > 0.0
+            && !empty($installments)
+            && $installmentsTotal <= max(0.0, self::roundMoney($finalPayable - $totalAdvancePaid)) + 0.05;
+
+        $eligiblePayments = [];
+        $eligibleGross = 0.0;
+        foreach ($verifiedPayments as $vp) {
+            if ($isPostAdvanceSchedule && $hasPaymentType && (($vp['payment_type'] ?? 'Installment') === 'Advance')) {
+                continue;
+            }
+            $eligiblePayments[] = $vp;
+            $eligibleGross = self::roundMoney($eligibleGross + (float)$vp['amount']);
+        }
+
+        $maxInstallmentCredit = $isPostAdvanceSchedule
+            ? max(0.0, self::roundMoney($eligibleGross - max(0.0, $totalRefunded - $totalAdvancePaid)))
+            : $netPaid;
+
+        // Pass 1: Allocate targeted payments (with explicit installment_id) to their target installment
+        $remainingCap = $maxInstallmentCredit;
+        $unlinkedPool = 0.0;
+
+        foreach ($eligiblePayments as $ep) {
+            if ($remainingCap <= 0.009) {
+                break;
+            }
+            $amt = min($remainingCap, self::roundMoney((float)$ep['amount']));
+            $remainingCap = max(0.0, self::roundMoney($remainingCap - $amt));
+
+            $targetIid = isset($ep['installment_id']) && $ep['installment_id'] !== null ? (int)$ep['installment_id'] : 0;
+            if ($targetIid > 0 && isset($instById[$targetIid])) {
+                $targetDue = self::roundMoney((float)$instById[$targetIid]['amount_due']);
+                $room = max(0.0, self::roundMoney($targetDue - $allocatedByInstId[$targetIid]));
+                $directApply = min($amt, $room);
+                $allocatedByInstId[$targetIid] = self::roundMoney($allocatedByInstId[$targetIid] + $directApply);
+                $spill = max(0.0, self::roundMoney($amt - $directApply));
+                $unlinkedPool = self::roundMoney($unlinkedPool + $spill);
+            } else {
+                $unlinkedPool = self::roundMoney($unlinkedPool + $amt);
+            }
+        }
+
+        // Pass 2: Allocate unlinked payments (and any overpayment spillover) sequentially oldest-first
         $today = date('Y-m-d');
         $hasOverdue = false;
+        $overdueCount = 0;
         $instUpd = $pdo->prepare(
             "UPDATE crm_fee_installments
              SET amount_paid = :ap, status = :st, paid_at = :pat
@@ -429,18 +921,23 @@ final class FeeHelper
         );
 
         foreach ($installments as $inst) {
+            $iid = (int)$inst['id'];
             $dueAmt = self::roundMoney((float)$inst['amount_due']);
-            $allocated = min($dueAmt, max(0.0, $remainingCredit));
-            $allocated = self::roundMoney($allocated);
-            $remainingCredit = max(0.0, self::roundMoney($remainingCredit - $allocated));
+            $alreadyTargeted = $allocatedByInstId[$iid];
+            $room = max(0.0, self::roundMoney($dueAmt - $alreadyTargeted));
+            $seqApply = min($room, max(0.0, $unlinkedPool));
+            $allocated = self::roundMoney($alreadyTargeted + $seqApply);
+            $unlinkedPool = max(0.0, self::roundMoney($unlinkedPool - $seqApply));
 
-            if ($allocated >= $dueAmt && $dueAmt > 0) {
+            if ($allocated >= $dueAmt - 0.009 && $dueAmt > 0) {
+                $allocated = $dueAmt;
                 $iStatus = 'Paid';
                 $paidAt = $inst['paid_at'] ?: date('Y-m-d H:i:s');
-            } elseif ($allocated > 0) {
+            } elseif ($allocated > 0.009) {
                 if ((string)$inst['due_date'] < $today) {
                     $iStatus = 'Overdue';
                     $hasOverdue = true;
+                    $overdueCount++;
                 } else {
                     $iStatus = 'Partially Paid';
                 }
@@ -449,6 +946,7 @@ final class FeeHelper
                 if ((string)$inst['due_date'] < $today) {
                     $iStatus = 'Overdue';
                     $hasOverdue = true;
+                    $overdueCount++;
                 } else {
                     $iStatus = 'Pending';
                 }
@@ -459,17 +957,27 @@ final class FeeHelper
                 ':ap' => $allocated,
                 ':st' => $iStatus,
                 ':pat' => $paidAt,
-                ':id' => (int)$inst['id'],
+                ':id' => $iid,
             ]);
         }
 
         // Determine authoritative Fee Status
         $enrolStatus = (string)($sf['enrolment_status'] ?? 'Enrolled');
         if ($enrolStatus === 'Cancelled') {
-            $feeStatus = $totalRefunded > 0 ? 'Refunded' : 'Cancelled';
-        } elseif ($totalRefunded > 0 && $grossPaid > 0 && $totalRefunded >= $grossPaid) {
+            if ($totalRefunded > 0 && $grossPaid > 0 && $totalRefunded < $grossPaid - 0.009) {
+                $feeStatus = 'Partially Refunded';
+            } elseif ($totalRefunded > 0) {
+                $feeStatus = 'Refunded';
+            } else {
+                $feeStatus = 'Cancelled';
+            }
+        } elseif ($pendingRefundAmount > 0) {
+            $feeStatus = 'Refund Pending';
+        } elseif ($totalRefunded > 0 && $grossPaid > 0 && $totalRefunded >= $grossPaid - 0.009) {
             $feeStatus = 'Refunded';
-        } elseif ($finalPayable <= 0 || $outstanding <= 0.009) {
+        } elseif ($totalRefunded > 0 && $grossPaid > 0) {
+            $feeStatus = 'Partially Refunded';
+        } elseif ($finalPayable <= 0 || ($grossPaid > 0 && $outstanding <= 0.009)) {
             $feeStatus = 'Paid';
             $outstanding = 0.0;
         } elseif ($hasOverdue) {
@@ -480,6 +988,9 @@ final class FeeHelper
             $feeStatus = 'Unpaid';
         }
 
+        $dbFeeStatus = self::normalizeFeeStatusForTable($pdo, 'crm_student_fees', 'fee_status', $feeStatus, $outstanding);
+        $dbEnrolPayStatus = self::normalizeFeeStatusForTable($pdo, 'crm_enrolments', 'payment_status', $feeStatus, $outstanding);
+
         $updSf = $pdo->prepare(
             "UPDATE crm_student_fees
              SET total_paid = :tp, total_refunded = :tr, outstanding_balance = :ob, fee_status = :fs
@@ -489,7 +1000,7 @@ final class FeeHelper
             ':tp' => $grossPaid,
             ':tr' => $totalRefunded,
             ':ob' => $outstanding,
-            ':fs' => $feeStatus,
+            ':fs' => $dbFeeStatus,
             ':id' => $studentFeeId,
         ]);
 
@@ -509,18 +1020,22 @@ final class FeeHelper
             ':tot' => $grossFee,
             ':disc' => (float)$sf['discount_amount'],
             ':fin' => $finalPayable,
-            ':pst' => $feeStatus,
+            ':pst' => $dbEnrolPayStatus,
             ':enid' => (int)$sf['enrolment_id'],
         ]);
 
         return [
             'student_fee_id' => $studentFeeId,
             'total_paid' => $grossPaid,
+            'total_advance_paid' => $totalAdvancePaid,
+            'subsequent_paid' => $subsequentPaid,
             'total_refunded' => $totalRefunded,
+            'pending_refund_amount' => $pendingRefundAmount,
             'net_paid' => $netPaid,
             'final_payable' => $finalPayable,
             'outstanding_balance' => $outstanding,
-            'fee_status' => $feeStatus,
+            'overdue_installments_count' => $overdueCount,
+            'fee_status' => $dbFeeStatus,
         ];
     }
 }

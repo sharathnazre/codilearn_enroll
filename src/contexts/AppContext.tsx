@@ -185,7 +185,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const navigate = useCallback((nextPath: string, options?: { replace?: boolean }) => {
     const internal = stripBasePath(nextPath);
-    const browserUrl = buildAppPath(internal);
+    const browserUrl = buildAppPath(nextPath);
     if (options?.replace) {
       window.history.replaceState({}, '', browserUrl);
     } else {

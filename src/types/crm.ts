@@ -553,10 +553,19 @@ export type EnrolmentStatusType =
 export type FeeStatusType =
   | 'Unpaid'
   | 'Partially Paid'
+  | 'Paid'
   | 'Paid in Full'
   | 'Overdue'
+  | 'Refund Pending'
+  | 'Partially Refunded'
   | 'Refunded'
   | 'Cancelled';
+
+export interface AdmissionRules {
+  require_advance_for_enrolment: boolean;
+  auto_confirm_on_advance_payment: boolean;
+  require_tx_ref_for_non_cash: boolean;
+}
 
 export type InstallmentPlanType =
   | 'Full Payment'
@@ -675,7 +684,10 @@ export interface StudentFeeAccount {
   tax_amount: number | string;
   final_payable: number | string;
   total_paid: number | string;
+  total_advance_paid?: number | string;
+  subsequent_paid?: number | string;
   total_refunded: number | string;
+  net_collected?: number | string;
   outstanding_balance: number | string;
   fee_status: FeeStatusType;
   installment_plan: InstallmentPlanType;
@@ -704,15 +716,18 @@ export interface FeeInstallment {
   remaining_due?: number | string;
 }
 
+export type PaymentType = 'Advance' | 'Installment' | 'Full' | 'Other';
+
 export interface PaymentRecord {
   id: number;
   student_fee_id: number;
   enrolment_id: number;
   installment_id?: number | null;
+  payment_type?: PaymentType;
   receipt_number: string;
   amount: number | string;
   payment_date: string;
-  payment_method: 'Cash' | 'UPI' | 'Bank Transfer' | 'Card' | 'Payment Gateway' | 'Cheque';
+  payment_method: 'Cash' | 'UPI' | 'Bank Transfer' | 'Card' | 'Payment Gateway' | 'Cheque' | 'Other';
   transaction_reference?: string | null;
   verification_status: 'Verified' | 'Pending Verification' | 'Failed' | 'Reversed';
   is_reversed: number | boolean;
@@ -786,6 +801,7 @@ export interface EnrolmentDetailBundle {
   activity_logs: Array<{ id: number; action: string; description: string; admin_name?: string | null; created_at: string }>;
   audit_logs: AuditLogItem[];
   attendance: { available: boolean; summary: any; note: string };
+  admission_rules?: AdmissionRules;
   permissions_context: {
     can_edit_profile: boolean;
     can_edit_status: boolean;

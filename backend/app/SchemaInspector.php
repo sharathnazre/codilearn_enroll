@@ -287,6 +287,7 @@ final class SchemaInspector
             'crm_payments' => [
                 ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
                 ['name' => 'student_fee_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'payment_type', 'expected_type' => "enum('Advance','Installment','Full','Other')", 'sql_add' => "ALTER TABLE `crm_payments` ADD COLUMN `payment_type` ENUM('Advance','Installment','Full','Other') NOT NULL DEFAULT 'Installment' AFTER `installment_id`;"],
                 ['name' => 'receipt_number', 'expected_type' => 'varchar(64) UNIQUE'],
                 ['name' => 'amount', 'expected_type' => 'decimal(12,2)'],
                 ['name' => 'payment_date', 'expected_type' => 'date'],
@@ -1405,6 +1406,7 @@ final class SchemaInspector
             '2026_12_15_0006_advanced_crm_features' => 'Add 7 advanced CRM tables and additive columns on enquiries, courses, and follow-ups',
             '2026_12_15_0007_schema_indexes_and_validation' => 'Create missing performance indexes on enquiries, follow-ups, meetings, sessions, tasks, communications, and attachments',
             '2026_12_16_0008_enrolment_fees_rbac' => 'Add student enrolment, fee structures, installments, payments, discounts/refunds, per-user RBAC overrides, and audit logs',
+            '2026_12_16_0009_advance_payment_receipt_workflow' => 'Add advance vs installment payment_type tracking, Cheque method, Refund Pending/Partially Refunded statuses, and admission rules',
         ];
 
         $pendingVersions = [];

@@ -45,15 +45,31 @@ if ($sf['fee_status'] === 'Cancelled') {
     Response::error('Cannot modify installments for a cancelled fee account.', 422);
 }
 
-$finalPayable = (float)$sf['final_payable'];
+$finalPayable = FeeHelper::roundMoney((float)$sf['final_payable']);
 if ($finalPayable <= 0) {
     Response::error('Final payable amount is 0.00; no installments needed.', 422);
+}
+
+$hasPaymentType = SchemaCompat::hasColumn($pdo, 'crm_payments', 'payment_type');
+$verifiedAdvancePaid = 0.0;
+if ($hasPaymentType && SchemaCompat::hasTable($pdo, 'crm_payments')) {
+    $advStmt = $pdo->prepare(
+        "SELECT COALESCE(SUM(amount), 0) FROM crm_payments
+         WHERE student_fee_id = :sfid AND verification_status = 'Verified' AND is_reversed = 0 AND payment_type = 'Advance'"
+    );
+    $advStmt->execute([':sfid' => $studentFeeId]);
+    $verifiedAdvancePaid = FeeHelper::roundMoney((float)$advStmt->fetchColumn());
+}
+
+$scheduleTarget = max(0.0, FeeHelper::roundMoney($finalPayable - $verifiedAdvancePaid));
+if ($scheduleTarget <= 0.009) {
+    Response::error('No remaining balance left after verified advance payment; installments are not required.', 422);
 }
 
 $intervalDays = isset($body['interval_days']) && is_numeric($body['interval_days']) ? max(0, min(365, (int)$body['interval_days'])) : 0;
 
 if (empty($installments) && $autoCount >= 1) {
-    $installments = FeeHelper::buildEqualInstallments($finalPayable, $autoCount, $startDate, $intervalDays);
+    $installments = FeeHelper::buildEqualInstallments($scheduleTarget, $autoCount, $startDate, $intervalDays);
     $plan = FeeHelper::formatInstallmentPlanName($autoCount);
 }
 
@@ -73,10 +89,12 @@ $pdo->beginTransaction();
 try {
     $pdo->prepare("UPDATE crm_student_fees SET installment_plan = :pl WHERE id = :id")
         ->execute([':pl' => $plan, ':id' => $studentFeeId]);
-    FeeHelper::saveInstallmentSchedule($pdo, $studentFeeId, $installments, $finalPayable);
+    FeeHelper::saveInstallmentSchedule($pdo, $studentFeeId, $installments, $scheduleTarget);
 
     Auth::auditLog($pdo, (int)$actor['id'], 'fees', 'installment_schedule_updated', $studentFeeId, $prevRows, [
         'installment_plan' => $plan,
+        'schedule_target_balance' => $scheduleTarget,
+        'verified_advance_paid' => $verifiedAdvancePaid,
         'installments' => $installments,
     ]);
     $pdo->commit();
@@ -93,5 +111,7 @@ $updatedStmt->execute([':sfid' => $studentFeeId]);
 Response::ok([
     'student_fee_id' => $studentFeeId,
     'installment_plan' => $plan,
+    'verified_advance_paid' => $verifiedAdvancePaid,
+    'schedule_target_balance' => $scheduleTarget,
     'installments' => $updatedStmt->fetchAll(),
 ], 'Installment schedule updated successfully.');
