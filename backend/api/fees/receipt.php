@@ -115,6 +115,26 @@ $receiptTypeLabel = match ($paymentType) {
 
 $isOfficialEligible = ((string)$row['verification_status'] === 'Verified') && ((int)$row['is_reversed'] === 0);
 
+$appliedCoupon = null;
+if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
+    $caStmt = $pdo->prepare(
+        "SELECT coupon_code_snapshot, coupon_name_snapshot, discount_amount, status
+         FROM crm_coupon_assignments
+         WHERE enrolment_id = :enid AND status IN ('Redeemed','Accepted','Assigned','Viewed')
+         ORDER BY id DESC
+         LIMIT 1"
+    );
+    $caStmt->execute([':enid' => (int)$row['enrolment_id']]);
+    if ($caRow = $caStmt->fetch()) {
+        $appliedCoupon = [
+            'coupon_code' => (string)$caRow['coupon_code_snapshot'],
+            'coupon_name' => (string)$caRow['coupon_name_snapshot'],
+            'discount_amount' => (float)$caRow['discount_amount'],
+            'status' => (string)$caRow['status'],
+        ];
+    }
+}
+
 $receipt = [
     'payment_id' => (int)$row['id'],
     'receipt_number' => (string)$row['receipt_number'],
@@ -161,6 +181,7 @@ $receipt = [
         'outstanding_balance' => (float)$row['outstanding_balance'],
         'fee_status' => (string)$row['fee_status'],
     ],
+    'applied_coupon' => $appliedCoupon,
     'institute' => $institute,
 ];
 
@@ -259,7 +280,11 @@ if (($_GET['format'] ?? '') === 'html') {
         echo '<tr><td class="muted">Additional Charges</td><td class="right">₹ ' . $addFmt . '</td></tr>';
     }
     if ((float)$receipt['fee_summary']['discount_amount'] > 0) {
-        echo '<tr><td class="muted">Discount</td><td class="right" style="color:#047857;">- ₹ ' . $discFmt . '</td></tr>';
+        $discLabel = 'Discount';
+        if (!empty($receipt['applied_coupon']['coupon_code'])) {
+            $discLabel .= ' (Coupon: ' . $receipt['applied_coupon']['coupon_code'] . ')';
+        }
+        echo '<tr><td class="muted">' . $esc($discLabel) . '</td><td class="right" style="color:#047857;">- ₹ ' . $discFmt . '</td></tr>';
     }
     if ((float)$receipt['fee_summary']['tax_amount'] > 0) {
         echo '<tr><td class="muted">Tax (' . $esc($receipt['fee_summary']['tax_percent']) . '%)</td><td class="right">₹ ' . $taxFmt . '</td></tr>';

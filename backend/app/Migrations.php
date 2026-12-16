@@ -932,6 +932,61 @@ final class Migrations
             }
         );
 
+        // Step 12: Coupon, Discount, Scholarship Offer & Referral Management (v2026_12_16_0012)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_16_0012_coupon_discount_referral',
+            'Add Coupon, Discount, Scholarship Offer, Referral Profile, Attribution, Audit tables, and RBAC permissions',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_16_coupon_discount_referral.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_16_coupon_discount_referral.sql is missing.');
+                }
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        if ($stmtSql !== '') {
+                            $db->exec($stmtSql);
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    $db->exec(trim($buffer));
+                }
+
+                $colChk = $db->prepare(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+                );
+                $hasCol = static function (string $tbl, string $col) use ($colChk): bool {
+                    $colChk->execute([':t' => $tbl, ':c' => $col]);
+                    return (int)$colChk->fetchColumn() > 0;
+                };
+
+                if (!$hasCol('crm_enquiries', 'referral_code')) {
+                    $db->exec("ALTER TABLE `crm_enquiries` ADD COLUMN `referral_code` VARCHAR(48) NULL AFTER `source_name`");
+                }
+                if (!$hasCol('crm_enquiries', 'referral_profile_id')) {
+                    $db->exec("ALTER TABLE `crm_enquiries` ADD COLUMN `referral_profile_id` INT UNSIGNED NULL AFTER `referral_code`");
+                }
+                if (!$hasCol('crm_enrolments', 'referral_code')) {
+                    $db->exec("ALTER TABLE `crm_enrolments` ADD COLUMN `referral_code` VARCHAR(48) NULL AFTER `enquiry_id`");
+                }
+                if (!$hasCol('crm_enrolments', 'referral_profile_id')) {
+                    $db->exec("ALTER TABLE `crm_enrolments` ADD COLUMN `referral_profile_id` INT UNSIGNED NULL AFTER `referral_code`");
+                }
+            }
+        );
+
         return $report;
     }
 

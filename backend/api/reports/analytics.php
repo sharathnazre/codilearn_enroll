@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
+use App\CouponHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -430,6 +431,79 @@ if ($canViewFees && SchemaCompat::hasTable($pdo, 'crm_student_fees') && SchemaCo
     ];
 }
 
+// 14. Coupon & Referral analytics (migration-safe & RBAC-gated)
+$couponsSummary = null;
+if (Auth::hasAnyPermission($user, ['coupons.reports', 'coupons.view']) && CouponHelper::tablesReady($pdo)) {
+    $caWhere = ['1=1'];
+    $caParams = [];
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $caWhere[] = 'DATE(ca.assigned_at) >= :cdf';
+        $caParams[':cdf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $caWhere[] = 'DATE(ca.assigned_at) <= :cdt';
+        $caParams[':cdt'] = $dateTo;
+    }
+    $caSql = implode(' AND ', $caWhere);
+
+    $cTotStmt = $pdo->prepare(
+        "SELECT
+            COUNT(*) AS total_assigned,
+            SUM(CASE WHEN ca.status IN ('Accepted','Redeemed') THEN 1 ELSE 0 END) AS accepted_or_redeemed,
+            SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed,
+            SUM(CASE WHEN ca.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected,
+            COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS redeemed_discount_value,
+            COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.final_payable_snapshot ELSE 0 END), 0) AS revenue_with_coupons
+         FROM crm_coupon_assignments ca
+         WHERE {$caSql}"
+    );
+    $cTotStmt->execute($caParams);
+    $cTotRow = $cTotStmt->fetch() ?: [];
+
+    $couponsSummary = [
+        'total_assigned' => (int)($cTotRow['total_assigned'] ?? 0),
+        'accepted_or_redeemed' => (int)($cTotRow['accepted_or_redeemed'] ?? 0),
+        'redeemed' => (int)($cTotRow['redeemed'] ?? 0),
+        'rejected' => (int)($cTotRow['rejected'] ?? 0),
+        'redeemed_discount_value' => round((float)($cTotRow['redeemed_discount_value'] ?? 0), 2),
+        'revenue_with_coupons' => round((float)($cTotRow['revenue_with_coupons'] ?? 0), 2),
+    ];
+}
+
+$referralsSummary = null;
+if (Auth::hasAnyPermission($user, ['referrals.reports', 'referrals.view']) && SchemaCompat::hasTable($pdo, 'crm_referral_attributions')) {
+    $canSeeAllRefs = ($user['role_slug'] === 'super_admin') || Auth::hasAnyPermission($user, ['referrals.manage', 'referrals.reports']);
+    $rWhere = $canSeeAllRefs ? ['1=1'] : ['rp.owner_admin_id = :ruid'];
+    $rParams = $canSeeAllRefs ? [] : [':ruid' => (int)$user['id']];
+    if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+        $rWhere[] = 'DATE(ra.attributed_at) >= :rdf';
+        $rParams[':rdf'] = $dateFrom;
+    }
+    if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+        $rWhere[] = 'DATE(ra.attributed_at) <= :rdt';
+        $rParams[':rdt'] = $dateTo;
+    }
+    $rSql = implode(' AND ', $rWhere);
+    $rStmt = $pdo->prepare(
+        "SELECT
+            COUNT(ra.id) AS total_attributed,
+            SUM(CASE WHEN ra.status = 'Enrolled' THEN 1 ELSE 0 END) AS pending_enrolments,
+            SUM(CASE WHEN ra.status = 'Confirmed' THEN 1 ELSE 0 END) AS confirmed_enrolments,
+            SUM(CASE WHEN ra.status = 'Cancelled' THEN 1 ELSE 0 END) AS cancelled
+         FROM crm_referral_attributions ra
+         INNER JOIN crm_referral_profiles rp ON rp.id = ra.referral_profile_id
+         WHERE {$rSql}"
+    );
+    $rStmt->execute($rParams);
+    $rRow = $rStmt->fetch() ?: [];
+    $referralsSummary = [
+        'total_attributed' => (int)($rRow['total_attributed'] ?? 0),
+        'pending_enrolments' => (int)($rRow['pending_enrolments'] ?? 0),
+        'confirmed_enrolments' => (int)($rRow['confirmed_enrolments'] ?? 0),
+        'cancelled' => (int)($rRow['cancelled'] ?? 0),
+    ];
+}
+
 Response::ok([
     'pipeline' => $pipeline,
     'priority_breakdown' => $priorityBreakdown,
@@ -455,6 +529,8 @@ Response::ok([
     ],
     'enrolments' => $enrolmentsReport,
     'fees' => $feesReport,
+    'coupons' => $couponsSummary,
+    'referrals' => $referralsSummary,
     'import_history' => $importHistory,
 ]);
 

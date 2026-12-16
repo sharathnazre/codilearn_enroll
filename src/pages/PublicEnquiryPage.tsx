@@ -85,7 +85,11 @@ const INITIAL_FORM: EnquiryFormState = {
   additional_message: '',
 };
 
-export const PublicEnquiryPage: React.FC = () => {
+interface PublicEnquiryPageProps {
+  referralCode?: string;
+}
+
+export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCode }) => {
   const { publicBundle, navigate, authLoading, apiAvailable, dbConnected, previewMode, apiWarning, refreshAuth, toast } = useApp();
   const [step, setStep] = useState<number>(1);
   const [form, setForm] = useState<EnquiryFormState>(INITIAL_FORM);
@@ -94,6 +98,12 @@ export const PublicEnquiryPage: React.FC = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [referralInfo, setReferralInfo] = useState<{
+    valid: boolean;
+    referral_code: string | null;
+    owner_name: string | null;
+    owner_type: string | null;
+  } | null>(null);
   const [submittedResult, setSubmittedResult] = useState<{
     enquiry_code: string;
     courses: string[];
@@ -135,10 +145,31 @@ export const PublicEnquiryPage: React.FC = () => {
     return list.filter((c) => c.name.toLowerCase().includes(q));
   }, [publicBundle.categories, courseSearch]);
 
+  useEffect(() => {
+    const cleanCode = (referralCode || '').trim().toUpperCase();
+    if (!cleanCode || previewMode || !apiAvailable) {
+      setReferralInfo(null);
+      return;
+    }
+    let active = true;
+    api
+      .resolvePublicReferral(cleanCode)
+      .then((res) => {
+        if (active && res.data?.valid) {
+          setReferralInfo(res.data);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [referralCode, previewMode, apiAvailable]);
+
   const buildPayload = useCallback(
     (current: EnquiryFormState) => ({
       enquiry_code: autosaveCodeRef.current || undefined,
       autosave_token: autosaveTokenRef.current || undefined,
+      referral_code: referralCode ? referralCode.trim().toUpperCase() : undefined,
       profile_type: current.profile_type,
       profile_subtype: current.profile_subtype,
       full_name: current.full_name.trim(),
@@ -163,7 +194,7 @@ export const PublicEnquiryPage: React.FC = () => {
       additional_message: current.additional_message,
       ...trackingRef.current,
     }),
-    []
+    [referralCode]
   );
 
   // Real PHP AJAX Autosave triggered when BOTH valid Full Name & valid Indian Mobile Number exist
@@ -523,6 +554,15 @@ export const PublicEnquiryPage: React.FC = () => {
             {/* Left Editorial Intro Column */}
             <div className="lg:col-span-5 space-y-6">
               <div>
+                {referralInfo?.valid && (
+                  <div className="mb-3 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                    <span className="font-semibold text-[var(--crm-primary)]">
+                      Referred by {referralInfo.owner_name} ({referralInfo.owner_type})
+                    </span>
+                    <span className="text-slate-400">·</span>
+                    <span className="font-mono-tabular">Code: {referralInfo.referral_code}</span>
+                  </div>
+                )}
                 <p className="text-sm font-semibold text-[var(--crm-primary)]">
                   {general.institute_name || branding.crmName} · Admissions Counselling
                 </p>

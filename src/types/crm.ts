@@ -310,6 +310,9 @@ export interface EnquiryDetail extends EnquirySummary {
     final_fee?: number | string | null;
     admission_date: string;
   } | null;
+  referral_code?: string | null;
+  referral_profile_id?: number | null;
+  referral_attribution?: ReferralAttribution | null;
 }
 
 export interface FollowUpItem {
@@ -453,6 +456,12 @@ export interface DashboardStats {
   fees_collected_month?: number | null;
   fees_outstanding?: number | null;
   fees_overdue_accounts?: number | null;
+  coupons_active?: number | null;
+  offers_redeemed?: number | null;
+  offers_pending_acceptance?: number | null;
+  coupon_discount_total?: number | null;
+  referral_enquiries_total?: number | null;
+  referral_confirmed_total?: number | null;
 }
 
 export interface DashboardCharts {
@@ -541,6 +550,20 @@ export interface AnalyticsReport {
       net_collected: number;
       outstanding_total: number;
     }>;
+  } | null;
+  coupons?: {
+    total_assigned: number;
+    accepted_or_redeemed: number;
+    redeemed: number;
+    rejected: number;
+    redeemed_discount_value: number;
+    revenue_with_coupons: number;
+  } | null;
+  referrals?: {
+    total_attributed: number;
+    pending_enrolments: number;
+    confirmed_enrolments: number;
+    cancelled: number;
   } | null;
   import_history: Array<{
     id: number;
@@ -1000,6 +1023,7 @@ export interface StudentPortalPublicSession {
     is_locked: boolean;
     is_correction_mode: boolean;
   };
+  assigned_offer?: StudentPortalOffer | null;
   data?: {
     personal: StudentPersonalDetails;
     education: StudentEducationRecord[];
@@ -1007,6 +1031,152 @@ export interface StudentPortalPublicSession {
     emergency: StudentEmergencyContact;
     documents: StudentPortalDocument[];
   };
+}
+
+export type CouponCategory = 'Campaign' | 'Individual' | 'Referral';
+export type CouponDiscountType = 'Fixed Amount' | 'Percentage';
+export type CouponMasterStatus = 'Draft' | 'Active' | 'Expired' | 'Disabled';
+export type CouponAssignmentStatus = 'Assigned' | 'Viewed' | 'Accepted' | 'Rejected' | 'Redeemed' | 'Expired' | 'Revoked';
+export type ReferralOwnerType = 'Trainer' | 'Counsellor' | 'Partner';
+export type ReferralStatus = 'Active' | 'Inactive' | 'Expired' | 'Disabled';
+
+export interface CouponRecord {
+  id: number;
+  coupon_code: string;
+  coupon_name: string;
+  category: CouponCategory;
+  discount_type: CouponDiscountType;
+  discount_value: number;
+  max_discount_amount?: number | null;
+  min_eligible_fee: number;
+  applicable_course_ids_json?: string | null;
+  applicable_course_ids?: number[];
+  referral_profile_id?: number | null;
+  linked_referral_code?: string | null;
+  referral_owner_name?: string | null;
+  referral_owner_type?: string | null;
+  target_enquiry_id?: number | null;
+  target_student_mobile?: string | null;
+  target_student_email?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+  usage_limit?: number | null;
+  used_count: number;
+  total_assigned_count?: number;
+  pending_assigned_count?: number;
+  total_redeemed_discount?: number;
+  combinable_with_other_discounts: boolean;
+  status: CouponMasterStatus;
+  terms_conditions?: string | null;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+export interface CouponAssignment {
+  id: number;
+  coupon_id: number;
+  enrolment_id: number;
+  student_fee_id?: number | null;
+  enquiry_id?: number | null;
+  coupon_code_snapshot: string;
+  coupon_name_snapshot: string;
+  category_snapshot: CouponCategory;
+  original_course_fee: number | string;
+  original_total_fee: number | string;
+  discount_type_snapshot: CouponDiscountType;
+  discount_value_snapshot: number | string;
+  discount_amount: number | string;
+  final_payable_snapshot: number | string;
+  offer_terms_snapshot?: string | null;
+  status: CouponAssignmentStatus;
+  valid_from?: string | null;
+  expires_at?: string | null;
+  assigned_by_admin_id?: number | null;
+  assigned_by_name?: string | null;
+  assigned_at: string;
+  viewed_at?: string | null;
+  accepted_at?: string | null;
+  rejected_at?: string | null;
+  rejection_reason?: string | null;
+  redeemed_at?: string | null;
+  revoked_by_name?: string | null;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+  admission_number?: string;
+  student_name?: string;
+  course_name?: string;
+  enrolment_status?: string;
+}
+
+export interface StudentPortalOffer {
+  assignment_id: number;
+  coupon_code: string;
+  coupon_name: string;
+  category: CouponCategory;
+  original_course_fee: number;
+  original_total_fee: number;
+  discount_type: CouponDiscountType;
+  discount_value: number;
+  discount_amount: number;
+  final_payable: number;
+  offer_terms?: string;
+  status: CouponAssignmentStatus;
+  valid_from?: string | null;
+  expires_at?: string | null;
+  viewed_at?: string | null;
+  accepted_at?: string | null;
+  rejected_at?: string | null;
+  redeemed_at?: string | null;
+  can_respond: boolean;
+}
+
+export interface ReferralProfile {
+  id: number;
+  referral_code: string;
+  owner_name: string;
+  owner_type: ReferralOwnerType;
+  owner_admin_id?: number | null;
+  owner_admin_name?: string | null;
+  owner_email?: string | null;
+  owner_phone?: string | null;
+  status: ReferralStatus;
+  valid_from?: string | null;
+  valid_until?: string | null;
+  max_referrals?: number | null;
+  successful_enrolments_count: number;
+  total_enquiries_count?: number;
+  converted_enrolments_count?: number;
+  confirmed_count?: number;
+  referral_url?: string;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface ReferralAttribution {
+  id: number;
+  referral_profile_id: number;
+  referral_code: string;
+  owner_name?: string;
+  owner_type?: ReferralOwnerType;
+  enquiry_id?: number | null;
+  enrolment_id?: number | null;
+  enquiry_code?: string | null;
+  enquiry_name?: string | null;
+  enquiry_mobile?: string | null;
+  enquiry_status?: string | null;
+  admission_number?: string | null;
+  student_name?: string | null;
+  course_name?: string | null;
+  enrolment_status?: string | null;
+  status: 'Enquired' | 'Converted' | 'Enrolled' | 'Confirmed' | 'Cancelled';
+  attributed_at: string;
+  confirmed_at?: string | null;
+}
+
+export interface EnrolmentOfferBundle {
+  assignments: CouponAssignment[];
+  active_assignment: CouponAssignment | null;
+  referral_attribution: ReferralAttribution | null;
 }
 
 export interface EnrolmentDetailBundle {
@@ -1018,6 +1188,7 @@ export interface EnrolmentDetailBundle {
   refunds: RefundRecord[];
   documents: EnrolmentDocument[];
   student_info?: StudentPortalBundle;
+  offer_bundle?: EnrolmentOfferBundle;
   followups: FollowUpItem[];
   communications: CommunicationLog[];
   meetings: MeetingItem[];
@@ -1035,6 +1206,10 @@ export interface EnrolmentDetailBundle {
     can_collect_fees: boolean;
     can_manage_discounts: boolean;
     can_manage_refunds: boolean;
+    can_view_coupons?: boolean;
+    can_assign_coupons?: boolean;
+    can_create_coupons?: boolean;
+    can_manage_coupons?: boolean;
   };
 }
 

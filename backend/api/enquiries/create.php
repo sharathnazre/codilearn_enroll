@@ -208,6 +208,18 @@ try {
         );
     }
 
+    if (!empty($body['referral_code'])) {
+        \App\CouponHelper::recordReferralAttribution(
+            $pdo,
+            (string)$body['referral_code'],
+            $enquiryId,
+            null,
+            isset($body['landing_page']) ? (string)$body['landing_page'] : null,
+            isset($body['referring_url']) ? (string)$body['referring_url'] : null,
+            'Enquired'
+        );
+    }
+
     $pdo->commit();
 } catch (\Throwable $e) {
     if ($pdo->inTransaction()) {

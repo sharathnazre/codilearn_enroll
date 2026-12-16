@@ -82,6 +82,7 @@ if ($action === 'verify' || $action === 'reverse') {
                 $pdo->prepare("UPDATE crm_enrolments SET enrolment_status = 'Enrolled' WHERE id = :enid")
                     ->execute([':enid' => (int)$payment['enrolment_id']]);
                 $autoConfirmed = true;
+                \App\CouponHelper::onEnrolmentConfirmedInTx($pdo, (int)$payment['enrolment_id'], (int)$actor['id']);
                 Auth::auditLog($pdo, (int)$actor['id'], 'enrolments', 'auto_confirmed_on_payment', (int)$payment['enrolment_id'], [
                     'enrolment_status' => 'Admission Pending',
                 ], [

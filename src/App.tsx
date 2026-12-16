@@ -51,6 +51,9 @@ const StudentProfilePage = lazy(() =>
 const FeesPage = lazy(() =>
   import('./pages/admin/FeesPage').then((m) => ({ default: m.FeesPage }))
 );
+const CouponsReferralsPage = lazy(() =>
+  import('./pages/admin/CouponsReferralsPage').then((m) => ({ default: m.CouponsReferralsPage }))
+);
 const StudentRegistrationPage = lazy(() =>
   import('./pages/StudentRegistrationPage').then((m) => ({ default: m.StudentRegistrationPage }))
 );
@@ -72,6 +75,7 @@ const PROTECTED_SHORT_PREFIXES = [
   '/enquiries',
   '/enrolments',
   '/fees',
+  '/coupons',
   '/followups',
   '/calendar',
   '/meetings',
@@ -176,6 +180,8 @@ const RouterView: React.FC = () => {
       content = <EnrolmentsPage />;
     } else if (route === '/admin/fees' || route === '/fees') {
       content = <FeesPage />;
+    } else if (route === '/admin/coupons' || route === '/coupons') {
+      content = <CouponsReferralsPage />;
     } else if (route === '/admin/enquiries' || route === '/enquiries') {
       content = <EnquiriesPage />;
     } else if (route === '/admin/followups' || route === '/followups') {
@@ -210,6 +216,11 @@ const RouterView: React.FC = () => {
         <StudentRegistrationPage token={studentPortalMatch[1] ? decodeURIComponent(studentPortalMatch[1]) : ''} />
       </Suspense>
     );
+  }
+
+  const referralOfferMatch = route.match(/^\/admission-offer\/([^/]+)\/?$/);
+  if (referralOfferMatch) {
+    return <PublicEnquiryPage referralCode={decodeURIComponent(referralOfferMatch[1])} />;
   }
 
   return <PublicEnquiryPage />;

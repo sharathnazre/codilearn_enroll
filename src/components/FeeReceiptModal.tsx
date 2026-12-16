@@ -252,7 +252,10 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
               )}
               {Number(receipt.fee_summary?.discount_amount || 0) > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Discount</span>
+                  <span className="text-slate-500">
+                    Discount
+                    {receipt.applied_coupon?.coupon_code ? ` (Coupon: ${receipt.applied_coupon.coupon_code})` : ''}
+                  </span>
                   <span className="font-mono-tabular text-emerald-600">- {fmtInr(receipt.fee_summary?.discount_amount)}</span>
                 </div>
               )}

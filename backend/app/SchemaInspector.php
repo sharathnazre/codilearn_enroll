@@ -84,6 +84,14 @@ final class SchemaInspector
         'crm_student_info_audit_logs',
     ];
 
+    public const COUPON_REFERRAL_TABLES = [
+        'crm_referral_profiles',
+        'crm_coupons',
+        'crm_coupon_assignments',
+        'crm_referral_attributions',
+        'crm_coupon_audit_logs',
+    ];
+
     public const RUNTIME_PRIVILEGES = [
         'SELECT',
         'INSERT',
@@ -376,7 +384,7 @@ final class SchemaInspector
 
     public static function getAllRequiredTables(): array
     {
-        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES, self::STUDENT_PORTAL_TABLES));
+        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES, self::STUDENT_PORTAL_TABLES, self::COUPON_REFERRAL_TABLES));
     }
 
     /**
@@ -1274,6 +1282,28 @@ final class SchemaInspector
             }
         }
 
+        foreach (self::COUPON_REFERRAL_TABLES as $tbl) {
+            $exists = isset($tableLookup[$tbl]);
+            $tableInventory[] = [
+                'table' => $tbl,
+                'group' => 'coupon_referral',
+                'exists' => $exists,
+                'engine' => $exists ? $tableMeta[$tbl]['engine'] : null,
+                'column_count' => isset($columnsByTable[$tbl]) ? count($columnsByTable[$tbl]) : 0,
+                'index_count' => isset($indexesByTable[$tbl]) ? count($indexesByTable[$tbl]) : 0,
+            ];
+            if (!$exists) {
+                $missingEnrolmentFeeTables[] = $tbl;
+                $tableIssues[] = [
+                    'table' => $tbl,
+                    'missing' => "Table `{$tbl}`",
+                    'expected' => 'InnoDB utf8mb4 coupon/referral table (v2026_12_16_0012)',
+                    'actual' => 'Table does not exist in database',
+                    'recommended_action' => 'Run additive migration v2026_12_16_0012 (CREATE TABLE IF NOT EXISTS).',
+                ];
+            }
+        }
+
         $extraTables = array_values(array_diff($existingTables, $allRequiredTables));
 
         // Validate Columns (honoring aliases so equivalent names are never falsely flagged)
@@ -1443,6 +1473,7 @@ final class SchemaInspector
             '2026_12_16_0009_advance_payment_receipt_workflow' => 'Add advance vs installment payment_type tracking, Cheque method, Refund Pending/Partially Refunded statuses, and admission rules',
             '2026_12_16_0010_branding_identity_config' => 'Seed centralized branding identity settings and branding.manage permission',
             '2026_12_16_0011_student_information_portal' => 'Add Student Information Collection Portal tables, settings, and verification permissions',
+            '2026_12_16_0012_coupon_discount_referral' => 'Add Coupon, Discount, Scholarship Offer, Referral tracking tables, and RBAC permissions',
         ];
 
         $pendingVersions = [];

@@ -22,9 +22,11 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Tag,
   Trash2,
   Upload,
   User,
+  XCircle,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { BrandMark } from '../components/BrandMark';
@@ -180,6 +182,9 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
   const [deletingDocId, setDeletingDocId] = useState<number | null>(null);
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [draftSavedLabel, setDraftSavedLabel] = useState<string | null>(null);
+  const [respondingOffer, setRespondingOffer] = useState(false);
+  const [declinePromptOpen, setDeclinePromptOpen] = useState(false);
+  const [declineReason, setDeclineReason] = useState('');
 
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -589,6 +594,173 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     </div>
   );
 
+  const handleRespondAssignedOffer = async (decision: 'accept' | 'reject') => {
+    if (!session?.assigned_offer || respondingOffer) return;
+    setRespondingOffer(true);
+    try {
+      const res = await api.respondStudentPortalOffer({
+        token: token.trim(),
+        decision,
+        reason: decision === 'reject' ? declineReason.trim() : undefined,
+      });
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              assigned_offer: res.data?.assigned_offer ?? prev.assigned_offer,
+            }
+          : prev
+      );
+      setDeclinePromptOpen(false);
+      setDeclineReason('');
+      toast(
+        'success',
+        decision === 'accept' ? 'Admission Offer Accepted' : 'Offer Declined',
+        decision === 'accept'
+          ? 'Your special admission discount has been locked in for your enrolment.'
+          : 'Your decision has been recorded with the admissions team.'
+      );
+    } catch (err) {
+      toast(
+        'error',
+        'Could Not Update Offer',
+        err instanceof ApiError ? err.message : 'Unable to record your response right now.'
+      );
+    } finally {
+      setRespondingOffer(false);
+    }
+  };
+
+  // Strictly shown ONLY when staff explicitly assigned an offer to this student's enrolment
+  const renderAssignedOfferCard = () => {
+    const offer = session?.assigned_offer;
+    if (!offer) return null;
+
+    const statusBadge =
+      offer.status === 'Redeemed' || offer.status === 'Accepted'
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+        : offer.status === 'Rejected' || offer.status === 'Revoked' || offer.status === 'Expired'
+        ? 'border-rose-200 bg-rose-50 text-rose-700'
+        : 'border-amber-200 bg-amber-50 text-amber-800';
+
+    return (
+      <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Tag className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">Your Special Admission Offer</h2>
+                <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusBadge}`}>
+                  {offer.status}
+                </span>
+              </div>
+              <p className="mt-0.5 text-sm font-semibold text-slate-800">
+                {offer.coupon_name}{' '}
+                <span className="ml-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono-tabular text-xs text-slate-700">
+                  {offer.coupon_code}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {offer.expires_at && (
+            <div className="text-xs text-slate-500">
+              Valid until <strong className="text-slate-700">{formatDateOnly(offer.expires_at)}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Standard Fee</div>
+            <div className="mt-0.5 font-mono-tabular text-sm font-semibold text-slate-700">
+              ₹{Number(offer.original_total_fee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Special Discount</div>
+            <div className="mt-0.5 font-mono-tabular text-sm font-bold text-emerald-700">
+              -₹{Number(offer.discount_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Final Payable Fee</div>
+            <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900">
+              ₹{Number(offer.final_payable || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </div>
+          </div>
+        </div>
+
+        {offer.offer_terms && (
+          <p className="mt-3 text-xs leading-relaxed text-slate-600">{offer.offer_terms}</p>
+        )}
+
+        {offer.can_respond && (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            {!declinePromptOpen ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={respondingOffer}
+                  onClick={() => handleRespondAssignedOffer('accept')}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {respondingOffer ? 'Updating...' : 'Accept Offer'}
+                </button>
+                <button
+                  type="button"
+                  disabled={respondingOffer}
+                  onClick={() => setDeclinePromptOpen(true)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <XCircle className="h-4 w-4 text-slate-500" />
+                  Decline Offer
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Optional reason for declining this offer
+                </label>
+                <input
+                  value={declineReason}
+                  onChange={(e) => setDeclineReason(e.target.value)}
+                  placeholder="Optional note for admissions team..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={respondingOffer}
+                    onClick={() => handleRespondAssignedOffer('reject')}
+                    className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    {respondingOffer ? 'Submitting...' : 'Confirm Decline'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={respondingOffer}
+                    onClick={() => {
+                      setDeclinePromptOpen(false);
+                      setDeclineReason('');
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (loading) {
     return renderShell(
       <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
@@ -753,6 +925,8 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           </div>
         </div>
 
+        {renderAssignedOfferCard()}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
             <h2 className="text-base font-bold text-slate-900">Submitted Profile &amp; Contact</h2>
@@ -866,6 +1040,8 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           </div>
         </div>
       </div>
+
+      {renderAssignedOfferCard()}
 
       {/* Correction Required Banner */}
       {isCorrectionMode && (

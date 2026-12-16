@@ -520,6 +520,82 @@ export const DashboardPage: React.FC = () => {
           </div>
         )}
 
+      {/* RBAC-Scoped Coupons & Referrals Snapshot */}
+      {!loading &&
+        ((stats?.coupons_active !== null && stats?.coupons_active !== undefined) ||
+          (stats?.referral_enquiries_total !== null && stats?.referral_enquiries_total !== undefined)) && (
+          <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+            {stats?.coupons_active !== null && stats?.coupons_active !== undefined && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/coupons/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-blue-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Active Coupons</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                    {stats.coupons_active}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/coupons/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-amber-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Pending Offer Acceptance</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-amber-600 dark:text-amber-400">
+                    {stats.offers_pending_acceptance ?? 0}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/coupons/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Redeemed Offers</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                    {stats.offers_redeemed ?? 0}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/coupons/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Coupon Discounts</div>
+                  <div className="mt-1 font-mono-tabular text-lg font-bold text-[var(--crm-primary)]">
+                    ₹{Number(stats.coupon_discount_total || 0).toLocaleString('en-IN')}
+                  </div>
+                </button>
+              </>
+            )}
+            {stats?.referral_enquiries_total !== null && stats?.referral_enquiries_total !== undefined && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/coupons/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-sky-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Referral Enquiries</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-sky-600 dark:text-sky-400">
+                    {stats.referral_enquiries_total}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/coupons/')}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Referral Confirmed</div>
+                  <div className="mt-1 font-mono-tabular text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                    {stats.referral_confirmed_total ?? 0}
+                  </div>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
       {/* Pipeline Status Strip */}
       <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 text-xs font-semibold text-slate-500 dark:text-slate-400">

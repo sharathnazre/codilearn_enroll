@@ -125,6 +125,9 @@ try {
         } else {
             $enrolmentId = (int)$existingEnrolId;
         }
+        if ($enrolmentId > 0) {
+            \App\CouponHelper::syncReferralFromEnquiryOnEnrol($pdo, $enquiryId, $enrolmentId, 'Enrolled');
+        }
     }
 
     Auth::logActivity(

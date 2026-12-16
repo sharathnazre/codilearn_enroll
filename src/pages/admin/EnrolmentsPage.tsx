@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  Tag,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -18,6 +19,8 @@ import { useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
 import type {
   AdmissionRules,
+  CouponDiscountType,
+  CouponRecord,
   Course,
   EnrolmentStatusType,
   EnrolmentSummary,
@@ -101,6 +104,8 @@ export const EnrolmentsPage: React.FC = () => {
   const canCreate =
     (hasPermission('enrolments.create') || hasPermission('enquiries.convert')) &&
     user?.role_slug !== 'management_readonly';
+  const canAssignCoupons = hasPermission('coupons.assign') && user?.role_slug !== 'management_readonly';
+  const canCreateCoupons = hasPermission('coupons.create') && user?.role_slug !== 'management_readonly';
   const canExport = hasPermission('reports.export') || hasPermission('fees.reports');
 
   const [items, setItems] = useState<EnrolmentSummary[]>([]);
@@ -186,6 +191,32 @@ export const EnrolmentsPage: React.FC = () => {
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  // Coupon / Scholarship & Referral Attribution inside modal
+  const [activeCoupons, setActiveCoupons] = useState<CouponRecord[]>([]);
+  const [referralCodeAttr, setReferralCodeAttr] = useState('');
+  const [referralOwnerSummary, setReferralOwnerSummary] = useState<{
+    code: string;
+    owner_name: string;
+    owner_type: string;
+  } | null>(null);
+  const [offerMode, setOfferMode] = useState<'none' | 'existing' | 'inline'>('none');
+  const [selectedCouponId, setSelectedCouponId] = useState('');
+  const [couponPreview, setCouponPreview] = useState<{
+    eligible: boolean;
+    error?: string | null;
+    discount_amount: number;
+  } | null>(null);
+  const [couponTerms, setCouponTerms] = useState('');
+  const [sendOfferEmail, setSendOfferEmail] = useState(true);
+  const [inlineName, setInlineName] = useState('');
+  const [inlineCode, setInlineCode] = useState('');
+  const [inlineType, setInlineType] = useState<CouponDiscountType>('Fixed Amount');
+  const [inlineValue, setInlineValue] = useState('');
+  const [inlineMaxCap, setInlineMaxCap] = useState('');
+  const [inlineValidUntil, setInlineValidUntil] = useState('');
+  const [inlineCombinable, setInlineCombinable] = useState(false);
+  const [inlineTerms, setInlineTerms] = useState('');
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -217,11 +248,12 @@ export const EnrolmentsPage: React.FC = () => {
   }, [loadData]);
 
   const loadLookups = useCallback(async () => {
-    const [cRes, fsRes, uRes, eRes] = await Promise.allSettled([
+    const [cRes, fsRes, uRes, eRes, cpRes] = await Promise.allSettled([
       api.listCourses(true),
       api.listFeeStructures(),
       api.listUsers(true),
       api.listEnquiries({ per_page: 100 }),
+      canAssignCoupons ? api.listCoupons({ for_enrolment: 1 }) : Promise.resolve(null),
     ]);
     if (cRes.status === 'fulfilled') setCourses(cRes.value.data.courses || []);
     if (fsRes.status === 'fulfilled') {
@@ -234,7 +266,10 @@ export const EnrolmentsPage: React.FC = () => {
     if (eRes.status === 'fulfilled') {
       setEnquiriesList((eRes.value.data.items || []).filter((e: EnquirySummary) => e.status_name !== 'Converted'));
     }
-  }, []);
+    if (cpRes.status === 'fulfilled' && cpRes.value) {
+      setActiveCoupons(cpRes.value.data.coupons || []);
+    }
+  }, [canAssignCoupons]);
 
   useEffect(() => {
     loadLookups();
@@ -298,6 +333,17 @@ export const EnrolmentsPage: React.FC = () => {
         if (firstCourseId) {
           applyCourseSelection(String(firstCourseId));
         }
+        if (eq.referral_attribution?.referral_code) {
+          setReferralCodeAttr(eq.referral_attribution.referral_code);
+          setReferralOwnerSummary({
+            code: eq.referral_attribution.referral_code,
+            owner_name: eq.referral_attribution.owner_name || '',
+            owner_type: eq.referral_attribution.owner_type || '',
+          });
+        } else {
+          setReferralCodeAttr('');
+          setReferralOwnerSummary(null);
+        }
       } catch {
         // Fallback from list summary
         const summary = enquiriesList.find((x) => String(x.id) === enqIdStr);
@@ -352,13 +398,118 @@ export const EnrolmentsPage: React.FC = () => {
   const installmentsAllowedForCourse =
     canConfigureFees || !selectedCourseStructure || Boolean(selectedCourseStructure.installments_allowed);
 
+  // Live coupon eligibility & discount preview when an existing coupon is chosen
+  useEffect(() => {
+    if (!modalOpen || !canAssignCoupons || offerMode !== 'existing' || !selectedCouponId) {
+      setCouponPreview(null);
+      return;
+    }
+    const gross =
+      Math.max(0, Number(courseFee || 0)) +
+      Math.max(0, Number(registrationFee || 0)) +
+      Math.max(0, Number(admissionFee || 0)) +
+      Math.max(0, Number(additionalCharges || 0));
+    const timer = window.setTimeout(() => {
+      api
+        .previewCouponDiscount({
+          coupon_id: Number(selectedCouponId),
+          course_id: courseId ? Number(courseId) : null,
+          gross_fee: gross,
+          manual_discount_amount: Math.max(0, Number(discountAmount || 0)),
+          enquiry_id: selectedEnquiryId ? Number(selectedEnquiryId) : undefined,
+          mobile_number: mobileNumber.trim() || undefined,
+          email: email.trim() || undefined,
+        })
+        .then((res) => {
+          setCouponPreview({
+            eligible: Boolean(res.data?.eligible),
+            error: res.data?.error || null,
+            discount_amount: Number(res.data?.discount_amount || 0),
+          });
+          if (res.data?.coupon?.terms_conditions && !couponTerms) {
+            setCouponTerms(res.data.coupon.terms_conditions);
+          }
+        })
+        .catch(() => setCouponPreview(null));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    modalOpen,
+    canAssignCoupons,
+    offerMode,
+    selectedCouponId,
+    courseId,
+    courseFee,
+    registrationFee,
+    admissionFee,
+    additionalCharges,
+    discountAmount,
+    selectedEnquiryId,
+    mobileNumber,
+    email,
+    couponTerms,
+  ]);
+
+  const inlineCouponPreview = useMemo(() => {
+    if (!canAssignCoupons || !canCreateCoupons || offerMode !== 'inline') {
+      return { eligible: true, error: null as string | null, discount_amount: 0 };
+    }
+    const gross =
+      Math.max(0, Number(courseFee || 0)) +
+      Math.max(0, Number(registrationFee || 0)) +
+      Math.max(0, Number(admissionFee || 0)) +
+      Math.max(0, Number(additionalCharges || 0));
+    const manual = Math.max(0, Number(discountAmount || 0));
+    const val = Math.max(0, Number(inlineValue || 0));
+    if (!inlineCombinable && manual > 0) {
+      return {
+        eligible: false,
+        error: 'Enable "Combinable with manual discount" or clear the manual discount field.',
+        discount_amount: 0,
+      };
+    }
+    const base = Math.max(0, gross - manual);
+    let calc = 0;
+    if (val > 0 && base > 0) {
+      if (inlineType === 'Percentage') {
+        calc = Number(((base * Math.min(100, val)) / 100).toFixed(2));
+        const cap = Number(inlineMaxCap || 0);
+        if (cap > 0 && calc > cap) calc = cap;
+      } else {
+        calc = Number(val.toFixed(2));
+      }
+    }
+    calc = Math.min(base, calc);
+    return { eligible: true, error: null as string | null, discount_amount: calc };
+  }, [
+    canAssignCoupons,
+    canCreateCoupons,
+    offerMode,
+    courseFee,
+    registrationFee,
+    admissionFee,
+    additionalCharges,
+    discountAmount,
+    inlineValue,
+    inlineType,
+    inlineMaxCap,
+    inlineCombinable,
+  ]);
+
   const feePreview = useMemo(() => {
     const cf = Math.max(0, Number(courseFee || 0));
     const rf = Math.max(0, Number(registrationFee || 0));
     const af = Math.max(0, Number(admissionFee || 0));
     const ac = Math.max(0, Number(additionalCharges || 0));
     const gross = cf + rf + af + ac;
-    const disc = Math.min(gross, Math.max(0, Number(discountAmount || 0)));
+    const manualDisc = Math.min(gross, Math.max(0, Number(discountAmount || 0)));
+    const couponDisc =
+      offerMode === 'existing' && couponPreview?.eligible
+        ? couponPreview.discount_amount
+        : offerMode === 'inline' && inlineCouponPreview.eligible
+        ? inlineCouponPreview.discount_amount
+        : 0;
+    const disc = Math.min(gross, Number((manualDisc + couponDisc).toFixed(2)));
     const net = Math.max(0, gross - disc);
     const tp = Math.min(100, Math.max(0, Number(taxPercent || 0)));
     const tax = Number(((net * tp) / 100).toFixed(2));
@@ -374,6 +525,8 @@ export const EnrolmentsPage: React.FC = () => {
     const remainingBalance = Math.max(0, Number((finalPayable - verifiedAdvance).toFixed(2)));
     return {
       gross,
+      manualDisc,
+      couponDisc,
       disc,
       net,
       tax,
@@ -396,6 +549,9 @@ export const EnrolmentsPage: React.FC = () => {
     advanceMethod,
     advanceGatewayVerified,
     advanceTxRef,
+    offerMode,
+    couponPreview,
+    inlineCouponPreview,
   ]);
 
   // Keep installment start date synchronized with admission date (or +1 month when verified advance paid) unless manually edited
@@ -527,6 +683,21 @@ export const EnrolmentsPage: React.FC = () => {
     setInstallmentRows([]);
     setDuplicates([]);
     setConfirmDuplicate(false);
+    setReferralCodeAttr('');
+    setReferralOwnerSummary(null);
+    setOfferMode('none');
+    setSelectedCouponId('');
+    setCouponPreview(null);
+    setCouponTerms('');
+    setSendOfferEmail(true);
+    setInlineName('');
+    setInlineCode('');
+    setInlineType('Fixed Amount');
+    setInlineValue('');
+    setInlineMaxCap('');
+    setInlineValidUntil('');
+    setInlineCombinable(false);
+    setInlineTerms('');
   };
 
   const openModal = (initialMode: 'convert' | 'direct') => {
@@ -652,6 +823,41 @@ export const EnrolmentsPage: React.FC = () => {
           amount_due: Number(Number(r.amount_due || 0).toFixed(2)),
           due_date: r.due_date,
         }));
+      }
+      if (referralCodeAttr.trim()) {
+        payload.referral_code = referralCodeAttr.trim().toUpperCase();
+      }
+      if (canAssignCoupons && offerMode === 'existing' && selectedCouponId) {
+        if (couponPreview && !couponPreview.eligible) {
+          setSubmitting(false);
+          toast('warning', 'Coupon Not Eligible', couponPreview.error || 'Selected coupon cannot be applied to this enrolment.');
+          return;
+        }
+        payload.coupon_id = Number(selectedCouponId);
+        if (couponTerms.trim()) payload.coupon_terms = couponTerms.trim();
+        payload.send_offer_email = sendOfferEmail;
+      } else if (canAssignCoupons && canCreateCoupons && offerMode === 'inline') {
+        if (!inlineName.trim() || Number(inlineValue || 0) <= 0) {
+          setSubmitting(false);
+          toast('warning', 'Complete Offer Details', 'Provide an offer title and positive discount value for the individual offer.');
+          return;
+        }
+        if (!inlineCouponPreview.eligible) {
+          setSubmitting(false);
+          toast('warning', 'Invalid Offer Combination', inlineCouponPreview.error || 'Offer cannot be combined with manual discount.');
+          return;
+        }
+        payload.inline_individual_coupon = {
+          coupon_name: inlineName.trim(),
+          coupon_code: inlineCode.trim() ? inlineCode.trim().toUpperCase() : undefined,
+          discount_type: inlineType,
+          discount_value: Number(inlineValue),
+          max_discount_amount: inlineMaxCap.trim() ? Number(inlineMaxCap) : undefined,
+          valid_until: inlineValidUntil || undefined,
+          combinable_with_other_discounts: inlineCombinable,
+          terms_conditions: inlineTerms.trim() || undefined,
+        };
+        payload.send_offer_email = sendOfferEmail;
       }
 
       const res = await api.saveEnrolment(payload);
@@ -1201,6 +1407,13 @@ export const EnrolmentsPage: React.FC = () => {
                 </div>
               )}
 
+              {referralOwnerSummary && (
+                <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
+                  Referral Attribution Preserved: <strong className="font-mono-tabular">{referralOwnerSummary.code}</strong> ·{' '}
+                  {referralOwnerSummary.owner_name} ({referralOwnerSummary.owner_type}) — <em>tracking only, no auto-discount</em>
+                </div>
+              )}
+
               {duplicates.length > 0 && (
                 <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
                   <div className="flex items-center gap-1.5 font-bold">
@@ -1508,6 +1721,186 @@ export const EnrolmentsPage: React.FC = () => {
                     </select>
                   </div>
                 </div>
+
+                {/* Staff-Assigned Coupon / Scholarship Offer */}
+                {canAssignCoupons && (
+                  <div className="rounded-lg border border-emerald-200 bg-white p-3.5 space-y-3 dark:border-emerald-900/50 dark:bg-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                        <Tag className="h-3.5 w-3.5 text-emerald-600" />
+                        Coupon / Scholarship Offer (Optional)
+                      </div>
+                      {feePreview.couponDisc > 0 && (
+                        <span className="font-mono-tabular text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                          Offer Discount: -₹{feePreview.couponDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOfferMode('none');
+                          setSelectedCouponId('');
+                          setCouponPreview(null);
+                        }}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                          offerMode === 'none'
+                            ? 'border-[var(--crm-primary)] bg-blue-50 text-[var(--crm-primary)] dark:bg-blue-950/40'
+                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        No Coupon
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOfferMode('existing')}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                          offerMode === 'existing'
+                            ? 'border-[var(--crm-primary)] bg-blue-50 text-[var(--crm-primary)] dark:bg-blue-950/40'
+                            : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        Select Active Coupon ({activeCoupons.length})
+                      </button>
+                      {canCreateCoupons && (
+                        <button
+                          type="button"
+                          onClick={() => setOfferMode('inline')}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                            offerMode === 'inline'
+                              ? 'border-[var(--crm-primary)] bg-blue-50 text-[var(--crm-primary)] dark:bg-blue-950/40'
+                              : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          + Create Individual Student Offer
+                        </button>
+                      )}
+                    </div>
+
+                    {offerMode === 'existing' && (
+                      <div className="space-y-2.5">
+                        <select
+                          value={selectedCouponId}
+                          onChange={(e) => {
+                            setSelectedCouponId(e.target.value);
+                            setCouponTerms('');
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="">-- Choose an active coupon --</option>
+                          {activeCoupons.map((cp) => (
+                            <option key={cp.id} value={cp.id}>
+                              {cp.coupon_code} · {cp.coupon_name} (
+                              {cp.discount_type === 'Percentage'
+                                ? `${cp.discount_value}%`
+                                : `₹${Number(cp.discount_value).toLocaleString('en-IN')}`}
+                              ) [{cp.category}]
+                            </option>
+                          ))}
+                        </select>
+                        {couponPreview && !couponPreview.eligible && (
+                          <div className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                            {couponPreview.error || 'Coupon is not eligible for this course/fee.'}
+                          </div>
+                        )}
+                        <input
+                          value={couponTerms}
+                          onChange={(e) => setCouponTerms(e.target.value)}
+                          placeholder="Optional offer terms note shown to student..."
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      </div>
+                    )}
+
+                    {offerMode === 'inline' && canCreateCoupons && (
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] text-slate-500 mb-1">Offer Title *</label>
+                          <input
+                            value={inlineName}
+                            onChange={(e) => setInlineName(e.target.value)}
+                            placeholder="e.g. Special Merit Grant"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">Code (Optional / Auto)</label>
+                          <input
+                            value={inlineCode}
+                            onChange={(e) => setInlineCode(e.target.value.toUpperCase())}
+                            placeholder="Auto SPEC-..."
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs uppercase dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">Discount Type</label>
+                          <select
+                            value={inlineType}
+                            onChange={(e) => setInlineType(e.target.value as CouponDiscountType)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          >
+                            <option value="Fixed Amount">Fixed Amount (INR)</option>
+                            <option value="Percentage">Percentage (%)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">Discount Value *</label>
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={inlineValue}
+                            onChange={(e) => setInlineValue(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-500 mb-1">Valid Until</label>
+                          <input
+                            type="date"
+                            value={inlineValidUntil}
+                            onChange={(e) => setInlineValidUntil(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                        <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={inlineCombinable}
+                              onChange={(e) => setInlineCombinable(e.target.checked)}
+                            />
+                            Combinable with manual discount
+                          </label>
+                          {!inlineCouponPreview.eligible && (
+                            <span className="text-[11px] font-medium text-red-600">{inlineCouponPreview.error}</span>
+                          )}
+                        </div>
+                        <div className="sm:col-span-3">
+                          <input
+                            value={inlineTerms}
+                            onChange={(e) => setInlineTerms(e.target.value)}
+                            placeholder="Optional terms shown on student portal card..."
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {offerMode !== 'none' && (
+                      <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={sendOfferEmail}
+                          onChange={(e) => setSendOfferEmail(e.target.checked)}
+                        />
+                        Send special offer details to student email upon enrolment
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 {/* Advance Payment / Initial Collection Section */}
                 {canCollectFees && (

@@ -176,4 +176,17 @@ if (!isset($enquiry['lead_score']) || (int)$enquiry['lead_score'] === 0) {
     $enquiry['lead_score'] = SchemaCompat::computeLeadScore($pdo, $id);
 }
 
+$enquiry['referral_attribution'] = null;
+if (SchemaCompat::hasTable($pdo, 'crm_referral_attributions') && SchemaCompat::hasTable($pdo, 'crm_referral_profiles')) {
+    $raStmt = $pdo->prepare(
+        "SELECT ra.*, rp.owner_name, rp.owner_type, rp.status AS profile_status
+         FROM crm_referral_attributions ra
+         INNER JOIN crm_referral_profiles rp ON rp.id = ra.referral_profile_id
+         WHERE ra.enquiry_id = :id
+         LIMIT 1"
+    );
+    $raStmt->execute([':id' => $id]);
+    $enquiry['referral_attribution'] = $raStmt->fetch() ?: null;
+}
+
 Response::ok($enquiry);

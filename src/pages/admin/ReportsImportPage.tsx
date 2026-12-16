@@ -440,6 +440,60 @@ export const ReportsImportPage: React.FC = () => {
                       )}
                     </div>
                   )}
+
+                  {(analytics.coupons || analytics.referrals) && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Coupons, Scholarship Offers &amp; Referral Attribution
+                      </h3>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6 text-xs">
+                        {analytics.coupons && (
+                          <>
+                            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              <div className="text-slate-500">Offers Assigned</div>
+                              <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
+                                {analytics.coupons.total_assigned}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              <div className="text-slate-500">Redeemed</div>
+                              <div className="mt-1 font-mono-tabular text-base font-bold text-emerald-600">
+                                {analytics.coupons.redeemed}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              <div className="text-slate-500">Discounts Redeemed</div>
+                              <div className="mt-1 font-mono-tabular text-base font-bold text-amber-600">
+                                ₹{Number(analytics.coupons.redeemed_discount_value || 0).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              <div className="text-slate-500">Revenue With Offers</div>
+                              <div className="mt-1 font-mono-tabular text-base font-bold text-[var(--crm-primary)]">
+                                ₹{Number(analytics.coupons.revenue_with_coupons || 0).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                          </>
+                        )}
+                        {analytics.referrals && (
+                          <>
+                            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              <div className="text-slate-500">Referral Attributed</div>
+                              <div className="mt-1 font-mono-tabular text-base font-bold text-sky-600">
+                                {analytics.referrals.total_attributed}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              <div className="text-slate-500">Referral Confirmed</div>
+                              <div className="mt-1 font-mono-tabular text-base font-bold text-emerald-600">
+                                {analytics.referrals.confirmed_enrolments}
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -720,6 +774,24 @@ export const ReportsImportPage: React.FC = () => {
                     >
                       <span>Student Fees &amp; Balances CSV</span>
                       <Download className="h-4 w-4 text-indigo-600 shrink-0" />
+                    </a>
+                  )}
+                  {(hasPermission('coupons.reports') || hasPermission('coupons.view')) && (
+                    <a
+                      href={api.buildCouponReportsCsvUrl('assignments', { date_from: dateFrom || undefined, date_to: dateTo || undefined })}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <span>Coupon Assignments CSV</span>
+                      <Download className="h-4 w-4 text-amber-600 shrink-0" />
+                    </a>
+                  )}
+                  {(hasPermission('referrals.reports') || hasPermission('referrals.view')) && (
+                    <a
+                      href={api.buildCouponReportsCsvUrl('referrals', { date_from: dateFrom || undefined, date_to: dateTo || undefined })}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <span>Referral Attributions CSV</span>
+                      <Download className="h-4 w-4 text-sky-600 shrink-0" />
                     </a>
                   )}
                 </div>

@@ -417,6 +417,7 @@ final class FeeHelper
             $pdo->prepare("UPDATE crm_enrolments SET enrolment_status = 'Enrolled' WHERE id = :enid")
                 ->execute([':enid' => $enrolmentId]);
             $autoConfirmed = true;
+            CouponHelper::onEnrolmentConfirmedInTx($pdo, $enrolmentId, $actorId);
 
             Auth::auditLog($pdo, $actorId, 'enrolments', 'auto_confirmed_on_payment', $enrolmentId, [
                 'enrolment_status' => 'Admission Pending',

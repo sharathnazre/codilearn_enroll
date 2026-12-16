@@ -137,6 +137,7 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/enquiries',
   '/enrolments',
   '/fees',
+  '/coupons',
   '/followups',
   '/calendar',
   '/meetings',
@@ -151,6 +152,7 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/admin/enquiries',
   '/admin/enrolments',
   '/admin/fees',
+  '/admin/coupons',
   '/admin/followups',
   '/admin/calendar',
   '/admin/meetings',
@@ -442,6 +444,7 @@ async function request<T>(
       res.status === 401 &&
       cleanEp !== 'auth/login.php' &&
       cleanEp !== 'auth/status.php' &&
+      cleanEp !== 'coupons/referral-resolve.php' &&
       !cleanEp.startsWith('student-portal/') &&
       unauthorizedHandler
     ) {
@@ -833,6 +836,72 @@ export const api = {
     correction_docs?: string[];
     send_email?: boolean;
   }) => request<any>('enrolments/info-review.php', { method: 'POST', body: payload }),
+  respondStudentPortalOffer: (payload: {
+    token: string;
+    decision: 'accept' | 'reject';
+    reason?: string;
+  }) => request<{ decision: string; assigned_offer: any }>('student-portal/offer-action.php', { method: 'POST', body: payload }),
+
+  // Coupons, Scholarship Offers & Referral Management
+  listCoupons: (query: Record<string, any> = {}) =>
+    request<{
+      migration_required?: boolean;
+      coupons: any[];
+      kpis: {
+        total_coupons: number;
+        active_coupons: number;
+        redeemed_count: number;
+        pending_offers: number;
+        total_discount_given: number;
+      };
+      courses: any[];
+      referral_profiles: any[];
+      recent_assignments: any[];
+      audit_logs: any[];
+    }>('coupons/list.php', { query }),
+  saveCoupon: (payload: Record<string, any>) =>
+    request<any>('coupons/save.php', { method: 'POST', body: payload }),
+  previewCouponDiscount: (payload: {
+    coupon_id: number;
+    course_id?: number | null;
+    gross_fee: number;
+    manual_discount_amount?: number;
+    enrolment_id?: number;
+    enquiry_id?: number;
+    mobile_number?: string;
+    email?: string;
+  }) =>
+    request<{ eligible: boolean; error?: string | null; discount_amount: number; coupon: any }>('coupons/save.php', {
+      method: 'POST',
+      body: { action: 'preview_discount', ...payload },
+    }),
+  assignCouponToEnrolment: (payload: Record<string, any>) =>
+    request<any>('coupons/assign.php', { method: 'POST', body: payload }),
+  listReferrals: (query: Record<string, any> = {}) =>
+    request<{
+      migration_required?: boolean;
+      profiles: any[];
+      attributions: any[];
+      summary: { total_profiles: number; active_profiles: number; total_enquiries: number; confirmed_enrolments: number };
+      staff_users: any[];
+      can_manage?: boolean;
+    }>('coupons/referrals.php', { query }),
+  saveReferral: (payload: Record<string, any>) =>
+    request<any>('coupons/referrals.php', { method: 'POST', body: payload }),
+  resolvePublicReferral: (code: string) =>
+    request<{ valid: boolean; referral_code: string | null; owner_name: string | null; owner_type: string | null }>(
+      'coupons/referral-resolve.php',
+      { query: { code } }
+    ),
+  getCouponReports: (query: Record<string, any> = {}) =>
+    request<any>('coupons/reports.php', { query }),
+  buildCouponReportsCsvUrl: (reportType: 'coupons' | 'assignments' | 'referrals', filters: Record<string, any> = {}) => {
+    const sp = new URLSearchParams({ format: 'csv', report_type: reportType });
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== '') sp.set(k, String(v));
+    });
+    return `${buildApiUrl('coupons/reports.php')}?${sp.toString()}`;
+  },
 
   // Student Fee Management
   listFeeStructures: () =>

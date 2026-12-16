@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
+use App\CouponHelper;
 use App\EnrolmentHelper;
 use App\FeeHelper;
 use App\Response;
@@ -249,6 +250,25 @@ $canManageStudentInfo = !Auth::isReadOnlyRole($user) && Auth::hasAnyPermission($
 $canVerifyStudentInfo = !Auth::isReadOnlyRole($user) && Auth::hasAnyPermission($user, ['student_info.verify', 'enrolments.edit']);
 $studentInfoBundle = StudentPortalHelper::getAdminStudentInfoBundle($pdo, $id, $enrolment, $canManageStudentInfo);
 
+$canViewCoupons = Auth::hasAnyPermission($user, ['coupons.view', 'coupons.assign', 'coupons.manage', 'fees.view']);
+$canAssignCoupons = Auth::hasPermission($user, 'coupons.assign') && !Auth::isReadOnlyRole($user);
+$canCreateCoupons = Auth::hasPermission($user, 'coupons.create') && !Auth::isReadOnlyRole($user);
+$canManageCoupons = Auth::hasPermission($user, 'coupons.manage') && !Auth::isReadOnlyRole($user);
+
+$offerBundle = [
+    'assignments' => [],
+    'active_assignment' => null,
+    'referral_attribution' => null,
+];
+if (CouponHelper::tablesReady($pdo)) {
+    $rawBundle = CouponHelper::getEnrolmentOfferBundle($pdo, $id, $enquiryId > 0 ? $enquiryId : null);
+    $offerBundle['referral_attribution'] = $rawBundle['referral_attribution'];
+    if ($canViewCoupons) {
+        $offerBundle['assignments'] = $rawBundle['assignments'];
+        $offerBundle['active_assignment'] = $rawBundle['active_assignment'];
+    }
+}
+
 Response::ok([
     'enrolment' => $enrolment,
     'fee_account' => $feeAccount,
@@ -258,6 +278,7 @@ Response::ok([
     'refunds' => $refunds,
     'documents' => $documents,
     'student_info' => $studentInfoBundle,
+    'offer_bundle' => $offerBundle,
     'followups' => $followups,
     'communications' => $communications,
     'meetings' => $meetings,
@@ -279,6 +300,10 @@ Response::ok([
         'can_collect_fees' => Auth::hasPermission($user, 'fees.collect') && !Auth::isReadOnlyRole($user),
         'can_manage_discounts' => Auth::hasPermission($user, 'fees.discounts') && !Auth::isReadOnlyRole($user),
         'can_manage_refunds' => Auth::hasPermission($user, 'fees.refunds') && !Auth::isReadOnlyRole($user),
+        'can_view_coupons' => $canViewCoupons,
+        'can_assign_coupons' => $canAssignCoupons,
+        'can_create_coupons' => $canCreateCoupons,
+        'can_manage_coupons' => $canManageCoupons,
     ],
 ]);
 } catch (\PDOException $e) {

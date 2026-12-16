@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
+use App\CouponHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -104,6 +105,7 @@ if (!is_array($correctionDocs)) {
 }
 
 $studentData = StudentPortalHelper::buildPrepopulatedStudentData($pdo, $enrolmentId, $tokenRow);
+$assignedOffer = CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, true);
 
 // Return strictly student-scoped metadata (never expose internal remarks, fee balances, or staff data)
 Response::ok([
@@ -143,6 +145,7 @@ Response::ok([
         'is_locked' => $isLocked,
         'is_correction_mode' => $isCorrectionMode,
     ],
+    'assigned_offer' => $assignedOffer,
     'data' => $studentData,
 ]);
 } catch (\PDOException $e) {

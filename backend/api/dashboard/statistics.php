@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
+use App\CouponHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -210,6 +211,48 @@ if ($canViewFees && SchemaCompat::hasTable($pdo, 'crm_student_fees') && SchemaCo
     $stats['fees_collected_month'] = round((float)$pStmt->fetchColumn(), 2);
     $stats['fees_outstanding'] = round((float)($fRow['outstanding_total'] ?? 0), 2);
     $stats['fees_overdue_accounts'] = (int)($fRow['overdue_cnt'] ?? 0);
+}
+
+// Coupon & Referral summary metrics (migration-safe & RBAC-gated)
+$stats['coupons_active'] = null;
+$stats['offers_redeemed'] = null;
+$stats['offers_pending_acceptance'] = null;
+$stats['coupon_discount_total'] = null;
+if (Auth::hasAnyPermission($user, ['coupons.view', 'coupons.reports']) && CouponHelper::tablesReady($pdo)) {
+    $cRow = $pdo->query(
+        "SELECT SUM(CASE WHEN status = 'Active' AND (valid_until IS NULL OR valid_until >= CURDATE()) THEN 1 ELSE 0 END) AS active_cnt
+         FROM crm_coupons"
+    )->fetch() ?: [];
+    $aRow = $pdo->query(
+        "SELECT
+            SUM(CASE WHEN status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_cnt,
+            SUM(CASE WHEN status IN ('Assigned','Viewed','Accepted') THEN 1 ELSE 0 END) AS pending_cnt,
+            COALESCE(SUM(CASE WHEN status IN ('Accepted','Redeemed') THEN discount_amount ELSE 0 END), 0) AS discount_tot
+         FROM crm_coupon_assignments"
+    )->fetch() ?: [];
+    $stats['coupons_active'] = (int)($cRow['active_cnt'] ?? 0);
+    $stats['offers_redeemed'] = (int)($aRow['redeemed_cnt'] ?? 0);
+    $stats['offers_pending_acceptance'] = (int)($aRow['pending_cnt'] ?? 0);
+    $stats['coupon_discount_total'] = round((float)($aRow['discount_tot'] ?? 0), 2);
+}
+
+$stats['referral_enquiries_total'] = null;
+$stats['referral_confirmed_total'] = null;
+if (Auth::hasAnyPermission($user, ['referrals.view', 'referrals.reports']) && SchemaCompat::hasTable($pdo, 'crm_referral_attributions')) {
+    $canSeeAllRefs = ($user['role_slug'] === 'super_admin') || Auth::hasAnyPermission($user, ['referrals.manage', 'referrals.reports']);
+    $rScopeWhere = $canSeeAllRefs ? '1=1' : 'rp.owner_admin_id = :refuid';
+    $rStmt = $pdo->prepare(
+        "SELECT
+            COUNT(ra.id) AS total_refs,
+            SUM(CASE WHEN ra.status = 'Confirmed' THEN 1 ELSE 0 END) AS confirmed_refs
+         FROM crm_referral_attributions ra
+         INNER JOIN crm_referral_profiles rp ON rp.id = ra.referral_profile_id
+         WHERE {$rScopeWhere}"
+    );
+    $rStmt->execute($canSeeAllRefs ? [] : [':refuid' => (int)$user['id']]);
+    $rRow = $rStmt->fetch() ?: [];
+    $stats['referral_enquiries_total'] = (int)($rRow['total_refs'] ?? 0);
+    $stats['referral_confirmed_total'] = (int)($rRow['confirmed_refs'] ?? 0);
 }
 
 Response::ok($stats);

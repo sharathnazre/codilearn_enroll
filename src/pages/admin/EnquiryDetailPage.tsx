@@ -615,6 +615,27 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                     {enquiry.landing_page || '—'} {enquiry.referring_url ? `(Ref: ${enquiry.referring_url})` : ''}
                   </dd>
                 </div>
+                {enquiry.referral_attribution && (
+                  <div className="col-span-2 sm:col-span-3 rounded-lg border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/30">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">
+                      Referral Attribution (Tracking Only)
+                    </dt>
+                    <dd className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-800 dark:text-slate-200">
+                      <span>
+                        Code: <strong className="font-mono-tabular">{enquiry.referral_attribution.referral_code}</strong>
+                      </span>
+                      <span>
+                        Owner: <strong>{enquiry.referral_attribution.owner_name}</strong> ({enquiry.referral_attribution.owner_type})
+                      </span>
+                      <span>
+                        Status: <strong>{enquiry.referral_attribution.status}</strong>
+                      </span>
+                      <span className="text-slate-500">
+                        Attributed: {formatDateTime(enquiry.referral_attribution.attributed_at)}
+                      </span>
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
 

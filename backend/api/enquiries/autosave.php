@@ -192,6 +192,17 @@ try {
     if (isset($body['interests']) && is_array($body['interests'])) {
         EnquiryHelper::syncInterests($pdo, $enquiryId, $body['interests']);
     }
+    if (!empty($body['referral_code'])) {
+        \App\CouponHelper::recordReferralAttribution(
+            $pdo,
+            (string)$body['referral_code'],
+            $enquiryId,
+            null,
+            isset($body['landing_page']) ? (string)$body['landing_page'] : null,
+            isset($body['referring_url']) ? (string)$body['referring_url'] : null,
+            'Enquired'
+        );
+    }
 
     Auth::logActivity($pdo, $enquiryId, null, 'enquiry_autosaved', "Partial enquiry {$newCode} autosaved (source: {$source['source_name']})");
     $pdo->commit();

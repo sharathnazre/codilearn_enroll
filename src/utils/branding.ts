@@ -145,6 +145,9 @@ export function buildRouteTitle(route: string, branding: ResolvedBranding, login
   if (clean === '/admin/fees' || clean === '/fees') {
     return `Fee Management | ${branding.browserTabTitle}`;
   }
+  if (clean === '/admin/coupons' || clean === '/coupons') {
+    return `Coupons & Referrals | ${branding.browserTabTitle}`;
+  }
   if (clean === '/admin/followups' || clean === '/followups') {
     return `Follow-ups | ${branding.browserTabTitle}`;
   }
@@ -175,6 +178,9 @@ export function buildRouteTitle(route: string, branding: ResolvedBranding, login
 
   if (clean.startsWith('/student-registration')) {
     return `Student Information Form | ${branding.browserTabTitle}`;
+  }
+  if (clean.startsWith('/admission-offer/')) {
+    return `Course Enquiry | ${branding.browserTabTitle}`;
   }
 
   return branding.defaultPageTitle || branding.browserTabTitle || branding.crmName;
