@@ -1,21 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
+  Calendar,
   CheckCircle2,
   Clock,
   Copy,
   ExternalLink,
+  Eye,
   Mail,
   MessageCircle,
   Play,
   Plus,
+  RefreshCw,
+  Search,
   Square,
   Trash2,
   Users,
   Video,
+  X,
 } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useApp } from '../../contexts/AppContext';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
 import type { EnquirySummary, MeetingItem, SessionItem } from '../../types/crm';
 import {
   buildMailtoUrl,
@@ -27,9 +34,57 @@ import {
   todayIsoDate,
 } from '../../utils/crmHelpers';
 
+const MEETING_STATUS_OPTIONS: MeetingItem['status'][] = [
+  'Scheduled',
+  'Rescheduled',
+  'In Progress',
+  'Completed',
+  'Cancelled',
+];
+
+function classifyMeetingLoadError(err: unknown): { message: string; isMigration: boolean } {
+  if (err instanceof ApiError) {
+    if (err.isPreviewMode) {
+      return { message: err.message, isMigration: false };
+    }
+    if (err.status === 401) {
+      return {
+        message: 'Authentication required. Please sign in again to load meetings.',
+        isMigration: false,
+      };
+    }
+    if (err.status === 403) {
+      return {
+        message: err.message || 'Insufficient database or account permissions to view meetings.',
+        isMigration: false,
+      };
+    }
+    if (err.status === 503) {
+      const msg = err.message || 'Unable to connect to the database.';
+      const isMigration = /migration|table is unavailable/i.test(msg);
+      return { message: msg, isMigration };
+    }
+    if (err.isBackendUnavailable || err.status === 0) {
+      return {
+        message: 'Unable to connect to the database or backend API server.',
+        isMigration: false,
+      };
+    }
+    return {
+      message: err.message || 'Server error while retrieving meetings.',
+      isMigration: false,
+    };
+  }
+  return {
+    message: err instanceof Error && err.message ? err.message : 'Server error while retrieving meetings.',
+    isMigration: false,
+  };
+}
+
 export const MeetingsPage: React.FC = () => {
   const { navigate, toast } = useApp();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [migrationRequired, setMigrationRequired] = useState(false);
   const [meetings, setMeetings] = useState<MeetingItem[]>([]);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -40,31 +95,59 @@ export const MeetingsPage: React.FC = () => {
     default_meet_url: '',
     default_meet_message: '',
   });
+
+  // Search & filters
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dateFilter, setDateFilter] = useState<string>('');
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+
   const [leads, setLeads] = useState<EnquirySummary[]>([]);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Schedule / Edit Meeting Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingLeadFallback, setEditingLeadFallback] = useState<{ id: number; label: string } | null>(null);
   const [formEnquiryId, setFormEnquiryId] = useState('');
   const [formTitle, setFormTitle] = useState('Counselling Google Meet');
   const [formDate, setFormDate] = useState(todayIsoDate());
   const [formTime, setFormTime] = useState('11:00');
   const [formDuration, setFormDuration] = useState(30);
+  const [formStatus, setFormStatus] = useState<MeetingItem['status']>('Scheduled');
   const [formMeetUrl, setFormMeetUrl] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Open / View Meeting Detail Modal
+  const [detailMeeting, setDetailMeeting] = useState<MeetingItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  // Delete Confirmation
+  const [deleteTarget, setDeleteTarget] = useState<MeetingItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // End Live Session Modal
   const [endModalOpen, setEndModalOpen] = useState(false);
   const [endOutcome, setEndOutcome] = useState('Interested');
   const [endNotes, setEndNotes] = useState('');
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const res = await api.listMeetings({ status: statusFilter !== 'all' ? statusFilter : undefined });
+      const res = await api.listMeetings({
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        date: dateFilter || undefined,
+        search: debouncedSearch || undefined,
+      });
       setMigrationRequired(Boolean(res.data?.migration_required));
       setMeetings(res.data?.meetings || []);
       setSessions(res.data?.sessions || []);
@@ -74,19 +157,23 @@ export const MeetingsPage: React.FC = () => {
       if (res.data?.defaults) {
         setDefaults(res.data.defaults);
       }
-    } catch (err: any) {
-      toast('error', 'Failed to Load Meetings', err?.message || 'Unable to load meetings and sessions.');
+    } catch (err: unknown) {
+      const classified = classifyMeetingLoadError(err);
+      setMigrationRequired(classified.isMigration);
+      setLoadError(classified.message);
+      setMeetings([]);
+      toast('error', 'Failed to Load Meetings', classified.message);
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, toast]);
+  }, [statusFilter, dateFilter, debouncedSearch, toast]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   useEffect(() => {
-    api.listEnquiries({ page: 1, per_page: 80 })
+    api.listEnquiries({ page: 1, per_page: 100 })
       .then((r) => setLeads(r.data?.items || []))
       .catch(() => {});
   }, []);
@@ -111,23 +198,45 @@ export const MeetingsPage: React.FC = () => {
     if (meeting) {
       setEditingId(meeting.id);
       setFormEnquiryId(String(meeting.enquiry_id));
+      setEditingLeadFallback({
+        id: meeting.enquiry_id,
+        label: `${meeting.learner_name} (${meeting.enquiry_code || `#${meeting.enquiry_id}`}${meeting.learner_phone ? ` · ${meeting.learner_phone}` : ''})`,
+      });
       setFormTitle(meeting.title);
       setFormDate(meeting.meeting_date);
       setFormTime(meeting.meeting_time?.slice(0, 5) || '11:00');
       setFormDuration(meeting.duration_minutes || 30);
+      setFormStatus(meeting.status || 'Scheduled');
       setFormMeetUrl(meeting.meet_url || defaults.default_meet_url || '');
       setFormNotes(meeting.notes || '');
     } else {
       setEditingId(null);
+      setEditingLeadFallback(null);
       setFormEnquiryId(leads[0] ? String(leads[0].id) : '');
       setFormTitle('Counselling Google Meet');
-      setFormDate(todayIsoDate());
+      setFormDate(dateFilter || todayIsoDate());
       setFormTime('11:00');
       setFormDuration(30);
+      setFormStatus('Scheduled');
       setFormMeetUrl(defaults.default_meet_url || '');
       setFormNotes('');
     }
     setModalOpen(true);
+  };
+
+  const handleOpenMeetingDetail = async (meeting: MeetingItem) => {
+    setDetailMeeting(meeting);
+    setDetailLoading(true);
+    try {
+      const res = await api.listMeetings({ id: meeting.id });
+      if (res.data?.meeting) {
+        setDetailMeeting(res.data.meeting);
+      }
+    } catch {
+      // Keep the row snapshot already shown in modal
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   const handleSaveMeeting = async (e: React.FormEvent) => {
@@ -145,12 +254,13 @@ export const MeetingsPage: React.FC = () => {
         meeting_date: formDate,
         meeting_time: formTime,
         duration_minutes: formDuration,
+        status: formStatus,
         meet_url: formMeetUrl,
         notes: formNotes,
       });
       toast('success', editingId ? 'Meeting Updated' : 'Meeting Scheduled', 'Google Meet saved to database.');
       setModalOpen(false);
-      loadData();
+      await loadData();
     } catch (err: any) {
       toast('error', 'Save Failed', err?.message || 'Unable to save meeting.');
     } finally {
@@ -158,13 +268,43 @@ export const MeetingsPage: React.FC = () => {
     }
   };
 
-  const handleMeetingAction = async (id: number, action: 'confirm' | 'cancel' | 'complete' | 'delete') => {
+  const handleMeetingAction = async (
+    id: number,
+    action: 'confirm' | 'cancel' | 'complete' | 'delete' | 'update_status',
+    status?: MeetingItem['status']
+  ) => {
     try {
-      await api.saveMeeting({ id, action });
-      toast('success', 'Meeting Updated', `Meeting marked ${action}.`);
-      loadData();
+      const res = await api.saveMeeting({ id, action, status });
+      toast('success', 'Meeting Updated', res.message || `Meeting updated.`);
+      if (detailMeeting && detailMeeting.id === id) {
+        if (action === 'delete') {
+          setDetailMeeting(null);
+        } else {
+          setDetailMeeting((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: (res.data?.status as MeetingItem['status']) || status || (action === 'cancel' ? 'Cancelled' : action === 'complete' ? 'Completed' : prev.status),
+                  confirmed_at: action === 'confirm' ? res.data?.confirmed_at || prev.confirmed_at : prev.confirmed_at,
+                }
+              : null
+          );
+        }
+      }
+      await loadData();
     } catch (err: any) {
       toast('error', 'Action Failed', err?.message || 'Unable to update meeting.');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await handleMeetingAction(deleteTarget.id, 'delete');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -172,7 +312,7 @@ export const MeetingsPage: React.FC = () => {
     try {
       await api.sessionAction({ action: 'start', enquiry_id: enquiryId, meeting_id: meetingId });
       toast('success', 'Live Session Started', 'Session timer is now running and saved on the server.');
-      loadData();
+      await loadData();
     } catch (err: any) {
       toast('error', 'Start Failed', err?.message || 'Unable to start live session.');
     }
@@ -195,7 +335,7 @@ export const MeetingsPage: React.FC = () => {
       );
       setEndModalOpen(false);
       setEndNotes('');
-      loadData();
+      await loadData();
     } catch (err: any) {
       toast('error', 'End Session Failed', err?.message || 'Unable to stop live session.');
     }
@@ -239,30 +379,52 @@ export const MeetingsPage: React.FC = () => {
     }).catch(() => {});
   };
 
+  const hasActiveFilters = statusFilter !== 'all' || dateFilter !== '' || debouncedSearch !== '';
+  const clearFilters = () => {
+    setStatusFilter('all');
+    setDateFilter('');
+    setSearchInput('');
+    setDebouncedSearch('');
+  };
+
   const upcomingCount = meetings.filter((m) => m.status === 'Scheduled' || m.status === 'Rescheduled').length;
   const completedCount = meetings.filter((m) => m.status === 'Completed').length;
   const totalMinutes = sessions.reduce((acc, s) => acc + Number(s.duration_minutes || 0), 0);
   const avgMinutes = sessions.length > 0 ? Math.round((totalMinutes / sessions.length) * 10) / 10 : 0;
+
+  const selectedLeadMissingFromList =
+    editingLeadFallback !== null && !leads.some((l) => l.id === editingLeadFallback.id);
 
   return (
     <AdminLayout
       title="Google Meets & Live Sessions"
       breadcrumb="Meets & Sessions"
       actions={
-        <button
-          type="button"
-          onClick={() => openScheduleModal()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
-        >
-          <Plus className="h-4 w-4" />
-          Schedule Google Meet
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => openScheduleModal()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" />
+            Schedule Google Meet
+          </button>
+        </div>
       }
     >
       {migrationRequired && (
         <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <strong>Additive Migration Required (v2026_12_15_0006):</strong> Run the confirmed additive migration in Database Diagnostics to activate Google Meets & Live Session persistence.
+            <strong>Meetings Table Unavailable (v2026_12_15_0006):</strong> Run the confirmed additive migration in Database Diagnostics to activate Google Meets & Live Session persistence.
           </div>
           <button
             type="button"
@@ -270,6 +432,24 @@ export const MeetingsPage: React.FC = () => {
             className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white"
           >
             Open Diagnostics
+          </button>
+        </div>
+      )}
+
+      {loadError && !migrationRequired && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+            <div>
+              <span className="font-semibold">Failed to Load Meetings:</span> {loadError}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={loadData}
+            className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-800 dark:bg-slate-900 dark:text-red-300"
+          >
+            Retry
           </button>
         </div>
       )}
@@ -332,13 +512,58 @@ export const MeetingsPage: React.FC = () => {
 
       {/* Scheduled Meetings Table */}
       <div className="mb-6 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4 dark:border-slate-800">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Video className="h-4 w-4 text-purple-600" />
-            Google Meetings Schedule
-          </h2>
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Video className="h-4 w-4 text-purple-600" />
+              Google Meetings Schedule
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search learner, phone, code, title..."
+                  className="w-56 rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[var(--crm-primary)] focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  aria-label="Filter meetings by date"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => setDateFilter(todayIsoDate())}
+                  className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium ${
+                    dateFilter === todayIsoDate()
+                      ? 'border-[var(--crm-primary)] bg-blue-50 text-[var(--crm-primary)] dark:bg-blue-950/40'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  Today
+                </button>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-1.5">
-            {['all', 'Scheduled', 'Rescheduled', 'Completed', 'Cancelled'].map((st) => (
+            {['all', ...MEETING_STATUS_OPTIONS].map((st) => (
               <button
                 key={st}
                 type="button"
@@ -359,8 +584,8 @@ export const MeetingsPage: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-800/60">
               <tr>
-                <th className="px-4 py-3">Learner & Meeting</th>
-                <th className="px-4 py-3">Date & Time (IST)</th>
+                <th className="px-4 py-3">Learner &amp; Meeting</th>
+                <th className="px-4 py-3">Date &amp; Time (IST)</th>
                 <th className="px-4 py-3">Meet Link</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -373,10 +598,18 @@ export const MeetingsPage: React.FC = () => {
                     Loading meetings...
                   </td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-red-600 dark:text-red-400">
+                    {loadError}
+                  </td>
+                </tr>
               ) : meetings.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                    No Google Meets scheduled yet. Click "Schedule Google Meet" to book one.
+                    {hasActiveFilters
+                      ? 'No meetings found matching the selected search or filters.'
+                      : 'No meetings found. Click "Schedule Google Meet" to book one.'}
                   </td>
                 </tr>
               ) : (
@@ -391,16 +624,32 @@ export const MeetingsPage: React.FC = () => {
                   return (
                     <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/enquiries/${m.enquiry_id}`)}
+                            className="font-bold text-slate-900 hover:text-[var(--crm-primary)] dark:text-white text-left"
+                          >
+                            {m.learner_name}
+                          </button>
+                          {m.lead_status && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {m.lead_status}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
-                          onClick={() => navigate(`/enquiries/${m.enquiry_id}`)}
-                          className="font-bold text-slate-900 hover:text-[var(--crm-primary)] dark:text-white"
+                          onClick={() => handleOpenMeetingDetail(m)}
+                          className="mt-0.5 text-left text-slate-600 hover:text-[var(--crm-primary)] hover:underline dark:text-slate-300"
                         >
-                          {m.learner_name}
+                          {m.title}
                         </button>
-                        <div className="text-slate-500">{m.title}</div>
                         <div className="text-[11px] text-slate-400">
-                          {m.enquiry_code} {m.counsellor_name ? `· ${m.counsellor_name}` : ''}
+                          {m.enquiry_code || `#${m.enquiry_id}`}
+                          {m.learner_phone ? ` · ${m.learner_phone}` : ''}
+                          {m.course_name ? ` · ${m.course_name}` : ''}
+                          {m.counsellor_name ? ` · ${m.counsellor_name}` : ''}
                         </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -436,15 +685,34 @@ export const MeetingsPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                          {m.status}
-                        </span>
+                        <select
+                          aria-label={`Status for ${m.title}`}
+                          value={m.status}
+                          onChange={(e) =>
+                            handleMeetingAction(m.id, 'update_status', e.target.value as MeetingItem['status'])
+                          }
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          {MEETING_STATUS_OPTIONS.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                         {m.confirmed_at && (
                           <div className="mt-0.5 text-[10px] font-semibold text-emerald-600">Confirmed</div>
                         )}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMeetingDetail(m)}
+                            title="Open meeting details"
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium hover:bg-slate-50 dark:border-slate-700"
+                          >
+                            <Eye className="h-3 w-3" /> Open
+                          </button>
                           {!activeSession && (m.status === 'Scheduled' || m.status === 'Rescheduled') && (
                             <button
                               type="button"
@@ -503,7 +771,7 @@ export const MeetingsPage: React.FC = () => {
                           )}
                           <button
                             type="button"
-                            onClick={() => handleMeetingAction(m.id, 'delete')}
+                            onClick={() => setDeleteTarget(m)}
                             title="Delete meeting"
                             className="rounded p-1 text-red-500 hover:bg-red-50"
                           >
@@ -538,8 +806,10 @@ export const MeetingsPage: React.FC = () => {
                   className="cursor-pointer flex items-center justify-between rounded-lg border border-slate-200 p-2.5 text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60"
                 >
                   <div>
-                    <div className="font-bold text-slate-900 dark:text-white">{ls.full_name}</div>
-                    <div className="text-slate-500">{ls.enquiry_code} · Last: {ls.last_session_at}</div>
+                    <div className="font-bold text-slate-900 dark:text-white">{ls.full_name || ls.learner_name}</div>
+                    <div className="text-slate-500">
+                      {ls.enquiry_code} {ls.last_session_at ? `· Last: ${ls.last_session_at}` : ''}
+                    </div>
                   </div>
                   <div className="text-right">
                     <div className="font-bold text-blue-600">{ls.session_count} sessions</div>
@@ -571,10 +841,10 @@ export const MeetingsPage: React.FC = () => {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {counsellorStats.map((cs, idx) => (
                   <tr key={idx}>
-                    <td className="py-2 font-semibold">{cs.counsellor_name || 'Unassigned'}</td>
+                    <td className="py-2 font-semibold">{cs.counsellor_name || cs.counsellor || 'Unassigned'}</td>
                     <td className="py-2 text-right">{cs.session_count}</td>
                     <td className="py-2 text-right">{formatDurationMinutes(Number(cs.total_minutes || 0))}</td>
-                    <td className="py-2 text-right">{Math.round(Number(cs.avg_minutes || 0))}m</td>
+                    <td className="py-2 text-right">{Math.round(Number(cs.avg_minutes ?? cs.average_minutes ?? 0))}m</td>
                   </tr>
                 ))}
               </tbody>
@@ -582,6 +852,132 @@ export const MeetingsPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Open / View Meeting Detail Modal */}
+      {detailMeeting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-purple-600">
+                  Meeting #{detailMeeting.id} · {detailMeeting.status}
+                </div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">{detailMeeting.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailMeeting(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+                aria-label="Close meeting details"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {detailLoading && (
+              <div className="text-xs text-slate-400">Refreshing latest meeting &amp; learner details...</div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+              <div>
+                <div className="text-slate-400">Learner</div>
+                <div className="font-bold text-slate-900 dark:text-white">{detailMeeting.learner_name}</div>
+                <div className="text-slate-500">{detailMeeting.enquiry_code || `Enquiry #${detailMeeting.enquiry_id}`}</div>
+              </div>
+              <div>
+                <div className="text-slate-400">Contact &amp; Stage</div>
+                <div className="text-slate-800 dark:text-slate-200">{detailMeeting.learner_phone || 'No mobile'}</div>
+                <div className="text-slate-500 truncate">{detailMeeting.learner_email || 'No email'}</div>
+                {detailMeeting.lead_status && (
+                  <div className="mt-0.5 text-[11px] font-semibold text-blue-600">{detailMeeting.lead_status}</div>
+                )}
+              </div>
+              <div>
+                <div className="text-slate-400">Schedule (IST)</div>
+                <div className="font-semibold text-slate-900 dark:text-white">
+                  {detailMeeting.meeting_date} at {detailMeeting.meeting_time?.slice(0, 5)}
+                </div>
+                <div className="text-slate-500">Duration: {detailMeeting.duration_minutes} mins</div>
+              </div>
+              <div>
+                <div className="text-slate-400">Counsellor &amp; Course</div>
+                <div className="font-semibold text-slate-900 dark:text-white">
+                  {detailMeeting.counsellor_name || 'Unassigned'}
+                </div>
+                <div className="text-slate-500">{detailMeeting.course_name || detailMeeting.preferred_training_mode || 'General Counselling'}</div>
+              </div>
+            </div>
+
+            {detailMeeting.meet_url && isSafeHttpUrl(detailMeeting.meet_url) && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-purple-200 bg-purple-50/60 px-3 py-2 text-xs dark:border-purple-900/60 dark:bg-purple-950/30">
+                <span className="truncate font-mono text-purple-800 dark:text-purple-200">{detailMeeting.meet_url}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => copyMeetLink(detailMeeting.meet_url)}
+                    className="rounded bg-white px-2 py-1 font-medium text-slate-700 shadow-sm dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    Copy
+                  </button>
+                  <a
+                    href={detailMeeting.meet_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded bg-purple-600 px-2.5 py-1 font-semibold text-white hover:bg-purple-700"
+                  >
+                    Join Meet
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {detailMeeting.notes && (
+              <div className="text-xs">
+                <div className="font-semibold text-slate-500 mb-1">Notes</div>
+                <p className="rounded-lg border border-slate-200 p-2.5 text-slate-700 dark:border-slate-800 dark:text-slate-300 whitespace-pre-wrap">
+                  {detailMeeting.notes}
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  const eid = detailMeeting.enquiry_id;
+                  setDetailMeeting(null);
+                  navigate(`/enquiries/${eid}`);
+                }}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+              >
+                View Full Enquiry Profile
+              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {detailMeeting.status !== 'Cancelled' && detailMeeting.status !== 'Completed' && (
+                  <button
+                    type="button"
+                    onClick={() => handleMeetingAction(detailMeeting.id, 'cancel')}
+                    className="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                  >
+                    Cancel Meet
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = detailMeeting;
+                    setDetailMeeting(null);
+                    openScheduleModal(target);
+                  }}
+                  className="rounded-lg bg-[var(--crm-primary)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                >
+                  Edit / Reschedule
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Schedule / Edit Meeting Modal */}
       {modalOpen && (
@@ -606,6 +1002,9 @@ export const MeetingsPage: React.FC = () => {
                 required
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               >
+                {selectedLeadMissingFromList && editingLeadFallback && (
+                  <option value={editingLeadFallback.id}>{editingLeadFallback.label}</option>
+                )}
                 {leads.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.full_name} ({l.enquiry_code} · {l.mobile_number})
@@ -648,7 +1047,7 @@ export const MeetingsPage: React.FC = () => {
                 <label className="block text-xs font-semibold mb-1">Minutes</label>
                 <input
                   type="number"
-                  min={10}
+                  min={5}
                   max={240}
                   value={formDuration}
                   onChange={(e) => setFormDuration(Number(e.target.value) || 30)}
@@ -656,6 +1055,22 @@ export const MeetingsPage: React.FC = () => {
                 />
               </div>
             </div>
+            {editingId !== null && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">Status</label>
+                <select
+                  value={formStatus}
+                  onChange={(e) => setFormStatus(e.target.value as MeetingItem['status'])}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                >
+                  {MEETING_STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-semibold mb-1">
                 Google Meet URL (paste Meet link; manual fallback supported)
@@ -751,6 +1166,21 @@ export const MeetingsPage: React.FC = () => {
           </form>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Google Meet?"
+        description={
+          deleteTarget
+            ? `Permanently delete "${deleteTarget.title}" for ${deleteTarget.learner_name}? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete Meeting"
+        danger
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </AdminLayout>
   );
 };

@@ -38,6 +38,38 @@ final class Settings
         return $grouped;
     }
 
+    public static function getGroup(PDO $pdo, string $group, bool $includeSecrets = false): array
+    {
+        $stmt = $pdo->prepare(
+            "SELECT setting_key, setting_value, value_type
+             FROM crm_settings
+             WHERE setting_group = :grp"
+        );
+        $stmt->execute([':grp' => $group]);
+        $rows = $stmt->fetchAll();
+
+        $values = [];
+        foreach ($rows as $row) {
+            $key = (string)$row['setting_key'];
+            $val = $row['setting_value'];
+            $type = (string)$row['value_type'];
+
+            if ($type === 'secret' && !$includeSecrets) {
+                $val = ($val !== null && $val !== '') ? '********' : '';
+            } elseif ($type === 'boolean') {
+                $val = ($val === '1' || $val === 'true' || $val === true);
+            } elseif ($type === 'integer') {
+                $val = (int)$val;
+            } elseif ($type === 'json' && is_string($val)) {
+                $decoded = json_decode($val, true);
+                $val = is_array($decoded) ? $decoded : [];
+            }
+
+            $values[$key] = $val;
+        }
+        return $values;
+    }
+
     public static function getValue(PDO $pdo, string $key, mixed $default = null): mixed
     {
         $stmt = $pdo->prepare("SELECT setting_value, value_type FROM crm_settings WHERE setting_key = :k LIMIT 1");
@@ -53,6 +85,11 @@ final class Settings
             'json' => json_decode((string)$val, true) ?? $default,
             default => $val ?? $default,
         };
+    }
+
+    public static function setMany(PDO $pdo, string $group, array $values, ?int $adminId = null): void
+    {
+        self::upsertMany($pdo, $group, $values, $adminId);
     }
 
     public static function upsertMany(PDO $pdo, string $group, array $values, ?int $adminId = null): void

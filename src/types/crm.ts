@@ -121,6 +121,9 @@ export interface MeetingItem {
   id: number;
   enquiry_id: number;
   enquiry_code?: string;
+  lead_status?: string | null;
+  learner_profile_type?: string | null;
+  preferred_training_mode?: string | null;
   course_id?: number | null;
   course_name?: string | null;
   counsellor_admin_id?: number | null;
