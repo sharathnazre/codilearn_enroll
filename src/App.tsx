@@ -223,6 +223,12 @@ const RouterView: React.FC = () => {
     return <PublicEnquiryPage referralCode={decodeURIComponent(referralOfferMatch[1])} />;
   }
 
+  if (route === '/admission-application' || route.startsWith('/admission-application/')) {
+    const tokenParam =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token') || '' : '';
+    return <PublicEnquiryPage applicationToken={tokenParam} />;
+  }
+
   return <PublicEnquiryPage />;
 };
 

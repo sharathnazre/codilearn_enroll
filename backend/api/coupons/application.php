@@ -1,0 +1,598 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
+
+use App\Auth;
+use App\CouponHelper;
+use App\FeeHelper;
+use App\Mailer;
+use App\Response;
+use App\SchemaCompat;
+use App\Security;
+use App\Settings;
+use App\StudentPortalHelper;
+use App\Validator;
+
+Security::requireMethod(['GET', 'POST']);
+$pdo = crm_db();
+StudentPortalHelper::enforcePublicRateLimit($pdo, 'coupon_application', 120, 10);
+
+if (!SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+    Response::error('Admission application offers are not yet initialized.', 503);
+}
+
+$resolveInvitation = static function (PDO $db, string $rawToken): array {
+    $clean = strtolower(trim($rawToken));
+    if (!preg_match('/^[a-f0-9]{64}$/', $clean)) {
+        return ['valid' => false, 'reason' => 'not_found', 'message' => 'This admission application link is invalid or incomplete. Please request a fresh link from our admissions desk.'];
+    }
+    $hash = CouponHelper::hashInvitationToken($clean);
+    $stmt = $db->prepare(
+        "SELECT ci.*,
+                crs.name AS course_name,
+                eq.enquiry_code, eq.city AS enquiry_city, eq.preferred_training_mode, eq.email AS enquiry_email
+         FROM crm_coupon_invitations ci
+         LEFT JOIN crm_courses crs ON crs.id = ci.course_id
+         LEFT JOIN crm_enquiries eq ON eq.id = ci.enquiry_id
+         WHERE ci.token_hash = :th
+         LIMIT 1"
+    );
+    $stmt->execute([':th' => $hash]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        return ['valid' => false, 'reason' => 'not_found', 'message' => 'This admission application link does not exist or has been replaced by a newer link.'];
+    }
+    if ((string)$row['status'] === 'Revoked') {
+        return ['valid' => false, 'reason' => 'revoked', 'message' => 'This admission offer link has been revoked by the admissions office.'];
+    }
+    if (!empty($row['expires_at']) && strtotime((string)$row['expires_at']) < time()) {
+        if (!in_array((string)$row['status'], ['Redeemed', 'Expired', 'Revoked'], true)) {
+            $db->prepare("UPDATE crm_coupon_invitations SET status = 'Expired' WHERE id = :id")
+                ->execute([':id' => (int)$row['id']]);
+            $row['status'] = 'Expired';
+        }
+        return ['valid' => false, 'reason' => 'expired', 'message' => 'This admission offer link expired on ' . date('d M Y, h:i A', strtotime((string)$row['expires_at'])) . '.'];
+    }
+    if ((string)$row['status'] === 'Expired') {
+        return ['valid' => false, 'reason' => 'expired', 'message' => 'This admission offer link has expired.'];
+    }
+    return ['valid' => true, 'invitation' => $row];
+};
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+    $rawToken = (string)($_GET['token'] ?? '');
+    $res = $resolveInvitation($pdo, $rawToken);
+    if (empty($res['valid'])) {
+        Response::error((string)$res['message'], 403, [
+            'reason' => $res['reason'] ?? 'invalid',
+            'branding' => Settings::getBranding($pdo),
+        ]);
+    }
+
+    $inv = $res['invitation'];
+    $invId = (int)$inv['id'];
+    if (in_array((string)$inv['status'], ['Assigned', 'Link Generated', 'Link Sent'], true)) {
+        $pdo->prepare("UPDATE crm_coupon_invitations SET status = 'Viewed', viewed_at = COALESCE(viewed_at, NOW()) WHERE id = :id")
+            ->execute([':id' => $invId]);
+        $inv['status'] = 'Viewed';
+        CouponHelper::logAudit(
+            $pdo,
+            (int)$inv['coupon_id'],
+            null,
+            null,
+            $inv['enrolment_id'] ? (int)$inv['enrolment_id'] : null,
+            'student',
+            null,
+            'invitation_viewed',
+            "Applicant opened secure application link #{$invId}.",
+            null,
+            null,
+            $invId
+        );
+    }
+
+    $courses = [];
+    if (SchemaCompat::hasTable($pdo, 'crm_courses')) {
+        $courses = $pdo->query(
+            "SELECT id, name, code, mode, duration_label, fee_amount
+             FROM crm_courses
+             WHERE is_active = 1 AND deleted_at IS NULL
+             ORDER BY name ASC"
+        )->fetchAll();
+    }
+
+    $otpVerified = empty($inv['require_otp']) || !empty($inv['otp_verified_at']);
+    $showFeePreview = $otpVerified && in_array((string)$inv['status'], ['Applied', 'Accepted', 'Reserved', 'Redeemed'], true);
+
+    Response::ok([
+        'csrf_token' => Security::getCsrfToken(),
+        'branding' => Settings::getBranding($pdo),
+        'courses' => $courses,
+        'session' => [
+            'student_name' => (string)$inv['student_name'],
+            'mobile_masked' => CouponHelper::maskMobile((string)$inv['mobile_number']),
+            'email_masked' => CouponHelper::maskEmail((string)($inv['email'] ?? $inv['enquiry_email'] ?? '')),
+            'course_id' => $inv['course_id'] !== null ? (int)$inv['course_id'] : null,
+            'course_name' => (string)($inv['course_name'] ?? ''),
+            'city' => (string)($inv['enquiry_city'] ?? ''),
+            'preferred_training_mode' => (string)($inv['preferred_training_mode'] ?? 'Online'),
+            'status' => (string)$inv['status'],
+            'expires_at' => (string)$inv['expires_at'],
+            'require_otp' => !empty($inv['require_otp']),
+            'otp_verified' => $otpVerified,
+            'has_delivery_email' => Validator::isValidEmail((string)($inv['email'] ?? $inv['enquiry_email'] ?? '')),
+            // Reveal assigned offer preview ONLY after coupon was explicitly applied or OTP verified
+            'offer_preview' => $showFeePreview ? [
+                'coupon_code' => (string)$inv['coupon_code_snapshot'],
+                'coupon_name' => (string)$inv['coupon_name_snapshot'],
+                'category' => (string)$inv['category_snapshot'],
+                'original_fee' => (float)$inv['original_fee_snapshot'],
+                'discount_type' => (string)$inv['discount_type_snapshot'],
+                'discount_value' => (float)$inv['discount_value_snapshot'],
+                'discount_amount' => (float)$inv['discount_amount_snapshot'],
+                'final_payable' => (float)$inv['final_payable_snapshot'],
+                'valid_until' => (string)$inv['expires_at'],
+                'offer_terms' => (string)($inv['terms_snapshot'] ?? ''),
+            ] : null,
+        ],
+    ]);
+}
+
+// POST actions
+Security::verifyCsrfToken();
+$body = Security::getJsonBody();
+$rawToken = (string)($body['token'] ?? '');
+$action = Validator::cleanString((string)($body['action'] ?? ''), 40);
+
+$res = $resolveInvitation($pdo, $rawToken);
+if (empty($res['valid'])) {
+    Response::error((string)$res['message'], 403, ['reason' => $res['reason'] ?? 'invalid']);
+}
+
+$inv = $res['invitation'];
+$invId = (int)$inv['id'];
+
+// 1. Send 6-digit Mobile Verification OTP
+if ($action === 'send_otp') {
+    StudentPortalHelper::enforcePublicRateLimit($pdo, 'coupon_otp_send', 12, 10);
+
+    $submittedMobile = Validator::normalizeIndianMobile((string)($body['mobile_number'] ?? ''));
+    $expectedMobile = Validator::normalizeIndianMobile((string)$inv['mobile_number']);
+    $rawSubDigits = preg_replace('/\D+/', '', (string)($body['mobile_number'] ?? '')) ?? '';
+    $rawExpDigits = preg_replace('/\D+/', '', (string)$inv['mobile_number']) ?? '';
+
+    $mobileMatches = ($submittedMobile !== '' && $expectedMobile !== '' && $submittedMobile === $expectedMobile)
+        || ($rawSubDigits !== '' && $rawSubDigits === $rawExpDigits);
+
+    if (!$mobileMatches) {
+        Response::error('The mobile number entered does not match the mobile number on your admission invitation.', 422);
+    }
+
+    if (!empty($inv['otp_last_sent_at'])) {
+        $elapsed = time() - strtotime((string)$inv['otp_last_sent_at']);
+        if ($elapsed >= 0 && $elapsed < 45) {
+            Response::error('Please wait ' . (45 - $elapsed) . ' seconds before requesting another OTP.', 429);
+        }
+    }
+
+    $deliveryEmail = trim((string)($inv['email'] ?? $inv['enquiry_email'] ?? ''));
+    if ($deliveryEmail === '' || !Validator::isValidEmail($deliveryEmail)) {
+        Response::error('No verified email address is linked to deliver your verification OTP. Please ask your admissions counsellor to update your email on the enquiry.', 422);
+    }
+
+    $otp = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    $otpHash = hash('sha256', $otp . '|' . (string)$inv['token_hash']);
+    $otpExp = date('Y-m-d H:i:s', time() + 600);
+
+    $branding = Settings::getBranding($pdo);
+    $crmName = (string)($branding['crm_name'] ?: 'Admissions Desk');
+    $mailRes = Mailer::sendCustomEmail(
+        $pdo,
+        $deliveryEmail,
+        (string)$inv['student_name'],
+        "{$crmName}: Admission Verification OTP ({$otp})",
+        "Dear {$inv['student_name']},\n\nYour 6-digit verification OTP to unlock your admission application for mobile number "
+        . CouponHelper::maskMobile((string)$inv['mobile_number']) . " is:\n\n{$otp}\n\nThis code is valid for 10 minutes. Do not share it with anyone.\n\nRegards,\n{$crmName}",
+        !empty($inv['enquiry_id']) ? (int)$inv['enquiry_id'] : null,
+        'coupon_application_otp'
+    );
+
+    if (empty($mailRes['sent'])) {
+        Response::error((string)($mailRes['error'] ?? 'Unable to deliver OTP via email right now. Please contact the admissions desk.'), 502);
+    }
+
+    $pdo->prepare(
+        "UPDATE crm_coupon_invitations
+         SET otp_hash = :oh,
+             otp_expires_at = :oexp,
+             otp_attempts = 0,
+             otp_last_sent_at = NOW(),
+             status = CASE WHEN status IN ('Assigned','Link Generated','Link Sent','Viewed') THEN 'Pending Application' ELSE status END
+         WHERE id = :id"
+    )->execute([
+        ':oh' => $otpHash,
+        ':oexp' => $otpExp,
+        ':id' => $invId,
+    ]);
+
+    CouponHelper::logAudit(
+        $pdo,
+        (int)$inv['coupon_id'],
+        null,
+        null,
+        null,
+        'student',
+        null,
+        'otp_sent',
+        "Sent 6-digit mobile verification OTP to registered email " . CouponHelper::maskEmail($deliveryEmail) . " for invitation #{$invId}.",
+        null,
+        null,
+        $invId
+    );
+
+    Response::ok([
+        'otp_sent' => true,
+        'delivery_hint' => CouponHelper::maskEmail($deliveryEmail),
+        'expires_in_seconds' => 600,
+    ], 'A 6-digit verification OTP has been sent to ' . CouponHelper::maskEmail($deliveryEmail) . '.');
+}
+
+// 2. Verify 6-digit Mobile OTP
+if ($action === 'verify_otp') {
+    StudentPortalHelper::enforcePublicRateLimit($pdo, 'coupon_otp_verify', 20, 10);
+    $otpCode = preg_replace('/\D+/', '', (string)($body['otp_code'] ?? '')) ?? '';
+    if (strlen($otpCode) !== 6) {
+        Response::error('Please enter the 6-digit OTP code.', 422);
+    }
+    if (empty($inv['otp_hash']) || empty($inv['otp_expires_at'])) {
+        Response::error('Please request a verification OTP first.', 422);
+    }
+    if ((int)$inv['otp_attempts'] >= 5) {
+        Response::error('Too many incorrect OTP attempts. Please request a fresh OTP.', 429);
+    }
+    if (strtotime((string)$inv['otp_expires_at']) < time()) {
+        Response::error('This OTP has expired. Please request a new OTP.', 422);
+    }
+
+    $expectedHash = hash('sha256', $otpCode . '|' . (string)$inv['token_hash']);
+    if (!hash_equals((string)$inv['otp_hash'], $expectedHash)) {
+        $pdo->prepare("UPDATE crm_coupon_invitations SET otp_attempts = otp_attempts + 1 WHERE id = :id")
+            ->execute([':id' => $invId]);
+        $remaining = max(0, 4 - (int)$inv['otp_attempts']);
+        Response::error("Incorrect verification OTP. {$remaining} attempt(s) remaining.", 422);
+    }
+
+    $pdo->prepare(
+        "UPDATE crm_coupon_invitations
+         SET otp_verified_at = COALESCE(otp_verified_at, NOW()),
+             otp_hash = NULL,
+             status = CASE WHEN status IN ('Assigned','Link Generated','Link Sent','Viewed') THEN 'Pending Application' ELSE status END
+         WHERE id = :id"
+    )->execute([':id' => $invId]);
+
+    CouponHelper::logAudit(
+        $pdo,
+        (int)$inv['coupon_id'],
+        null,
+        null,
+        null,
+        'student',
+        null,
+        'otp_verified',
+        "Mobile OTP verified cleanly for invitation #{$invId}.",
+        null,
+        null,
+        $invId
+    );
+
+    Response::ok(['otp_verified' => true], 'Mobile number verified! You can now enter your coupon code and click Apply Coupon.');
+}
+
+// Gate subsequent actions behind mobile OTP verification when required
+if (!empty($inv['require_otp']) && empty($inv['otp_verified_at'])) {
+    Response::error('Mobile OTP verification is required before applying a coupon or submitting your application.', 403);
+}
+
+// 3. Explicit Manual Apply Coupon Action (Never Auto-Applied on Load)
+if ($action === 'apply_coupon') {
+    if (in_array((string)$inv['status'], ['Redeemed', 'Rejected'], true)) {
+        Response::error("Offer cannot be applied because this application is already marked {$inv['status']}.", 409);
+    }
+
+    $enteredCode = CouponHelper::normalizeCode((string)($body['coupon_code'] ?? ''));
+    if ($enteredCode === '') {
+        Response::error('Please enter the coupon code provided to you.', 422);
+    }
+    if (!hash_equals(CouponHelper::normalizeCode((string)$inv['coupon_code_snapshot']), $enteredCode)) {
+        Response::error('The entered coupon code does not match the offer assigned to this invitation.', 422);
+    }
+
+    $selectedCourseId = isset($body['course_id']) && is_numeric($body['course_id']) && (int)$body['course_id'] > 0
+        ? (int)$body['course_id']
+        : ($inv['course_id'] !== null ? (int)$inv['course_id'] : null);
+
+    $pdo->beginTransaction();
+    try {
+        $cStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1 FOR UPDATE");
+        $cStmt->execute([':id' => (int)$inv['coupon_id']]);
+        $coupon = $cStmt->fetch();
+        if (!$coupon) {
+            $pdo->rollBack();
+            Response::error('Coupon offer is no longer available.', 404);
+        }
+
+        $grossFee = CouponHelper::resolveCourseGrossFee($pdo, $selectedCourseId);
+        if ($grossFee <= 0 && (float)$inv['original_fee_snapshot'] > 0) {
+            $grossFee = (float)$inv['original_fee_snapshot'];
+        }
+        if ($grossFee <= 0) {
+            $pdo->rollBack();
+            Response::error('Course fee schedule is unavailable for the selected program. Please select a course.', 422);
+        }
+
+        $chk = CouponHelper::validateCouponForEnrolment($pdo, $coupon, [
+            'course_id' => $selectedCourseId,
+            'mobile_number' => (string)$inv['mobile_number'],
+            'email' => (string)($inv['email'] ?? ''),
+            'enquiry_id' => $inv['enquiry_id'] ? (int)$inv['enquiry_id'] : 0,
+            'exclude_invitation_id' => $invId,
+            'gross_fee' => $grossFee,
+            'manual_discount_amount' => 0.0,
+        ]);
+        if (empty($chk['ok'])) {
+            $pdo->rollBack();
+            Response::error((string)($chk['error'] ?? 'This coupon cannot be applied to the selected course.'), 422);
+        }
+
+        $discountAmt = (float)$chk['discount_amount'];
+        $finalPayable = max(0.0, FeeHelper::roundMoney($grossFee - $discountAmt));
+
+        $pdo->prepare(
+            "UPDATE crm_coupon_invitations
+             SET course_id = :crsid,
+                 original_fee_snapshot = :ofee,
+                 discount_amount_snapshot = :damt,
+                 final_payable_snapshot = :fpay,
+                 status = 'Applied',
+                 applied_at = COALESCE(applied_at, NOW())
+             WHERE id = :id"
+        )->execute([
+            ':crsid' => $selectedCourseId,
+            ':ofee' => $grossFee,
+            ':damt' => $discountAmt,
+            ':fpay' => $finalPayable,
+            ':id' => $invId,
+        ]);
+
+        CouponHelper::logAudit(
+            $pdo,
+            (int)$coupon['id'],
+            null,
+            null,
+            null,
+            'student',
+            null,
+            'invitation_coupon_applied',
+            "Applicant manually applied coupon {$coupon['coupon_code']} (-₹" . number_format($discountAmt, 2) . ") on application link #{$invId}.",
+            ['status' => $inv['status']],
+            ['status' => 'Applied', 'original_fee' => $grossFee, 'discount_amount' => $discountAmt, 'final_payable' => $finalPayable],
+            $invId
+        );
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    Response::ok([
+        'offer_preview' => [
+            'coupon_code' => (string)$coupon['coupon_code'],
+            'coupon_name' => (string)$coupon['coupon_name'],
+            'category' => (string)$coupon['category'],
+            'original_fee' => $grossFee,
+            'discount_type' => (string)$coupon['discount_type'],
+            'discount_value' => (float)$coupon['discount_value'],
+            'discount_amount' => $discountAmt,
+            'final_payable' => $finalPayable,
+            'valid_until' => (string)$inv['expires_at'],
+            'offer_terms' => (string)($inv['terms_snapshot'] ?? $coupon['terms_conditions'] ?? ''),
+        ],
+        'status' => 'Applied',
+    ], 'Coupon verified and discount preview updated.');
+}
+
+// 4. Final Admission Application Submit with Accept / Decline Decision
+if ($action === 'submit_application') {
+    if ((string)$inv['status'] === 'Redeemed') {
+        Response::error('This enrolment offer has already been confirmed and redeemed.', 409);
+    }
+
+    $decision = strtolower(Validator::cleanString((string)($body['offer_decision'] ?? 'accept'), 20));
+    if (!in_array($decision, ['accept', 'reject'], true)) {
+        Response::error('Please choose whether to accept or decline the offer.', 422);
+    }
+
+    $fullName = Validator::cleanString((string)($body['full_name'] ?? $inv['student_name']), 140);
+    $emailInput = trim((string)($body['email'] ?? $inv['email'] ?? ''));
+    $cityInput = Validator::cleanString((string)($body['city'] ?? ''), 100);
+    $modeInput = Validator::cleanString((string)($body['preferred_training_mode'] ?? 'Online'), 30);
+    $notesInput = Validator::cleanString((string)($body['remarks'] ?? ''), 1000);
+    $courseIdInput = isset($body['course_id']) && is_numeric($body['course_id']) && (int)$body['course_id'] > 0
+        ? (int)$body['course_id']
+        : ($inv['course_id'] !== null ? (int)$inv['course_id'] : null);
+    $consentAccepted = !empty($body['consent_accepted']);
+    $rejectionReason = Validator::cleanString((string)($body['rejection_reason'] ?? ''), 500);
+
+    if ($fullName === '') {
+        Response::error('Full name is required.', 422);
+    }
+    if ($emailInput !== '' && !Validator::isValidEmail($emailInput)) {
+        Response::error('Please enter a valid email address.', 422);
+    }
+    if ($decision === 'accept') {
+        if (!in_array((string)$inv['status'], ['Applied', 'Accepted', 'Reserved'], true)) {
+            Response::error('Please enter your coupon code and click Apply Coupon before accepting and submitting.', 422);
+        }
+        if (!$consentAccepted) {
+            Response::error('Please check the consent box confirming you accept this offer and its terms.', 422);
+        }
+    }
+
+    $ip = Security::clientIp();
+    $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+
+    $pdo->beginTransaction();
+    try {
+        // Update linked enquiry details safely without overwriting unrelated fields
+        if (!empty($inv['enquiry_id'])) {
+            $eqId = (int)$inv['enquiry_id'];
+            $pdo->prepare(
+                "UPDATE crm_enquiries
+                 SET full_name = :fn,
+                     email = COALESCE(NULLIF(:em, ''), email),
+                     city = COALESCE(NULLIF(:ct, ''), city),
+                     preferred_training_mode = :mode
+                 WHERE id = :eid AND deleted_at IS NULL"
+            )->execute([
+                ':fn' => $fullName,
+                ':em' => $emailInput,
+                ':ct' => $cityInput,
+                ':mode' => in_array($modeInput, ['Online', 'Offline', 'Hybrid'], true) ? $modeInput : 'Online',
+                ':eid' => $eqId,
+            ]);
+        }
+
+        if ($decision === 'accept') {
+            $nextStatus = 'Reserved';
+            $pdo->prepare(
+                "UPDATE crm_coupon_invitations
+                 SET student_name = :sname,
+                     email = COALESCE(NULLIF(:em, ''), email),
+                     course_id = :crsid,
+                     status = :st,
+                     accepted_at = COALESCE(accepted_at, NOW()),
+                     reserved_until = expires_at,
+                     student_consent_ip = :ip,
+                     student_user_agent = :ua
+                 WHERE id = :id"
+            )->execute([
+                ':sname' => $fullName,
+                ':em' => $emailInput,
+                ':crsid' => $courseIdInput,
+                ':st' => $nextStatus,
+                ':ip' => $ip,
+                ':ua' => $ua,
+                ':id' => $invId,
+            ]);
+
+            CouponHelper::logAudit(
+                $pdo,
+                (int)$inv['coupon_id'],
+                null,
+                null,
+                null,
+                'student',
+                null,
+                'invitation_offer_accepted_reserved',
+                "Student submitted application & accepted offer {$inv['coupon_code_snapshot']} (Reserved until {$inv['expires_at']}). Not redeemed until confirmed enrolment.",
+                ['status' => $inv['status']],
+                ['status' => $nextStatus],
+                $invId
+            );
+            if (!empty($inv['enquiry_id'])) {
+                Auth::logActivity(
+                    $pdo,
+                    (int)$inv['enquiry_id'],
+                    null,
+                    'application_offer_accepted',
+                    "Student submitted admission application and accepted offer {$inv['coupon_code_snapshot']} (Reserved pending enrolment)." . ($notesInput !== '' ? " Note: {$notesInput}" : '')
+                );
+            }
+        } else {
+            $nextStatus = 'Rejected';
+            $pdo->prepare(
+                "UPDATE crm_coupon_invitations
+                 SET student_name = :sname,
+                     email = COALESCE(NULLIF(:em, ''), email),
+                     course_id = :crsid,
+                     status = 'Rejected',
+                     rejected_at = NOW(),
+                     rejection_reason = :rsn,
+                     student_consent_ip = :ip,
+                     student_user_agent = :ua
+                 WHERE id = :id"
+            )->execute([
+                ':sname' => $fullName,
+                ':em' => $emailInput,
+                ':crsid' => $courseIdInput,
+                ':rsn' => $rejectionReason !== '' ? $rejectionReason : 'Declined by student on application link',
+                ':ip' => $ip,
+                ':ua' => $ua,
+                ':id' => $invId,
+            ]);
+
+            CouponHelper::logAudit(
+                $pdo,
+                (int)$inv['coupon_id'],
+                null,
+                null,
+                null,
+                'student',
+                null,
+                'invitation_offer_rejected',
+                "Student submitted application and declined offer {$inv['coupon_code_snapshot']}." . ($rejectionReason !== '' ? " Reason: {$rejectionReason}" : ''),
+                ['status' => $inv['status']],
+                ['status' => 'Rejected'],
+                $invId
+            );
+            if (!empty($inv['enquiry_id'])) {
+                Auth::logActivity(
+                    $pdo,
+                    (int)$inv['enquiry_id'],
+                    null,
+                    'application_offer_rejected',
+                    "Student declined offer {$inv['coupon_code_snapshot']} on admission application."
+                );
+            }
+        }
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    // Best-effort lifecycle emails
+    $updatedStmt = $pdo->prepare(
+        "SELECT ci.*, crs.name AS course_name
+         FROM crm_coupon_invitations ci
+         LEFT JOIN crm_courses crs ON crs.id = ci.course_id
+         WHERE ci.id = :id LIMIT 1"
+    );
+    $updatedStmt->execute([':id' => $invId]);
+    if ($updatedInv = $updatedStmt->fetch()) {
+        CouponHelper::sendInvitationNotification($pdo, 'application_submitted', $updatedInv, $rawToken, null);
+        CouponHelper::sendInvitationNotification(
+            $pdo,
+            $decision === 'accept' ? 'offer_accepted' : 'offer_rejected',
+            $updatedInv,
+            $rawToken,
+            null
+        );
+    }
+
+    Response::ok([
+        'status' => $nextStatus,
+        'decision' => $decision,
+    ], $decision === 'accept'
+        ? 'Your admission application and offer acceptance have been reserved! Our admissions counsellor will finalize your enrolment shortly.'
+        : 'Your admission application has been submitted and your offer response was recorded.');
+}
+
+Response::error('Unsupported application action.', 422);

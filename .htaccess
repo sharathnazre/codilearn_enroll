@@ -109,8 +109,8 @@ ErrorDocument 404 default
 
     # Route canonical CRM React SPA paths directly to compiled production index.html
     RewriteCond %{DOCUMENT_ROOT}/dist-hostinger/index.html -f
-    RewriteRule ^(login|dashboard|enquiries|enrolments|fees|followups|calendar|meetings|tasks|templates|courses|counsellors|reports|settings|diagnostics|student-registration)(/.*)?$ dist-hostinger/index.html [L]
-    RewriteRule ^(login|dashboard|enquiries|enrolments|fees|followups|calendar|meetings|tasks|templates|courses|counsellors|reports|settings|diagnostics|student-registration)(/.*)?$ index.html [L]
+    RewriteRule ^(login|dashboard|enquiries|enrolments|fees|followups|calendar|meetings|tasks|templates|courses|counsellors|reports|settings|diagnostics|coupons-referrals|student-registration|admission-application|admission-offer)(/.*)?$ dist-hostinger/index.html [L]
+    RewriteRule ^(login|dashboard|enquiries|enrolments|fees|followups|calendar|meetings|tasks|templates|courses|counsellors|reports|settings|diagnostics|coupons-referrals|student-registration|admission-application|admission-offer)(/.*)?$ index.html [L]
 
     # Exclude other existing physical directories from SPA rewrite (Options -Indexes prevents directory listing)
     RewriteCond %{REQUEST_FILENAME} !-d

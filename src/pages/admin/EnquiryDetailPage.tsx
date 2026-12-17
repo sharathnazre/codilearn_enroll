@@ -3,21 +3,38 @@ import {
   AlertTriangle,
   ArrowLeft,
   Award,
+  Bell,
   CalendarPlus,
+  Check,
   CheckSquare,
+  Copy,
   GraduationCap,
+  KeyRound,
   Mail,
   MessageCircle,
   MessageSquarePlus,
   Play,
+  Plus,
+  RefreshCw,
   Save,
   Send,
+  ShieldAlert,
+  Tag,
   Video,
+  X,
 } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { useApp } from '../../contexts/AppContext';
 import { api, ApiError } from '../../services/api';
-import type { Course, EnquiryDetail, EnquiryStatus, MessageTemplate } from '../../types/crm';
+import type {
+  CouponDiscountType,
+  CouponInvitation,
+  CouponRecord,
+  Course,
+  EnquiryDetail,
+  EnquiryStatus,
+  MessageTemplate,
+} from '../../types/crm';
 import { formatDateOnly, formatDateTime, INTERACTION_TYPES } from '../../utils/validation';
 import {
   buildCourseDetailsMessage,
@@ -33,7 +50,14 @@ interface EnquiryDetailPageProps {
 }
 
 export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId }) => {
-  const { navigate, hasPermission, toast } = useApp();
+  const { user, navigate, hasPermission, toast } = useApp();
+  const isReadOnly = user?.role_slug === 'management_readonly';
+  const canViewOffers =
+    hasPermission('coupons.view') || hasPermission('coupons.assign') || hasPermission('coupons.manage');
+  const canAssignOffer = hasPermission('coupons.assign') && !isReadOnly;
+  const canCreateCoupon = hasPermission('coupons.create') && !isReadOnly;
+  const canRevokeOffer = (hasPermission('coupons.manage') || hasPermission('coupons.assign')) && !isReadOnly;
+
   const [enquiry, setEnquiry] = useState<EnquiryDetail | null>(null);
   const [statuses, setStatuses] = useState<EnquiryStatus[]>([]);
   const [counsellors, setCounsellors] = useState<any[]>([]);
@@ -41,6 +65,34 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Coupon Offer & Application Link modal state
+  const [offerModalOpen, setOfferModalOpen] = useState(false);
+  const [activeCoupons, setActiveCoupons] = useState<CouponRecord[]>([]);
+  const [loadingCouponsList, setLoadingCouponsList] = useState(false);
+  const [offerMode, setOfferMode] = useState<'existing' | 'individual'>('existing');
+  const [offerCouponId, setOfferCouponId] = useState('');
+  const [offerCourseId, setOfferCourseId] = useState('');
+  const [offerExpiryDays, setOfferExpiryDays] = useState('7');
+  const [offerRequireOtp, setOfferRequireOtp] = useState(true);
+  const [offerSendEmail, setOfferSendEmail] = useState(false);
+  const [offerTerms, setOfferTerms] = useState('');
+  const [indCode, setIndCode] = useState('');
+  const [indName, setIndName] = useState('Individual Admission Offer');
+  const [indType, setIndType] = useState<CouponDiscountType>('Fixed Amount');
+  const [indValue, setIndValue] = useState('');
+  const [indMaxCap, setIndMaxCap] = useState('');
+  const [indCombinable, setIndCombinable] = useState(false);
+  const [savingOffer, setSavingOffer] = useState(false);
+  const [copiedUrlId, setCopiedUrlId] = useState<number | null>(null);
+  const [invBusyId, setInvBusyId] = useState<number | null>(null);
+
+  // Confirmation modal for Revoke / Regenerate link
+  const [confirmInvModal, setConfirmInvModal] = useState<{
+    action: 'revoke_link' | 'regenerate_link';
+    inv: CouponInvitation;
+  } | null>(null);
+  const [revokeReasonInput, setRevokeReasonInput] = useState('');
 
   // Communication Composer state (WhatsApp & Email)
   const [commChannel, setCommChannel] = useState<'WhatsApp' | 'Email'>('WhatsApp');
@@ -311,6 +363,162 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
       toast('error', 'Conversion Failed', err instanceof Error ? err.message : 'Could not convert enquiry');
     } finally {
       setConverting(false);
+    }
+  };
+
+  const openAssignOfferModal = async () => {
+    if (!enquiry) return;
+    const firstInterestLabel = enquiry.interests?.[0]?.interest_label || '';
+    const matchedCourse = courses.find(
+      (c) => c.name.toLowerCase() === firstInterestLabel.toLowerCase()
+    );
+    setOfferCourseId(matchedCourse ? String(matchedCourse.id) : courses[0] ? String(courses[0].id) : '');
+    setOfferMode('existing');
+    setOfferCouponId('');
+    setOfferExpiryDays('7');
+    setOfferRequireOtp(true);
+    setOfferSendEmail(Boolean(enquiry.email));
+    setOfferTerms('');
+    setIndCode('');
+    setIndName('Individual Admission Offer');
+    setIndType('Fixed Amount');
+    setIndValue('');
+    setIndMaxCap('');
+    setIndCombinable(false);
+    setOfferModalOpen(true);
+
+    setLoadingCouponsList(true);
+    try {
+      const res = await api.listCoupons({ for_enrolment: 1 });
+      setActiveCoupons(res.data?.coupons || []);
+    } catch (err) {
+      toast('error', 'Failed to Load Coupons', err instanceof ApiError ? err.message : 'Could not fetch active coupons.');
+    } finally {
+      setLoadingCouponsList(false);
+    }
+  };
+
+  const handleAssignOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!enquiry) return;
+    setSavingOffer(true);
+    try {
+      const payload: Record<string, any> = {
+        action: 'assign_enquiry',
+        enquiry_id: enquiry.id,
+        course_id: offerCourseId ? Number(offerCourseId) : null,
+        expiry_days: Number(offerExpiryDays) || 7,
+        require_otp: offerRequireOtp,
+        offer_terms: offerTerms.trim(),
+        send_offer_email: offerSendEmail && Boolean(enquiry.email),
+      };
+      if (offerMode === 'existing') {
+        if (!offerCouponId) {
+          toast('warning', 'Select Coupon', 'Please choose an active coupon or switch to Individual Offer.');
+          setSavingOffer(false);
+          return;
+        }
+        payload.coupon_id = Number(offerCouponId);
+      } else {
+        payload.inline_individual_coupon = {
+          coupon_code: indCode.trim().toUpperCase(),
+          coupon_name: indName.trim() || 'Individual Admission Offer',
+          discount_type: indType,
+          discount_value: Number(indValue || 0),
+          max_discount_amount: indMaxCap.trim() ? Number(indMaxCap) : null,
+          combinable_with_other_discounts: indCombinable,
+          terms_conditions: offerTerms.trim(),
+        };
+      }
+      const res = await api.manageCouponInvitation(payload);
+      toast('success', 'Offer Link Created', res.message || 'Coupon assigned and secure application link ready.');
+      setOfferModalOpen(false);
+      loadDetail();
+    } catch (err) {
+      toast('error', 'Assignment Failed', err instanceof ApiError ? err.message : 'Could not assign coupon offer.');
+    } finally {
+      setSavingOffer(false);
+    }
+  };
+
+  const handleCopyInvitationUrl = async (inv: CouponInvitation) => {
+    if (!inv.application_url) return;
+    try {
+      await navigator.clipboard.writeText(inv.application_url);
+      setCopiedUrlId(inv.id);
+      toast('success', 'Application Link Copied', 'Secure student offer link copied to clipboard.');
+      window.setTimeout(() => setCopiedUrlId(null), 2000);
+    } catch {
+      toast('info', 'Copy Link', inv.application_url);
+    }
+  };
+
+  const handleInvitationEmail = async (invId: number, action: 'send_email' | 'send_expiry_reminder') => {
+    setInvBusyId(invId);
+    try {
+      const res = await api.manageCouponInvitation({ action, invitation_id: invId });
+      toast('success', action === 'send_expiry_reminder' ? 'Reminder Sent' : 'Email Sent', res.message || 'Dispatched via SMTP.');
+      loadDetail();
+    } catch (err) {
+      toast('error', 'Email Failed', err instanceof ApiError ? err.message : 'Unable to send email.');
+    } finally {
+      setInvBusyId(null);
+    }
+  };
+
+  const handleLogInvitationWhatsapp = async (invId: number) => {
+    try {
+      await api.manageCouponInvitation({ action: 'log_whatsapp', invitation_id: invId });
+      loadDetail();
+    } catch {
+      // Non-blocking audit log
+    }
+  };
+
+  const handleConfirmInvitationAction = async () => {
+    if (!confirmInvModal) return;
+    const { action, inv } = confirmInvModal;
+    setInvBusyId(inv.id);
+    try {
+      const res = await api.manageCouponInvitation({
+        action,
+        invitation_id: inv.id,
+        reason: action === 'revoke_link' ? revokeReasonInput.trim() || 'Revoked by admissions team' : undefined,
+      });
+      toast(
+        'success',
+        action === 'revoke_link' ? 'Link Revoked' : 'Link Regenerated',
+        res.message || 'Updated invitation.'
+      );
+      setConfirmInvModal(null);
+      setRevokeReasonInput('');
+      loadDetail();
+    } catch (err) {
+      toast('error', 'Action Failed', err instanceof ApiError ? err.message : 'Could not update application link.');
+    } finally {
+      setInvBusyId(null);
+    }
+  };
+
+  const getInvitationStatusClass = (status: string) => {
+    switch (status) {
+      case 'Redeemed':
+        return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300';
+      case 'Reserved':
+      case 'Accepted':
+      case 'Applied':
+        return 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300';
+      case 'Viewed':
+      case 'Pending Application':
+      case 'Link Sent':
+      case 'Link Generated':
+        return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300';
+      case 'Rejected':
+      case 'Revoked':
+      case 'Expired':
+        return 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300';
+      default:
+        return 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
     }
   };
 
@@ -638,6 +846,166 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 )}
               </dl>
             </div>
+
+            {/* Coupon Offer & Admission Application Links */}
+            {canViewOffers && (
+              <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                      <Tag className="h-4 w-4 text-[var(--crm-primary)]" />
+                      Admission Offers &amp; Application Links
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Assign an eligible scholarship or coupon and share a secure verification link with this applicant.
+                    </p>
+                  </div>
+                  {canAssignOffer && (
+                    <button
+                      type="button"
+                      onClick={openAssignOfferModal}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--crm-primary-hover)]"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Assign Coupon / Offer
+                    </button>
+                  )}
+                </div>
+
+                {(enquiry.coupon_invitations || []).length === 0 ? (
+                  <p className="mt-4 rounded-lg border border-dashed border-slate-200 py-5 text-center text-xs text-slate-400 dark:border-slate-800">
+                    No coupon or scholarship offers assigned to this enquiry yet.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-3">
+                    {(enquiry.coupon_invitations || []).map((inv) => {
+                      const isTerminal = inv.status === 'Redeemed' || inv.status === 'Revoked' || inv.status === 'Expired';
+                      const canShare = !isTerminal && Boolean(inv.application_url);
+                      return (
+                        <div
+                          key={inv.id}
+                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono-tabular rounded border border-slate-300 bg-white px-2 py-0.5 font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                                  {inv.coupon_code_snapshot}
+                                </span>
+                                <span className="font-semibold text-slate-900 dark:text-white">{inv.coupon_name_snapshot}</span>
+                                <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${getInvitationStatusClass(inv.status)}`}>
+                                  {inv.status}
+                                </span>
+                                {inv.require_otp && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                      inv.otp_verified
+                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                        : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    <KeyRound className="h-2.5 w-2.5" />
+                                    {inv.otp_verified ? 'OTP Verified' : 'OTP Required'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1.5 text-slate-600 dark:text-slate-300">
+                                Course: <strong>{inv.course_name || 'Student chooses on link'}</strong> · Expires:{' '}
+                                <span className="font-mono-tabular">{formatDateTime(inv.expires_at)}</span>
+                              </div>
+                            </div>
+
+                            <div className="text-right font-mono-tabular">
+                              <div className="text-[11px] text-slate-500">
+                                Orig ₹{Number(inv.original_fee_snapshot || 0).toLocaleString('en-IN')} ·{' '}
+                                <span className="text-emerald-600 font-semibold">
+                                  -₹{Number(inv.discount_amount_snapshot || 0).toLocaleString('en-IN')}
+                                </span>
+                              </div>
+                              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                                Final: ₹{Number(inv.final_payable_snapshot || 0).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                          </div>
+
+                          {(inv.rejection_reason || inv.revoke_reason) && (
+                            <div className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                              Reason: {inv.rejection_reason || inv.revoke_reason}
+                            </div>
+                          )}
+
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                            {canShare && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyInvitationUrl(inv)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+                              >
+                                {copiedUrlId === inv.id ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                Copy Link
+                              </button>
+                            )}
+                            {canShare && canAssignOffer && enquiry.email && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={invBusyId === inv.id}
+                                  onClick={() => handleInvitationEmail(inv.id, 'send_email')}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900"
+                                >
+                                  <Mail className="h-3 w-3 text-blue-600" /> Send Email
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={invBusyId === inv.id}
+                                  onClick={() => handleInvitationEmail(inv.id, 'send_expiry_reminder')}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900"
+                                >
+                                  <Bell className="h-3 w-3 text-amber-600" /> Expiry Reminder
+                                </button>
+                              </>
+                            )}
+                            {canShare && canAssignOffer && (
+                              <a
+                                href={buildWhatsAppUrl(enquiry.whatsapp_number || enquiry.mobile_number, inv.whatsapp_message || inv.application_url || '')}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => handleLogInvitationWhatsapp(inv.id)}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                              >
+                                <MessageCircle className="h-3 w-3" /> Share WhatsApp
+                              </a>
+                            )}
+                            {canAssignOffer && inv.status !== 'Redeemed' && inv.status !== 'Revoked' && (
+                              <button
+                                type="button"
+                                disabled={invBusyId === inv.id}
+                                onClick={() => setConfirmInvModal({ action: 'regenerate_link', inv })}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900"
+                              >
+                                <RefreshCw className="h-3 w-3" /> Regenerate
+                              </button>
+                            )}
+                            {canRevokeOffer && inv.status !== 'Redeemed' && inv.status !== 'Revoked' && (
+                              <button
+                                type="button"
+                                disabled={invBusyId === inv.id}
+                                onClick={() => {
+                                  setRevokeReasonInput('');
+                                  setConfirmInvModal({ action: 'revoke_link', inv });
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:bg-slate-900 dark:text-red-300"
+                              >
+                                <ShieldAlert className="h-3 w-3" /> Revoke
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Activity Timeline */}
             <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
@@ -1060,6 +1428,275 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Assign Coupon / Application Link Modal */}
+      {offerModalOpen && enquiry && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4 sm:py-8">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Assign Coupon &amp; Generate Application Link
+                </h2>
+                <p className="text-xs text-slate-500">
+                  For {enquiry.full_name} ({enquiry.enquiry_code}) · +91 {enquiry.mobile_number}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOfferModalOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAssignOffer} className="mt-4 space-y-4 text-xs">
+              {canCreateCoupon && (
+                <div className="flex rounded-lg border border-slate-200 p-1 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setOfferMode('existing')}
+                    className={`flex-1 rounded-md py-1.5 font-semibold ${
+                      offerMode === 'existing' ? 'bg-[var(--crm-btn-bg)] text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Select Existing Coupon
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOfferMode('individual')}
+                    className={`flex-1 rounded-md py-1.5 font-semibold ${
+                      offerMode === 'individual' ? 'bg-[var(--crm-btn-bg)] text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Create Individual Offer
+                  </button>
+                </div>
+              )}
+
+              {offerMode === 'existing' ? (
+                <div>
+                  <label className="block font-medium mb-1">Active Coupon / Scholarship *</label>
+                  <select
+                    required
+                    value={offerCouponId}
+                    onChange={(e) => setOfferCouponId(e.target.value)}
+                    disabled={loadingCouponsList}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">{loadingCouponsList ? 'Loading coupons...' : '-- Select an active coupon --'}</option>
+                    {activeCoupons.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.coupon_code} — {c.coupon_name} ({c.discount_type === 'Percentage' ? `${c.discount_value}%` : `₹${c.discount_value}`})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium mb-1">Offer Title *</label>
+                      <input
+                        required
+                        value={indName}
+                        onChange={(e) => setIndName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">Custom Code (Optional)</label>
+                      <input
+                        value={indCode}
+                        onChange={(e) => setIndCode(e.target.value.toUpperCase())}
+                        placeholder="Auto-generated if blank"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono-tabular uppercase dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">Discount Type</label>
+                      <select
+                        value={indType}
+                        onChange={(e) => setIndType(e.target.value as CouponDiscountType)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="Fixed Amount">Fixed Amount (INR)</option>
+                        <option value="Percentage">Percentage (%)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">
+                        Discount Value {indType === 'Percentage' ? '(%)' : '(INR)'} *
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min="0.01"
+                        max={indType === 'Percentage' ? 100 : undefined}
+                        step="0.01"
+                        value={indValue}
+                        onChange={(e) => setIndValue(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="block font-medium mb-1">Max Cap (INR, Optional)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={indMaxCap}
+                        onChange={(e) => setIndMaxCap(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 pb-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={indCombinable}
+                        onChange={(e) => setIndCombinable(e.target.checked)}
+                      />
+                      Combinable with manual discount
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Target Course (Fee Snapshot)</label>
+                  <select
+                    value={offerCourseId}
+                    onChange={(e) => setOfferCourseId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">-- Let applicant choose course --</option>
+                    {courses.map((crs) => (
+                      <option key={crs.id} value={crs.id}>
+                        {crs.name} {crs.fee_amount ? `(₹${Number(crs.fee_amount).toLocaleString('en-IN')})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Link Validity (Days)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="90"
+                    value={offerExpiryDays}
+                    onChange={(e) => setOfferExpiryDays(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-medium mb-1">Custom Offer Terms (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={offerTerms}
+                  onChange={(e) => setOfferTerms(e.target.value)}
+                  placeholder="Optional batch or seat confirmation terms shown on the student link..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                <label className="flex items-center gap-2 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={offerRequireOtp}
+                    onChange={(e) => setOfferRequireOtp(e.target.checked)}
+                  />
+                  Require 6-digit Mobile OTP verification before coupon unlock (Recommended)
+                </label>
+                <label className={`flex items-center gap-2 font-medium ${enquiry.email ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                  <input
+                    type="checkbox"
+                    disabled={!enquiry.email}
+                    checked={offerSendEmail && Boolean(enquiry.email)}
+                    onChange={(e) => setOfferSendEmail(e.target.checked)}
+                  />
+                  Send Application Link Email Immediately {enquiry.email ? `(${enquiry.email})` : '(No email on enquiry)'}
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setOfferModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 font-medium dark:border-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOffer}
+                  className="rounded-lg bg-[var(--crm-btn-bg)] px-5 py-2 font-semibold text-white disabled:opacity-50"
+                >
+                  {savingOffer ? 'Assigning...' : 'Assign & Generate Link'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Revoke / Regenerate Application Link Modal */}
+      {confirmInvModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              {confirmInvModal.action === 'revoke_link' ? 'Revoke Application Offer Link?' : 'Regenerate Application Link?'}
+            </h2>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
+              {confirmInvModal.action === 'revoke_link'
+                ? `Revoking ${confirmInvModal.inv.coupon_code_snapshot} will immediately block the student from redeeming this link and release reserved capacity.`
+                : `Regenerating ${confirmInvModal.inv.coupon_code_snapshot} will invalidate the previous link token and reset OTP verification.`}
+            </p>
+            {confirmInvModal.action === 'revoke_link' && (
+              <div className="mt-3">
+                <label className="block text-xs font-medium mb-1">Revocation Reason (Optional)</label>
+                <input
+                  value={revokeReasonInput}
+                  onChange={(e) => setRevokeReasonInput(e.target.value)}
+                  placeholder="e.g. Issuing updated scholarship offer"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmInvModal(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={invBusyId === confirmInvModal.inv.id}
+                onClick={handleConfirmInvitationAction}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                  confirmInvModal.action === 'revoke_link'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-[var(--crm-btn-bg)] hover:bg-[var(--crm-primary-hover)]'
+                }`}
+              >
+                {invBusyId === confirmInvModal.inv.id
+                  ? 'Processing...'
+                  : confirmInvModal.action === 'revoke_link'
+                  ? 'Confirm Revoke'
+                  : 'Regenerate Link'}
+              </button>
+            </div>
           </div>
         </div>
       )}

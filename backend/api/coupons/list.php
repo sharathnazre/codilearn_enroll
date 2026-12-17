@@ -21,13 +21,20 @@ if (!CouponHelper::tablesReady($pdo)) {
         'kpis' => [
             'total_coupons' => 0,
             'active_coupons' => 0,
+            'expired_coupons' => 0,
+            'assigned_count' => 0,
+            'pending_applications' => 0,
+            'applied_accepted_count' => 0,
+            'reserved_count' => 0,
             'redeemed_count' => 0,
             'pending_offers' => 0,
+            'unused_remaining' => 0,
             'total_discount_given' => 0.0,
         ],
         'courses' => [],
         'referral_profiles' => [],
         'recent_assignments' => [],
+        'recent_invitations' => [],
         'audit_logs' => [],
     ]);
 }
@@ -45,7 +52,11 @@ try {
 $category = Validator::cleanString($_GET['category'] ?? '', 30);
 $status = Validator::cleanString($_GET['status'] ?? '', 30);
 $search = Validator::cleanString($_GET['search'] ?? '', 120);
+$studentQuery = Validator::cleanString($_GET['student_query'] ?? '', 120);
 $courseId = isset($_GET['course_id']) && is_numeric($_GET['course_id']) ? (int)$_GET['course_id'] : 0;
+$referralProfileId = isset($_GET['referral_profile_id']) && is_numeric($_GET['referral_profile_id']) ? (int)$_GET['referral_profile_id'] : 0;
+$dateFrom = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date_from'] ?? '')) ? (string)$_GET['date_from'] : '';
+$dateTo = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date_to'] ?? '')) ? (string)$_GET['date_to'] : '';
 $forEnrolment = !empty($_GET['for_enrolment']);
 $includeAudit = !empty($_GET['include_audit']);
 
@@ -67,13 +78,50 @@ if (in_array($category, CouponHelper::CATEGORIES, true)) {
     $params[':cat'] = $category;
 }
 
+if ($referralProfileId > 0) {
+    $where[] = 'c.referral_profile_id = :rpid';
+    $params[':rpid'] = $referralProfileId;
+}
+
+if ($dateFrom !== '') {
+    $where[] = 'DATE(c.created_at) >= :dfrom';
+    $params[':dfrom'] = $dateFrom;
+}
+if ($dateTo !== '') {
+    $where[] = 'DATE(c.created_at) <= :dto';
+    $params[':dto'] = $dateTo;
+}
+
 if ($search !== '') {
-    $where[] = '(c.coupon_code LIKE :s1 OR c.coupon_name LIKE :s2 OR COALESCE(c.target_student_mobile, "") LIKE :s3 OR COALESCE(c.target_student_email, "") LIKE :s4)';
+    $where[] = '(c.coupon_code LIKE :s1 OR c.coupon_name LIKE :s2 OR COALESCE(c.target_student_name, "") LIKE :s3 OR COALESCE(c.target_student_mobile, "") LIKE :s4 OR COALESCE(c.target_student_email, "") LIKE :s5)';
     $like = '%' . $search . '%';
     $params[':s1'] = $like;
     $params[':s2'] = $like;
     $params[':s3'] = $like;
     $params[':s4'] = $like;
+    $params[':s5'] = $like;
+}
+
+if ($studentQuery !== '') {
+    $likeStu = '%' . $studentQuery . '%';
+    $hasInvTbl = SchemaCompat::hasTable($pdo, 'crm_coupon_invitations');
+    if ($hasInvTbl) {
+        $where[] = "(EXISTS (SELECT 1 FROM crm_coupon_assignments cas JOIN crm_enrolments ens ON ens.id = cas.enrolment_id WHERE cas.coupon_id = c.id AND (ens.full_name LIKE :sq1 OR ens.mobile_number LIKE :sq2 OR ens.admission_number LIKE :sq3)) OR EXISTS (SELECT 1 FROM crm_coupon_invitations cis WHERE cis.coupon_id = c.id AND (cis.student_name LIKE :sq4 OR cis.mobile_number LIKE :sq5)) OR COALESCE(c.target_student_name, '') LIKE :sq6 OR COALESCE(c.target_student_mobile, '') LIKE :sq7)";
+        $params[':sq1'] = $likeStu;
+        $params[':sq2'] = $likeStu;
+        $params[':sq3'] = $likeStu;
+        $params[':sq4'] = $likeStu;
+        $params[':sq5'] = $likeStu;
+        $params[':sq6'] = $likeStu;
+        $params[':sq7'] = $likeStu;
+    } else {
+        $where[] = "(EXISTS (SELECT 1 FROM crm_coupon_assignments cas JOIN crm_enrolments ens ON ens.id = cas.enrolment_id WHERE cas.coupon_id = c.id AND (ens.full_name LIKE :sq1 OR ens.mobile_number LIKE :sq2 OR ens.admission_number LIKE :sq3)) OR COALESCE(c.target_student_name, '') LIKE :sq4 OR COALESCE(c.target_student_mobile, '') LIKE :sq5)";
+        $params[':sq1'] = $likeStu;
+        $params[':sq2'] = $likeStu;
+        $params[':sq3'] = $likeStu;
+        $params[':sq4'] = $likeStu;
+        $params[':sq5'] = $likeStu;
+    }
 }
 
 // Trainers/counsellors without global coupons.view/manage only see referral coupons they own or general active coupons when assigning
@@ -126,16 +174,33 @@ foreach ($rows as $row) {
 $kpiCouponRow = $pdo->query(
     "SELECT
         COUNT(*) AS total_coupons,
-        SUM(CASE WHEN status = 'Active' AND (valid_until IS NULL OR valid_until >= CURDATE()) THEN 1 ELSE 0 END) AS active_coupons
+        SUM(CASE WHEN status = 'Active' AND (valid_until IS NULL OR valid_until >= CURDATE()) THEN 1 ELSE 0 END) AS active_coupons,
+        SUM(CASE WHEN status = 'Expired' OR (valid_until IS NOT NULL AND valid_until < CURDATE()) THEN 1 ELSE 0 END) AS expired_coupons,
+        COALESCE(SUM(CASE WHEN status = 'Active' AND usage_limit IS NOT NULL AND usage_limit > used_count THEN (usage_limit - used_count) ELSE 0 END), 0) AS unused_remaining
      FROM crm_coupons"
 )->fetch() ?: [];
 $kpiAssignRow = $pdo->query(
     "SELECT
+        COUNT(*) AS assigned_count,
         SUM(CASE WHEN status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
         SUM(CASE WHEN status IN ('Assigned','Viewed','Accepted') THEN 1 ELSE 0 END) AS pending_offers,
+        SUM(CASE WHEN status = 'Accepted' THEN 1 ELSE 0 END) AS accepted_count,
         COALESCE(SUM(CASE WHEN status = 'Redeemed' THEN discount_amount ELSE 0 END), 0) AS total_discount_given
      FROM crm_coupon_assignments"
 )->fetch() ?: [];
+
+$kpiInvRow = ['inv_assigned' => 0, 'pending_apps' => 0, 'applied_accepted' => 0, 'reserved' => 0];
+$hasInvTable = SchemaCompat::hasTable($pdo, 'crm_coupon_invitations');
+if ($hasInvTable) {
+    $kpiInvRow = $pdo->query(
+        "SELECT
+            SUM(CASE WHEN status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved') THEN 1 ELSE 0 END) AS inv_assigned,
+            SUM(CASE WHEN status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application') THEN 1 ELSE 0 END) AS pending_apps,
+            SUM(CASE WHEN status IN ('Applied','Accepted') THEN 1 ELSE 0 END) AS applied_accepted,
+            SUM(CASE WHEN status = 'Reserved' THEN 1 ELSE 0 END) AS reserved
+         FROM crm_coupon_invitations"
+    )->fetch() ?: $kpiInvRow;
+}
 
 $courses = [];
 if (SchemaCompat::hasTable($pdo, 'crm_courses')) {
@@ -154,6 +219,7 @@ $referralProfiles = $pdo->query(
 )->fetchAll();
 
 $recentAssignments = [];
+$recentInvitations = [];
 if (!$forEnrolment) {
     $recentAssignments = $pdo->query(
         "SELECT ca.*, en.admission_number, en.full_name AS student_name, en.course_name, en.enrolment_status,
@@ -164,6 +230,29 @@ if (!$forEnrolment) {
          ORDER BY ca.assigned_at DESC, ca.id DESC
          LIMIT 50"
     )->fetchAll();
+
+    if ($hasInvTable) {
+        $invRows = $pdo->query(
+            "SELECT ci.*, eq.enquiry_code, eq.status_name AS enquiry_status, crs.name AS course_name,
+                    adm.full_name AS created_by_name
+             FROM crm_coupon_invitations ci
+             LEFT JOIN crm_enquiries eq ON eq.id = ci.enquiry_id
+             LEFT JOIN crm_courses crs ON crs.id = ci.course_id
+             LEFT JOIN crm_admins adm ON adm.id = ci.created_by_admin_id
+             ORDER BY ci.created_at DESC, ci.id DESC
+             LIMIT 100"
+        )->fetchAll();
+        foreach ($invRows as $ir) {
+            $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
+            $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
+            $ir['otp_verified'] = !empty($ir['otp_verified_at']);
+            $ir['require_otp'] = !empty($ir['require_otp']);
+            $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $ir, $rawTok);
+            $ir['whatsapp_message'] = $waTpl['body'];
+            unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
+            $recentInvitations[] = $ir;
+        }
+    }
 }
 
 $auditLogs = [];
@@ -184,12 +273,19 @@ Response::ok([
     'kpis' => [
         'total_coupons' => (int)($kpiCouponRow['total_coupons'] ?? 0),
         'active_coupons' => (int)($kpiCouponRow['active_coupons'] ?? 0),
+        'expired_coupons' => (int)($kpiCouponRow['expired_coupons'] ?? 0),
+        'assigned_count' => (int)($kpiAssignRow['assigned_count'] ?? 0) + (int)($kpiInvRow['inv_assigned'] ?? 0),
+        'pending_applications' => (int)($kpiInvRow['pending_apps'] ?? 0),
+        'applied_accepted_count' => (int)($kpiAssignRow['accepted_count'] ?? 0) + (int)($kpiInvRow['applied_accepted'] ?? 0),
+        'reserved_count' => (int)($kpiInvRow['reserved'] ?? 0),
         'redeemed_count' => (int)($kpiAssignRow['redeemed_count'] ?? 0),
         'pending_offers' => (int)($kpiAssignRow['pending_offers'] ?? 0),
+        'unused_remaining' => (int)($kpiCouponRow['unused_remaining'] ?? 0),
         'total_discount_given' => round((float)($kpiAssignRow['total_discount_given'] ?? 0), 2),
     ],
     'courses' => $courses,
     'referral_profiles' => $referralProfiles,
     'recent_assignments' => $recentAssignments,
+    'recent_invitations' => $recentInvitations,
     'audit_logs' => $auditLogs,
 ]);

@@ -103,8 +103,8 @@ if ($action === 'log_whatsapp') {
 
     if (!empty($enrolment['enquiry_id']) && SchemaCompat::hasTable($pdo, 'crm_communication_logs')) {
         $pdo->prepare(
-            "INSERT INTO crm_communication_logs (enquiry_id, admin_id, channel, direction, recipient, subject, message_body, status)
-             VALUES (:eid, :aid, 'WhatsApp', 'Outbound', :rec, :sub, :msg, 'Logged')"
+            "INSERT INTO crm_communication_logs (enquiry_id, admin_id, channel, recipient, subject, message_preview, action_status)
+             VALUES (:eid, :aid, 'WhatsApp', :rec, :sub, :msg, 'Triggered')"
         )->execute([
             ':eid' => (int)$enrolment['enquiry_id'],
             ':aid' => (int)$user['id'],

@@ -20,6 +20,7 @@ import {
 import { useApp } from '../contexts/AppContext';
 import { resolveBranding } from '../utils/branding';
 import { BrandMark } from '../components/BrandMark';
+import { CouponApplicationFlow } from '../components/CouponApplicationFlow';
 import {
   api,
   ApiError,
@@ -87,9 +88,10 @@ const INITIAL_FORM: EnquiryFormState = {
 
 interface PublicEnquiryPageProps {
   referralCode?: string;
+  applicationToken?: string;
 }
 
-export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCode }) => {
+export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCode, applicationToken }) => {
   const { publicBundle, navigate, authLoading, apiAvailable, dbConnected, previewMode, apiWarning, refreshAuth, toast } = useApp();
   const [step, setStep] = useState<number>(1);
   const [form, setForm] = useState<EnquiryFormState>(INITIAL_FORM);
@@ -146,6 +148,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
   }, [publicBundle.categories, courseSearch]);
 
   useEffect(() => {
+    if (applicationToken !== undefined) return;
     const cleanCode = (referralCode || '').trim().toUpperCase();
     if (!cleanCode || previewMode || !apiAvailable) {
       setReferralInfo(null);
@@ -165,6 +168,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
     };
   }, [referralCode, previewMode, apiAvailable]);
 
+  // Autosave / application branch guard
   const buildPayload = useCallback(
     (current: EnquiryFormState) => ({
       enquiry_code: autosaveCodeRef.current || undefined,
@@ -231,6 +235,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
   // Debounced autosave (default 1000ms)
   useEffect(() => {
+    if (applicationToken !== undefined) return;
     if (submittedResult) return;
     if (form.full_name.trim().length < 2 || !isValidIndianMobile(form.mobile_number)) return;
 
@@ -383,6 +388,10 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
   const branding = resolveBranding(publicBundle);
   const footerLogo = publicBundle.media?.footer_logo;
+
+  if (applicationToken !== undefined) {
+    return <CouponApplicationFlow token={applicationToken} />;
+  }
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-slate-50 text-slate-700 dark:bg-slate-950 dark:text-slate-300">

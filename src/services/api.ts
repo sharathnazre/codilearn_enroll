@@ -445,6 +445,7 @@ async function request<T>(
       cleanEp !== 'auth/login.php' &&
       cleanEp !== 'auth/status.php' &&
       cleanEp !== 'coupons/referral-resolve.php' &&
+      cleanEp !== 'coupons/application.php' &&
       !cleanEp.startsWith('student-portal/') &&
       unauthorizedHandler
     ) {
@@ -850,15 +851,33 @@ export const api = {
       kpis: {
         total_coupons: number;
         active_coupons: number;
+        expired_coupons?: number;
+        assigned_count?: number;
+        pending_applications?: number;
+        applied_accepted_count?: number;
+        reserved_count?: number;
         redeemed_count: number;
         pending_offers: number;
+        unused_remaining?: number;
         total_discount_given: number;
       };
       courses: any[];
       referral_profiles: any[];
       recent_assignments: any[];
+      recent_invitations?: any[];
       audit_logs: any[];
     }>('coupons/list.php', { query }),
+  listCouponInvitations: (query: Record<string, any> = {}) =>
+    request<{ migration_required?: boolean; invitations: any[]; history?: any }>('coupons/invitations.php', { query }),
+  manageCouponInvitation: (payload: Record<string, any>) =>
+    request<any>('coupons/invitations.php', { method: 'POST', body: payload }),
+  getPublicApplicationSession: (token: string) =>
+    request<{ csrf_token?: string; branding: Record<string, any>; courses: any[]; session: any }>(
+      'coupons/application.php',
+      { query: { token } }
+    ),
+  applicationAction: (payload: Record<string, any>) =>
+    request<any>('coupons/application.php', { method: 'POST', body: payload }),
   saveCoupon: (payload: Record<string, any>) =>
     request<any>('coupons/save.php', { method: 'POST', body: payload }),
   previewCouponDiscount: (payload: {

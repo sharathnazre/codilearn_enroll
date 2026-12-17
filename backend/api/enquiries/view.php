@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
+use App\CouponHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -187,6 +188,30 @@ if (SchemaCompat::hasTable($pdo, 'crm_referral_attributions') && SchemaCompat::h
     );
     $raStmt->execute([':id' => $id]);
     $enquiry['referral_attribution'] = $raStmt->fetch() ?: null;
+}
+
+$enquiry['coupon_invitations'] = [];
+if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+    $ciStmt = $pdo->prepare(
+        "SELECT ci.*, crs.name AS course_name, adm.full_name AS created_by_name
+         FROM crm_coupon_invitations ci
+         LEFT JOIN crm_courses crs ON crs.id = ci.course_id
+         LEFT JOIN crm_admins adm ON adm.id = ci.created_by_admin_id
+         WHERE ci.enquiry_id = :id
+         ORDER BY ci.created_at DESC, ci.id DESC
+         LIMIT 25"
+    );
+    $ciStmt->execute([':id' => $id]);
+    foreach ($ciStmt->fetchAll() as $ir) {
+        $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
+        $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
+        $ir['otp_verified'] = !empty($ir['otp_verified_at']);
+        $ir['require_otp'] = !empty($ir['require_otp']);
+        $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $ir, $rawTok);
+        $ir['whatsapp_message'] = $waTpl['body'];
+        unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
+        $enquiry['coupon_invitations'][] = $ir;
+    }
 }
 
 Response::ok($enquiry);

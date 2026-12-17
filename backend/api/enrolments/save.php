@@ -570,6 +570,21 @@ if ($action === 'create' || $action === 'convert') {
             );
         }
 
+        if (in_array($finalEnrolStatus, CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true)) {
+            CouponHelper::onEnrolmentConfirmedInTx($pdo, $enrolmentId, (int)$user['id']);
+        } elseif ($enquiryId !== null && SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+            $pdo->prepare(
+                "UPDATE crm_coupon_invitations
+                 SET enrolment_id = COALESCE(enrolment_id, :enid),
+                     assignment_id = COALESCE(assignment_id, :aid)
+                 WHERE enquiry_id = :eid AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved')"
+            )->execute([
+                ':enid' => $enrolmentId,
+                ':aid' => $assignedCouponResult ? (int)$assignedCouponResult['assignment_id'] : null,
+                ':eid' => $enquiryId,
+            ]);
+        }
+
         // Sync referral attribution from enquiry or explicit referral code (NEVER grants discount)
         CouponHelper::syncReferralFromEnquiryOnEnrol(
             $pdo,

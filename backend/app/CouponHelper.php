@@ -22,6 +22,30 @@ final class CouponHelper
     public const DISCOUNT_TYPES = ['Fixed Amount', 'Percentage'];
     public const MASTER_STATUSES = ['Draft', 'Active', 'Expired', 'Disabled'];
     public const ASSIGNMENT_STATUSES = ['Assigned', 'Viewed', 'Accepted', 'Rejected', 'Redeemed', 'Expired', 'Revoked'];
+    public const INVITATION_STATUSES = [
+        'Assigned',
+        'Link Generated',
+        'Link Sent',
+        'Viewed',
+        'Pending Application',
+        'Applied',
+        'Accepted',
+        'Rejected',
+        'Reserved',
+        'Redeemed',
+        'Expired',
+        'Revoked',
+    ];
+    public const RESERVED_INVITATION_STATUSES = [
+        'Assigned',
+        'Link Generated',
+        'Link Sent',
+        'Viewed',
+        'Pending Application',
+        'Applied',
+        'Accepted',
+        'Reserved',
+    ];
     public const REFERRAL_OWNER_TYPES = ['Trainer', 'Counsellor', 'Partner'];
     public const REFERRAL_STATUSES = ['Active', 'Inactive', 'Expired', 'Disabled'];
     public const CONFIRMED_ENROLMENT_STATUSES = ['Enrolled', 'Active', 'Completed'];
@@ -99,6 +123,114 @@ final class CouponHelper
         return empty($ids) ? null : json_encode($ids);
     }
 
+    private static function invitationCryptoKey(): string
+    {
+        $cfg = Database::getConfig();
+        $secret = trim((string)($cfg['app']['secret'] ?? ''));
+        if ($secret === '') {
+            $secret = implode('|', [
+                (string)($cfg['db']['host'] ?? ''),
+                (string)($cfg['db']['database'] ?? ''),
+                (string)($cfg['db']['username'] ?? ''),
+                'coupon-invitation-fallback-v1',
+            ]);
+        }
+        return hash('sha256', 'coupon-invitation-token:' . $secret, true);
+    }
+
+    public static function hashInvitationToken(string $rawToken): string
+    {
+        return hash('sha256', trim($rawToken));
+    }
+
+    public static function encryptInvitationToken(string $rawToken): string
+    {
+        $key = self::invitationCryptoKey();
+        if (function_exists('openssl_encrypt')) {
+            $iv = random_bytes(12);
+            $tag = '';
+            $cipher = openssl_encrypt($rawToken, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+            if ($cipher !== false && $tag !== '') {
+                return 'v1:' . base64_encode($iv . $tag . $cipher);
+            }
+        }
+        return '';
+    }
+
+    public static function decryptInvitationToken(?string $stored): ?string
+    {
+        if (!is_string($stored) || !str_starts_with($stored, 'v1:')) {
+            return null;
+        }
+        $raw = base64_decode(substr($stored, 3), true);
+        if ($raw === false || strlen($raw) < 29 || !function_exists('openssl_decrypt')) {
+            return null;
+        }
+        $iv = substr($raw, 0, 12);
+        $tag = substr($raw, 12, 16);
+        $cipher = substr($raw, 28);
+        $plain = openssl_decrypt($cipher, 'aes-256-gcm', self::invitationCryptoKey(), OPENSSL_RAW_DATA, $iv, $tag);
+        return is_string($plain) && preg_match('/^[a-f0-9]{64}$/', $plain) ? $plain : null;
+    }
+
+    public static function buildApplicationUrl(string $rawToken): string
+    {
+        return Security::appUrl('admission-application?token=' . rawurlencode($rawToken));
+    }
+
+    public static function maskMobile(string $mobile): string
+    {
+        $digits = preg_replace('/\D+/', '', $mobile) ?? '';
+        if (strlen($digits) >= 4) {
+            return str_repeat('X', max(0, strlen($digits) - 4)) . substr($digits, -4);
+        }
+        return 'XXXX';
+    }
+
+    public static function maskEmail(?string $email): string
+    {
+        $e = trim((string)$email);
+        if ($e === '' || !str_contains($e, '@')) {
+            return '';
+        }
+        [$local, $domain] = explode('@', $e, 2);
+        $vis = substr($local, 0, min(2, strlen($local)));
+        return $vis . '***@' . $domain;
+    }
+
+    public static function resolveCourseGrossFee(PDO $pdo, ?int $courseId): float
+    {
+        if ($courseId === null || $courseId <= 0) {
+            return 0.0;
+        }
+        if (SchemaCompat::hasTable($pdo, 'crm_fee_structures')) {
+            $fsStmt = $pdo->prepare(
+                "SELECT course_fee, registration_fee, admission_fee, additional_charges
+                 FROM crm_fee_structures
+                 WHERE course_id = :cid AND is_active = 1
+                 ORDER BY id DESC LIMIT 1"
+            );
+            $fsStmt->execute([':cid' => $courseId]);
+            if ($fs = $fsStmt->fetch()) {
+                return FeeHelper::roundMoney(
+                    (float)$fs['course_fee']
+                    + (float)$fs['registration_fee']
+                    + (float)$fs['admission_fee']
+                    + (float)$fs['additional_charges']
+                );
+            }
+        }
+        if (SchemaCompat::hasTable($pdo, 'crm_courses')) {
+            $cStmt = $pdo->prepare("SELECT fee_amount FROM crm_courses WHERE id = :cid AND deleted_at IS NULL LIMIT 1");
+            $cStmt->execute([':cid' => $courseId]);
+            $fee = $cStmt->fetchColumn();
+            if ($fee !== false && is_numeric($fee)) {
+                return FeeHelper::roundMoney((float)$fee);
+            }
+        }
+        return 0.0;
+    }
+
     public static function logAudit(
         PDO $pdo,
         ?int $couponId,
@@ -110,34 +242,63 @@ final class CouponHelper
         string $action,
         string $summary,
         mixed $prev = null,
-        mixed $next = null
+        mixed $next = null,
+        ?int $invitationId = null
     ): void {
         if (!SchemaCompat::hasTable($pdo, 'crm_coupon_audit_logs')) {
             return;
         }
         try {
-            $stmt = $pdo->prepare(
-                "INSERT INTO crm_coupon_audit_logs (
-                    coupon_id, assignment_id, referral_profile_id, enrolment_id,
-                    actor_type, actor_admin_id, action, summary, previous_json, new_json, ip_address
-                 ) VALUES (
-                    :cid, :aid, :rpid, :enid,
-                    :atype, :admid, :act, :sum, :prev, :nxt, :ip
-                 )"
-            );
-            $stmt->execute([
-                ':cid' => $couponId,
-                ':aid' => $assignmentId,
-                ':rpid' => $referralProfileId,
-                ':enid' => $enrolmentId,
-                ':atype' => in_array($actorType, ['admin', 'student', 'system'], true) ? $actorType : 'system',
-                ':admid' => $actorAdminId,
-                ':act' => substr($action, 0, 80),
-                ':sum' => substr($summary, 0, 500),
-                ':prev' => $prev !== null ? json_encode($prev, JSON_UNESCAPED_UNICODE) : null,
-                ':nxt' => $next !== null ? json_encode($next, JSON_UNESCAPED_UNICODE) : null,
-                ':ip' => Security::clientIp(),
-            ]);
+            $hasInvCol = SchemaCompat::hasColumn($pdo, 'crm_coupon_audit_logs', 'invitation_id');
+            if ($hasInvCol) {
+                $stmt = $pdo->prepare(
+                    "INSERT INTO crm_coupon_audit_logs (
+                        coupon_id, assignment_id, invitation_id, referral_profile_id, enrolment_id,
+                        actor_type, actor_admin_id, action, summary, previous_json, new_json, ip_address
+                     ) VALUES (
+                        :cid, :aid, :invid, :rpid, :enid,
+                        :atype, :admid, :act, :sum, :prev, :nxt, :ip
+                     )"
+                );
+                $params = [
+                    ':cid' => $couponId,
+                    ':aid' => $assignmentId,
+                    ':invid' => $invitationId,
+                    ':rpid' => $referralProfileId,
+                    ':enid' => $enrolmentId,
+                    ':atype' => in_array($actorType, ['admin', 'student', 'system'], true) ? $actorType : 'system',
+                    ':admid' => $actorAdminId,
+                    ':act' => substr($action, 0, 80),
+                    ':sum' => substr($summary, 0, 500),
+                    ':prev' => $prev !== null ? json_encode($prev, JSON_UNESCAPED_UNICODE) : null,
+                    ':nxt' => $next !== null ? json_encode($next, JSON_UNESCAPED_UNICODE) : null,
+                    ':ip' => Security::clientIp(),
+                ];
+            } else {
+                $stmt = $pdo->prepare(
+                    "INSERT INTO crm_coupon_audit_logs (
+                        coupon_id, assignment_id, referral_profile_id, enrolment_id,
+                        actor_type, actor_admin_id, action, summary, previous_json, new_json, ip_address
+                     ) VALUES (
+                        :cid, :aid, :rpid, :enid,
+                        :atype, :admid, :act, :sum, :prev, :nxt, :ip
+                     )"
+                );
+                $params = [
+                    ':cid' => $couponId,
+                    ':aid' => $assignmentId,
+                    ':rpid' => $referralProfileId,
+                    ':enid' => $enrolmentId,
+                    ':atype' => in_array($actorType, ['admin', 'student', 'system'], true) ? $actorType : 'system',
+                    ':admid' => $actorAdminId,
+                    ':act' => substr($action, 0, 80),
+                    ':sum' => substr($summary, 0, 500),
+                    ':prev' => $prev !== null ? json_encode($prev, JSON_UNESCAPED_UNICODE) : null,
+                    ':nxt' => $next !== null ? json_encode($next, JSON_UNESCAPED_UNICODE) : null,
+                    ':ip' => Security::clientIp(),
+                ];
+            }
+            $stmt->execute($params);
         } catch (Throwable $e) {
             Response::log('COUPON_AUDIT_ERR: ' . $e->getMessage());
         }
@@ -248,7 +409,7 @@ final class CouponHelper
             return ['ok' => false, 'error' => "Coupon {$coupon['coupon_code']} has reached its maximum usage limit ({$usageLimit}).", 'discount_amount' => 0.0];
         }
 
-        // Check active pending assignments against usage limit so single-use coupons aren't double-promised
+        // Check active pending assignments & un-expired invitations against usage limit
         if ($usageLimit !== null && $usageLimit > 0) {
             $excludeEnrolId = isset($context['enrolment_id']) ? (int)$context['enrolment_id'] : 0;
             $pendStmt = $pdo->prepare(
@@ -259,10 +420,35 @@ final class CouponHelper
             );
             $pendStmt->execute([':cid' => (int)$coupon['id'], ':enid' => $excludeEnrolId]);
             $activePendingCount = (int)$pendStmt->fetchColumn();
-            if (($usedCount + $activePendingCount) >= $usageLimit) {
+
+            $activeInvCount = 0;
+            if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+                $excludeInvId = isset($context['exclude_invitation_id']) ? (int)$context['exclude_invitation_id'] : 0;
+                $excludeEnqId = isset($context['enquiry_id']) ? (int)$context['enquiry_id'] : 0;
+                $invStmt = $pdo->prepare(
+                    "SELECT COUNT(*) FROM crm_coupon_invitations
+                     WHERE coupon_id = :cid
+                       AND id <> :ex_inv
+                       AND (:ex_enq1 = 0 OR enquiry_id IS NULL OR enquiry_id <> :ex_enq2)
+                       AND (:ex_enr1 = 0 OR enrolment_id IS NULL OR enrolment_id <> :ex_enr2)
+                       AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved')
+                       AND expires_at >= NOW()"
+                );
+                $invStmt->execute([
+                    ':cid' => (int)$coupon['id'],
+                    ':ex_inv' => $excludeInvId,
+                    ':ex_enq1' => $excludeEnqId,
+                    ':ex_enq2' => $excludeEnqId,
+                    ':ex_enr1' => $excludeEnrolId,
+                    ':ex_enr2' => $excludeEnrolId,
+                ]);
+                $activeInvCount = (int)$invStmt->fetchColumn();
+            }
+
+            if (($usedCount + $activePendingCount + $activeInvCount) >= $usageLimit) {
                 return [
                     'ok' => false,
-                    'error' => "Coupon {$coupon['coupon_code']} already has pending or redeemed offers reaching its usage limit.",
+                    'error' => "Coupon {$coupon['coupon_code']} already has active/reserved offers reaching its usage limit.",
                     'discount_amount' => 0.0,
                 ];
             }
@@ -565,7 +751,9 @@ final class CouponHelper
             return;
         }
 
-        // 1. Redeem any Assigned / Viewed / Accepted coupon offer
+        $redeemedCouponIds = [];
+
+        // 1. Redeem any Assigned / Viewed / Accepted coupon offer on crm_coupon_assignments
         $aStmt = $pdo->prepare(
             "SELECT * FROM crm_coupon_assignments
              WHERE enrolment_id = :enid AND status IN ('Assigned','Viewed','Accepted')
@@ -576,6 +764,7 @@ final class CouponHelper
 
         if ($assignment) {
             $cid = (int)$assignment['coupon_id'];
+            $redeemedCouponIds[] = $cid;
             $cStmt = $pdo->prepare("SELECT id, coupon_code, usage_limit, used_count, referral_profile_id FROM crm_coupons WHERE id = :id FOR UPDATE");
             $cStmt->execute([':id' => $cid]);
             $coupon = $cStmt->fetch();
@@ -607,6 +796,74 @@ final class CouponHelper
                 ['status' => $assignment['status']],
                 ['status' => 'Redeemed']
             );
+        } else {
+            $alreadyRedStmt = $pdo->prepare(
+                "SELECT coupon_id FROM crm_coupon_assignments WHERE enrolment_id = :enid AND status = 'Redeemed'"
+            );
+            $alreadyRedStmt->execute([':enid' => $enrolmentId]);
+            foreach ($alreadyRedStmt->fetchAll(PDO::FETCH_COLUMN) as $rcid) {
+                $redeemedCouponIds[] = (int)$rcid;
+            }
+        }
+
+        // 1b. Redeem any matching crm_coupon_invitations linked by enrolment_id or enquiry_id
+        if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+            $enqStmt = $pdo->prepare("SELECT enquiry_id FROM crm_enrolments WHERE id = :enid LIMIT 1");
+            $enqStmt->execute([':enid' => $enrolmentId]);
+            $linkedEnquiryId = (int)($enqStmt->fetchColumn() ?: 0);
+
+            $invStmt = $pdo->prepare(
+                "SELECT * FROM crm_coupon_invitations
+                 WHERE (enrolment_id = :enid1" . ($linkedEnquiryId > 0 ? " OR (enquiry_id = :eid1 AND enrolment_id IS NULL)" : "") . ")
+                   AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved')
+                 FOR UPDATE"
+            );
+            $invParams = [':enid1' => $enrolmentId];
+            if ($linkedEnquiryId > 0) {
+                $invParams[':eid1'] = $linkedEnquiryId;
+            }
+            $invStmt->execute($invParams);
+            foreach ($invStmt->fetchAll() as $inv) {
+                $invCid = (int)$inv['coupon_id'];
+                if (!in_array($invCid, $redeemedCouponIds, true)) {
+                    $cStmt2 = $pdo->prepare("SELECT id, usage_limit, used_count FROM crm_coupons WHERE id = :id FOR UPDATE");
+                    $cStmt2->execute([':id' => $invCid]);
+                    if ($cRow2 = $cStmt2->fetch()) {
+                        $limit2 = $cRow2['usage_limit'] !== null ? (int)$cRow2['usage_limit'] : null;
+                        if ($limit2 === null || $limit2 === 0 || (int)$cRow2['used_count'] < $limit2) {
+                            $pdo->prepare("UPDATE crm_coupons SET used_count = used_count + 1 WHERE id = :id")
+                                ->execute([':id' => $invCid]);
+                        }
+                    }
+                    $redeemedCouponIds[] = $invCid;
+                }
+                $pdo->prepare(
+                    "UPDATE crm_coupon_invitations
+                     SET status = 'Redeemed',
+                         enrolment_id = :enid,
+                         assignment_id = COALESCE(assignment_id, :aid),
+                         redeemed_at = COALESCE(redeemed_at, NOW())
+                     WHERE id = :id"
+                )->execute([
+                    ':enid' => $enrolmentId,
+                    ':aid' => $assignment ? (int)$assignment['id'] : null,
+                    ':id' => (int)$inv['id'],
+                ]);
+                self::logAudit(
+                    $pdo,
+                    $invCid,
+                    $assignment ? (int)$assignment['id'] : null,
+                    null,
+                    $enrolmentId,
+                    $actorAdminId ? 'admin' : 'system',
+                    $actorAdminId,
+                    'invitation_redeemed_on_confirmation',
+                    "Invitation #{$inv['id']} ({$inv['coupon_code_snapshot']}) marked Redeemed upon enrolment confirmation.",
+                    ['status' => $inv['status']],
+                    ['status' => 'Redeemed'],
+                    (int)$inv['id']
+                );
+            }
         }
 
         // 2. Confirm referral attribution once
@@ -1008,5 +1265,186 @@ final class CouponHelper
         } catch (Throwable $e) {
             Response::log('OFFER_DECISION_NOTIFY_ERR: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Renders any of the 7 Coupon & Offer lifecycle templates (from crm_message_templates or clean fallbacks).
+     *
+     * @return array{subject:string, body:string, template_id:?int}
+     */
+    public static function renderLifecycleTemplate(
+        PDO $pdo,
+        string $eventKey,
+        string $channel,
+        array $invitation,
+        ?string $rawToken = null,
+        array $extraVars = []
+    ): array {
+        $templateNameMap = [
+            'coupon_assigned' => ['Email' => 'Coupon Assigned (Email)', 'WhatsApp' => 'Coupon Assigned (WhatsApp)'],
+            'link_shared' => ['Email' => 'Application Link Shared (Email)', 'WhatsApp' => 'Application Link Shared (WhatsApp)'],
+            'expiry_reminder' => ['Email' => 'Offer Expiry Reminder (Email)', 'WhatsApp' => 'Offer Expiry Reminder (WhatsApp)'],
+            'application_submitted' => ['Email' => 'Application Submitted (Email)', 'WhatsApp' => 'Application Submitted (Email)'],
+            'offer_accepted' => ['Email' => 'Offer Accepted (Email)', 'WhatsApp' => 'Offer Accepted (Email)'],
+            'offer_rejected' => ['Email' => 'Offer Rejected (Email)', 'WhatsApp' => 'Offer Rejected (Email)'],
+            'enrolment_confirmed' => ['Email' => 'Enrolment Confirmed with Offer (Email)', 'WhatsApp' => 'Enrolment Confirmed with Offer (WhatsApp)'],
+        ];
+
+        $branding = Settings::getBranding($pdo);
+        $instituteName = (string)($branding['crm_name'] ?: 'Admissions Desk');
+
+        $courseName = trim((string)($extraVars['course_name'] ?? $invitation['course_name'] ?? 'Selected Course'));
+        if ($courseName === '' && !empty($invitation['course_id']) && SchemaCompat::hasTable($pdo, 'crm_courses')) {
+            $cs = $pdo->prepare("SELECT name FROM crm_courses WHERE id = :id LIMIT 1");
+            $cs->execute([':id' => (int)$invitation['course_id']]);
+            $courseName = (string)($cs->fetchColumn() ?: 'Selected Course');
+        }
+
+        $appUrl = '';
+        if ($rawToken !== null && $rawToken !== '') {
+            $appUrl = self::buildApplicationUrl($rawToken);
+        } elseif (!empty($invitation['token_ciphertext'])) {
+            $dec = self::decryptInvitationToken((string)$invitation['token_ciphertext']);
+            if ($dec !== null) {
+                $appUrl = self::buildApplicationUrl($dec);
+            }
+        }
+
+        $origFee = '₹' . number_format((float)($invitation['original_fee_snapshot'] ?? 0), 2);
+        $discAmt = '₹' . number_format((float)($invitation['discount_amount_snapshot'] ?? $invitation['discount_amount'] ?? 0), 2);
+        $finalFee = '₹' . number_format((float)($invitation['final_payable_snapshot'] ?? 0), 2);
+        $expiryLabel = !empty($invitation['expires_at'])
+            ? date('d M Y, h:i A', strtotime((string)$invitation['expires_at']))
+            : 'Limited Time';
+
+        $replacements = [
+            '{Student Name}' => (string)($invitation['student_name'] ?? $invitation['full_name'] ?? 'Applicant'),
+            '{Course Name}' => $courseName,
+            '{Institute Name}' => $instituteName,
+            '{Offer Name}' => (string)($invitation['coupon_name_snapshot'] ?? 'Special Offer'),
+            '{Coupon Code}' => (string)($invitation['coupon_code_snapshot'] ?? ''),
+            '{Original Fee}' => $origFee,
+            '{Discount Amount}' => $discAmt,
+            '{Final Payable}' => $finalFee,
+            '{Expiry Date}' => $expiryLabel,
+            '{Application Link}' => $appUrl !== '' ? $appUrl : (string)($extraVars['application_url'] ?? ''),
+            '{Status}' => (string)($invitation['status'] ?? ''),
+        ];
+
+        $templateId = null;
+        $subject = '';
+        $body = '';
+
+        $targetName = $templateNameMap[$eventKey][$channel] ?? null;
+        if ($targetName !== null && SchemaCompat::hasTable($pdo, 'crm_message_templates')) {
+            $tStmt = $pdo->prepare(
+                "SELECT id, subject, body
+                 FROM crm_message_templates
+                 WHERE name = :nm AND is_active = 1
+                 ORDER BY id ASC LIMIT 1"
+            );
+            $tStmt->execute([':nm' => $targetName]);
+            if ($tpl = $tStmt->fetch()) {
+                $templateId = (int)$tpl['id'];
+                $subject = (string)($tpl['subject'] ?? '');
+                $body = (string)($tpl['body'] ?? '');
+            }
+        }
+
+        if ($body === '') {
+            $fallbacks = [
+                'coupon_assigned' => [
+                    'subject' => 'Your Special Admission Offer — {Coupon Code} | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nYou have been assigned a special admission offer ({Offer Name} — {Coupon Code}) for {Course Name}. Estimated discount: {Discount Amount}. Valid until {Expiry Date}.\n\nLink: {Application Link}",
+                ],
+                'link_shared' => [
+                    'subject' => 'Apply Your Admission Offer — {Course Name} | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nOpen your secure admission application link, verify your mobile via OTP, and enter coupon {Coupon Code}:\n{Application Link}\n\nValid Until: {Expiry Date}",
+                ],
+                'expiry_reminder' => [
+                    'subject' => 'Reminder: Admission Offer {Coupon Code} Expires Soon | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nYour offer {Coupon Code} ({Discount Amount} off) for {Course Name} expires on {Expiry Date}.\nApply now: {Application Link}",
+                ],
+                'application_submitted' => [
+                    'subject' => 'Admission Application Received — {Course Name} | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nThank you for submitting your application for {Course Name}. Offer Reference: {Coupon Code}, Final Payable: {Final Payable}.",
+                ],
+                'offer_accepted' => [
+                    'subject' => 'Offer Accepted & Reserved — {Coupon Code} | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nYour acceptance of offer {Coupon Code} (-{Discount Amount}) for {Course Name} has been recorded. Final Fee: {Final Payable}.",
+                ],
+                'offer_rejected' => [
+                    'subject' => 'Offer Decision Recorded — {Coupon Code} | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nYour decision to decline offer {Coupon Code} for {Course Name} has been noted. Our admissions team will continue assisting you.",
+                ],
+                'enrolment_confirmed' => [
+                    'subject' => 'Enrolment Confirmed & Offer Redeemed — {Course Name} | {Institute Name}',
+                    'body' => "Dear {Student Name},\n\nCongratulations! Your enrolment for {Course Name} is confirmed and coupon {Coupon Code} (-{Discount Amount}) has been redeemed. Final Fee: {Final Payable}.",
+                ],
+            ];
+            $fb = $fallbacks[$eventKey] ?? $fallbacks['link_shared'];
+            $subject = $fb['subject'];
+            $body = $fb['body'];
+        }
+
+        return [
+            'template_id' => $templateId,
+            'subject' => strtr($subject !== '' ? $subject : '{Institute Name} Notification', $replacements),
+            'body' => strtr($body, $replacements),
+        ];
+    }
+
+    /**
+     * Dispatches an email lifecycle notification and records crm_communication_logs cleanly.
+     */
+    public static function sendInvitationNotification(
+        PDO $pdo,
+        string $eventKey,
+        array $invitation,
+        ?string $rawToken = null,
+        ?int $adminId = null,
+        array $extraVars = []
+    ): array {
+        $rendered = self::renderLifecycleTemplate($pdo, $eventKey, 'Email', $invitation, $rawToken, $extraVars);
+        $email = trim((string)($invitation['email'] ?? ''));
+        $enquiryId = !empty($invitation['enquiry_id']) ? (int)$invitation['enquiry_id'] : null;
+
+        if ($email === '' || !Validator::isValidEmail($email)) {
+            return ['sent' => false, 'error' => 'Student email address is missing or invalid.', 'rendered' => $rendered];
+        }
+
+        $mailRes = Mailer::sendCustomEmail(
+            $pdo,
+            $email,
+            (string)($invitation['student_name'] ?? 'Applicant'),
+            $rendered['subject'],
+            $rendered['body'],
+            $enquiryId,
+            'coupon_' . $eventKey
+        );
+
+        if ($enquiryId !== null && $enquiryId > 0 && SchemaCompat::hasTable($pdo, 'crm_communication_logs')) {
+            try {
+                $pdo->prepare(
+                    "INSERT INTO crm_communication_logs (
+                        enquiry_id, admin_id, template_id, channel, recipient, subject, message_preview, action_status, error_message
+                     ) VALUES (
+                        :eid, :aid, :tid, 'Email', :rec, :sub, :msg, :st, :err
+                     )"
+                )->execute([
+                    ':eid' => $enquiryId,
+                    ':aid' => $adminId,
+                    ':tid' => $rendered['template_id'],
+                    ':rec' => $email,
+                    ':sub' => substr($rendered['subject'], 0, 255),
+                    ':msg' => substr($rendered['body'], 0, 1500),
+                    ':st' => !empty($mailRes['sent']) ? 'Sent' : 'Failed',
+                    ':err' => !empty($mailRes['sent']) ? null : substr((string)($mailRes['error'] ?? 'SMTP send failed'), 0, 500),
+                ]);
+            } catch (Throwable $ignored) {
+            }
+        }
+
+        return $mailRes + ['rendered' => $rendered];
     }
 }

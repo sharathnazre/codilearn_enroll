@@ -90,6 +90,7 @@ final class SchemaInspector
         'crm_coupon_assignments',
         'crm_referral_attributions',
         'crm_coupon_audit_logs',
+        'crm_coupon_invitations',
     ];
 
     public const RUNTIME_PRIVILEGES = [
@@ -325,6 +326,54 @@ final class SchemaInspector
                 ['name' => 'amount', 'expected_type' => 'decimal(12,2)'],
                 ['name' => 'status', 'expected_type' => "enum('Requested','Approved','Processed','Rejected')"],
             ],
+            'crm_referral_profiles' => [
+                ['name' => 'id', 'expected_type' => 'int unsigned PK'],
+                ['name' => 'referral_code', 'expected_type' => 'varchar(48) UNIQUE'],
+                ['name' => 'owner_name', 'expected_type' => 'varchar(140)'],
+                ['name' => 'owner_type', 'expected_type' => "enum('Trainer','Counsellor','Partner')"],
+                ['name' => 'email', 'expected_type' => 'varchar(160)'],
+                ['name' => 'phone', 'expected_type' => 'varchar(25)'],
+                ['name' => 'eligible_course_ids_json', 'expected_type' => 'text'],
+                ['name' => 'status', 'expected_type' => "enum('Active','Inactive','Expired','Disabled')"],
+            ],
+            'crm_coupons' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'coupon_code', 'expected_type' => 'varchar(64) UNIQUE'],
+                ['name' => 'coupon_name', 'expected_type' => 'varchar(160)'],
+                ['name' => 'category', 'expected_type' => "enum('Campaign','Individual','Referral')"],
+                ['name' => 'discount_type', 'expected_type' => "enum('Fixed Amount','Percentage')"],
+                ['name' => 'discount_value', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'status', 'expected_type' => "enum('Draft','Active','Expired','Disabled')"],
+            ],
+            'crm_coupon_assignments' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'coupon_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'enrolment_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'status', 'expected_type' => "enum('Assigned','Viewed','Accepted','Rejected','Redeemed','Expired','Revoked')"],
+                ['name' => 'student_consent_ip', 'expected_type' => 'varchar(45)'],
+                ['name' => 'student_user_agent', 'expected_type' => 'varchar(255)'],
+            ],
+            'crm_referral_attributions' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'referral_profile_id', 'expected_type' => 'int unsigned FK'],
+                ['name' => 'referral_code', 'expected_type' => 'varchar(48)'],
+                ['name' => 'status', 'expected_type' => "enum('Enquired','Converted','Enrolled','Confirmed','Cancelled')"],
+            ],
+            'crm_coupon_audit_logs' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'coupon_id', 'expected_type' => 'bigint unsigned'],
+                ['name' => 'invitation_id', 'expected_type' => 'bigint unsigned', 'sql_add' => 'ALTER TABLE `crm_coupon_audit_logs` ADD COLUMN `invitation_id` BIGINT UNSIGNED NULL AFTER `assignment_id`;'],
+                ['name' => 'action', 'expected_type' => 'varchar(80)'],
+            ],
+            'crm_coupon_invitations' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'token_hash', 'expected_type' => 'char(64) UNIQUE'],
+                ['name' => 'coupon_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'enquiry_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'mobile_number', 'expected_type' => 'varchar(20)'],
+                ['name' => 'status', 'expected_type' => 'enum(...)'],
+                ['name' => 'expires_at', 'expected_type' => 'datetime'],
+            ],
         ];
     }
 
@@ -354,6 +403,8 @@ final class SchemaInspector
             ['table' => 'crm_enrolments', 'name' => 'idx_crm_enrol_status', 'columns' => ['enrolment_status'], 'sql' => 'ALTER TABLE `crm_enrolments` ADD INDEX `idx_crm_enrol_status` (`enrolment_status`);'],
             ['table' => 'crm_payments', 'name' => 'idx_crm_pay_sf', 'columns' => ['student_fee_id'], 'sql' => 'ALTER TABLE `crm_payments` ADD INDEX `idx_crm_pay_sf` (`student_fee_id`);'],
             ['table' => 'crm_audit_logs', 'name' => 'idx_crm_audit_module_rec', 'columns' => ['module', 'record_id'], 'sql' => 'ALTER TABLE `crm_audit_logs` ADD INDEX `idx_crm_audit_module_rec` (`module`, `record_id`);'],
+            ['table' => 'crm_coupon_invitations', 'name' => 'idx_crm_ci_coupon_status', 'columns' => ['coupon_id', 'status'], 'sql' => 'ALTER TABLE `crm_coupon_invitations` ADD INDEX `idx_crm_ci_coupon_status` (`coupon_id`, `status`);'],
+            ['table' => 'crm_coupon_invitations', 'name' => 'idx_crm_ci_enquiry', 'columns' => ['enquiry_id'], 'sql' => 'ALTER TABLE `crm_coupon_invitations` ADD INDEX `idx_crm_ci_enquiry` (`enquiry_id`);'],
         ];
     }
 
@@ -1474,6 +1525,7 @@ final class SchemaInspector
             '2026_12_16_0010_branding_identity_config' => 'Seed centralized branding identity settings and branding.manage permission',
             '2026_12_16_0011_student_information_portal' => 'Add Student Information Collection Portal tables, settings, and verification permissions',
             '2026_12_16_0012_coupon_discount_referral' => 'Add Coupon, Discount, Scholarship Offer, Referral tracking tables, and RBAC permissions',
+            '2026_12_17_0013_coupon_invitations_and_otp' => 'Add crm_coupon_invitations table, mobile OTP tracking, and 7 coupon lifecycle communication templates',
         ];
 
         $pendingVersions = [];

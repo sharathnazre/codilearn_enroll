@@ -313,6 +313,7 @@ export interface EnquiryDetail extends EnquirySummary {
   referral_code?: string | null;
   referral_profile_id?: number | null;
   referral_attribution?: ReferralAttribution | null;
+  coupon_invitations?: CouponInvitation[];
 }
 
 export interface FollowUpItem {
@@ -1130,6 +1131,64 @@ export interface StudentPortalOffer {
   can_respond: boolean;
 }
 
+export type CouponInvitationStatus =
+  | 'Assigned'
+  | 'Link Generated'
+  | 'Link Sent'
+  | 'Viewed'
+  | 'Pending Application'
+  | 'Applied'
+  | 'Accepted'
+  | 'Rejected'
+  | 'Reserved'
+  | 'Redeemed'
+  | 'Expired'
+  | 'Revoked';
+
+export interface CouponInvitation {
+  id: number;
+  coupon_id: number;
+  enquiry_id?: number | null;
+  enrolment_id?: number | null;
+  assignment_id?: number | null;
+  course_id?: number | null;
+  course_name?: string | null;
+  enquiry_code?: string | null;
+  enquiry_status?: string | null;
+  student_name: string;
+  mobile_number: string;
+  email?: string | null;
+  coupon_code_snapshot: string;
+  coupon_name_snapshot: string;
+  category_snapshot: CouponCategory;
+  original_fee_snapshot: number | string;
+  discount_type_snapshot: CouponDiscountType;
+  discount_value_snapshot: number | string;
+  discount_amount_snapshot: number | string;
+  final_payable_snapshot: number | string;
+  terms_snapshot?: string | null;
+  require_otp: boolean;
+  otp_verified: boolean;
+  otp_verified_at?: string | null;
+  status: CouponInvitationStatus;
+  expires_at: string;
+  link_sent_at?: string | null;
+  viewed_at?: string | null;
+  applied_at?: string | null;
+  accepted_at?: string | null;
+  rejected_at?: string | null;
+  rejection_reason?: string | null;
+  reserved_until?: string | null;
+  redeemed_at?: string | null;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+  last_reminder_sent_at?: string | null;
+  application_url?: string;
+  whatsapp_message?: string;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
 export interface ReferralProfile {
   id: number;
   referral_code: string;
@@ -1139,6 +1198,7 @@ export interface ReferralProfile {
   owner_admin_name?: string | null;
   owner_email?: string | null;
   owner_phone?: string | null;
+  eligible_course_ids?: number[];
   status: ReferralStatus;
   valid_from?: string | null;
   valid_until?: string | null;

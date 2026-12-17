@@ -75,8 +75,8 @@ try {
                 "UPDATE crm_coupon_assignments
                  SET status = 'Accepted',
                      accepted_at = COALESCE(accepted_at, NOW()),
-                     student_response_ip = :ip,
-                     student_response_ua = :ua
+                     student_consent_ip = :ip,
+                     student_user_agent = :ua
                  WHERE id = :id"
             )->execute([
                 ':ip' => $ip,
@@ -143,8 +143,8 @@ try {
                  SET status = 'Rejected',
                      rejected_at = NOW(),
                      rejection_reason = :rsn,
-                     student_response_ip = :ip,
-                     student_response_ua = :ua,
+                     student_consent_ip = :ip,
+                     student_user_agent = :ua,
                      fee_adjustment_applied = :faa
                  WHERE id = :id"
             )->execute([

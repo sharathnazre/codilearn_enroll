@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Bell,
   Check,
   Copy,
   CopyPlus,
@@ -8,13 +9,20 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  History,
   Info,
+  KeyRound,
+  Mail,
+  MessageCircle,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Share2,
+  ShieldAlert,
   Sparkles,
   Ticket,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -25,6 +33,7 @@ import type {
   CouponAssignment,
   CouponCategory,
   CouponDiscountType,
+  CouponInvitation,
   CouponMasterStatus,
   CouponRecord,
   Course,
@@ -34,6 +43,7 @@ import type {
   ReferralStatus,
 } from '../../types/crm';
 import { formatDateOnly, formatDateTime } from '../../utils/validation';
+import { buildWhatsAppUrl } from '../../utils/crmHelpers';
 
 function getMasterStatusClass(status: string): string {
   switch (status) {
@@ -99,6 +109,7 @@ export const CouponsReferralsPage: React.FC = () => {
     hasPermission('coupons.assign');
   const canCreateCoupon = hasPermission('coupons.create') && !isReadOnly;
   const canManageCoupon = hasPermission('coupons.manage') && !isReadOnly;
+  const canAssignCoupon = hasPermission('coupons.assign') && !isReadOnly;
   const canViewReferrals =
     hasPermission('referrals.view') ||
     hasPermission('referrals.manage') ||
@@ -121,17 +132,67 @@ export const CouponsReferralsPage: React.FC = () => {
   const [couponKpis, setCouponKpis] = useState({
     total_coupons: 0,
     active_coupons: 0,
+    expired_coupons: 0,
+    assigned_count: 0,
+    pending_applications: 0,
+    applied_accepted_count: 0,
+    reserved_count: 0,
     redeemed_count: 0,
     pending_offers: 0,
+    unused_remaining: 0,
     total_discount_given: 0,
   });
   const [courses, setCourses] = useState<Course[]>([]);
   const [referralOptions, setReferralOptions] = useState<ReferralProfile[]>([]);
   const [recentAssignments, setRecentAssignments] = useState<CouponAssignment[]>([]);
+  const [recentInvitations, setRecentInvitations] = useState<CouponInvitation[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [couponSearch, setCouponSearch] = useState('');
+  const [couponStudentQuery, setCouponStudentQuery] = useState('');
   const [couponCategoryFilter, setCouponCategoryFilter] = useState('');
   const [couponStatusFilter, setCouponStatusFilter] = useState('');
+  const [couponCourseFilter, setCouponCourseFilter] = useState('');
+  const [couponReferralFilter, setCouponReferralFilter] = useState('');
+  const [couponDateFrom, setCouponDateFrom] = useState('');
+  const [couponDateTo, setCouponDateTo] = useState('');
+
+  // Assign-to-Enquiry modal state
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignEnqSearch, setAssignEnqSearch] = useState('');
+  const [assignEnqOptions, setAssignEnqOptions] = useState<any[]>([]);
+  const [loadingEnqOptions, setLoadingEnqOptions] = useState(false);
+  const [assignEnquiryId, setAssignEnquiryId] = useState('');
+  const [assignCouponId, setAssignCouponId] = useState('');
+  const [assignCourseId, setAssignCourseId] = useState('');
+  const [assignExpiryDays, setAssignExpiryDays] = useState('7');
+  const [assignRequireOtp, setAssignRequireOtp] = useState(true);
+  const [assignSendEmail, setAssignSendEmail] = useState(true);
+  const [assignOfferTerms, setAssignOfferTerms] = useState('');
+  const [assignSaving, setAssignSaving] = useState(false);
+
+  // Coupon Usage History modal
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyData, setHistoryData] = useState<{
+    coupon: CouponRecord | null;
+    assignments: CouponAssignment[];
+    invitations: CouponInvitation[];
+    audit_logs: any[];
+  } | null>(null);
+
+  // Confirmation modal (Disable Coupon, Disable Referral, Revoke Link, Regenerate Link)
+  const [confirmModal, setConfirmModal] = useState<{
+    type: 'toggle_coupon' | 'toggle_referral' | 'revoke_invitation' | 'regenerate_invitation';
+    id: number;
+    title: string;
+    message: string;
+    nextStatus?: string;
+    confirmLabel: string;
+    danger?: boolean;
+  } | null>(null);
+  const [confirmReason, setConfirmReason] = useState('');
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [invActionBusyId, setInvActionBusyId] = useState<number | null>(null);
 
   // Coupon Create / Edit Modal
   const [couponModalOpen, setCouponModalOpen] = useState(false);
@@ -180,6 +241,7 @@ export const CouponsReferralsPage: React.FC = () => {
   const [rOwnerAdminId, setROwnerAdminId] = useState('');
   const [rOwnerEmail, setROwnerEmail] = useState('');
   const [rOwnerPhone, setROwnerPhone] = useState('');
+  const [rEligibleCourseIds, setREligibleCourseIds] = useState<number[]>([]);
   const [rValidFrom, setRValidFrom] = useState('');
   const [rValidUntil, setRValidUntil] = useState('');
   const [rMaxReferrals, setRMaxReferrals] = useState('');
@@ -201,44 +263,69 @@ export const CouponsReferralsPage: React.FC = () => {
     try {
       const res = await api.listCoupons({
         search: couponSearch.trim() || undefined,
+        student_query: couponStudentQuery.trim() || undefined,
         category: couponCategoryFilter || undefined,
         status: couponStatusFilter || undefined,
+        course_id: couponCourseFilter || undefined,
+        referral_profile_id: couponReferralFilter || undefined,
+        date_from: couponDateFrom || undefined,
+        date_to: couponDateTo || undefined,
         include_audit: 1,
       });
       setMigrationRequired(Boolean(res.data.migration_required));
       setCoupons(res.data.coupons || []);
-      if (res.data.kpis) setCouponKpis(res.data.kpis);
+      if (res.data.kpis) {
+        setCouponKpis((prev) => ({ ...prev, ...res.data.kpis }));
+      }
       setCourses(res.data.courses || []);
       setReferralOptions(res.data.referral_profiles || []);
       setRecentAssignments(res.data.recent_assignments || []);
+      setRecentInvitations(res.data.recent_invitations || []);
       setAuditLogs(res.data.audit_logs || []);
     } catch (err) {
       toast('error', 'Failed to Load Coupons', err instanceof ApiError ? err.message : 'Unable to fetch coupons.');
     } finally {
       setLoadingCoupons(false);
     }
-  }, [canViewCoupons, couponSearch, couponCategoryFilter, couponStatusFilter, toast]);
+  }, [
+    canViewCoupons,
+    couponSearch,
+    couponStudentQuery,
+    couponCategoryFilter,
+    couponStatusFilter,
+    couponCourseFilter,
+    couponReferralFilter,
+    couponDateFrom,
+    couponDateTo,
+    toast,
+  ]);
 
   const loadReferrals = useCallback(async () => {
     if (!canViewReferrals) return;
     setLoadingReferrals(true);
     try {
-      const res = await api.listReferrals({
-        search: refSearch.trim() || undefined,
-        owner_type: refOwnerTypeFilter || undefined,
-        status: refStatusFilter || undefined,
-      });
+      const [res, crsRes] = await Promise.all([
+        api.listReferrals({
+          search: refSearch.trim() || undefined,
+          owner_type: refOwnerTypeFilter || undefined,
+          status: refStatusFilter || undefined,
+        }),
+        courses.length === 0 ? api.listCourses(true).catch(() => null) : Promise.resolve(null),
+      ]);
       setMigrationRequired(Boolean(res.data.migration_required));
       setReferralProfiles(res.data.profiles || []);
       setAttributions(res.data.attributions || []);
       if (res.data.summary) setReferralSummary(res.data.summary);
       setStaffUsers(res.data.staff_users || []);
+      if (crsRes?.data?.courses) {
+        setCourses(crsRes.data.courses);
+      }
     } catch (err) {
       toast('error', 'Failed to Load Referrals', err instanceof ApiError ? err.message : 'Unable to fetch referral profiles.');
     } finally {
       setLoadingReferrals(false);
     }
-  }, [canViewReferrals, refSearch, refOwnerTypeFilter, refStatusFilter, toast]);
+  }, [canViewReferrals, refSearch, refOwnerTypeFilter, refStatusFilter, courses.length, toast]);
 
   const loadReports = useCallback(async () => {
     if (!canViewReports) return;
@@ -389,6 +476,137 @@ export const CouponsReferralsPage: React.FC = () => {
     }
   };
 
+  const openHistoryModal = async (coupon: CouponRecord) => {
+    setHistoryModalOpen(true);
+    setHistoryLoading(true);
+    setHistoryData({ coupon, assignments: [], invitations: [], audit_logs: [] });
+    try {
+      const res = await api.listCouponInvitations({ coupon_id: coupon.id, include_history: 1 });
+      if (res.data?.history) {
+        setHistoryData({
+          coupon: res.data.history.coupon || coupon,
+          assignments: res.data.history.assignments || [],
+          invitations: res.data.history.invitations || [],
+          audit_logs: res.data.history.audit_logs || [],
+        });
+      }
+    } catch (err) {
+      toast('error', 'History Failed', err instanceof ApiError ? err.message : 'Could not load coupon usage history.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const loadAssignEnquiries = async (queryText = '') => {
+    setLoadingEnqOptions(true);
+    try {
+      const res = await api.listEnquiries({ per_page: 40, search: queryText.trim() || undefined });
+      setAssignEnqOptions(res.data?.items || []);
+    } catch (err) {
+      toast('error', 'Enquiries Failed', err instanceof ApiError ? err.message : 'Unable to search enquiries.');
+    } finally {
+      setLoadingEnqOptions(false);
+    }
+  };
+
+  const openAssignEnquiryModal = (presetCoupon?: CouponRecord) => {
+    setAssignCouponId(presetCoupon ? String(presetCoupon.id) : '');
+    setAssignEnquiryId('');
+    setAssignCourseId('');
+    setAssignExpiryDays('7');
+    setAssignRequireOtp(true);
+    setAssignSendEmail(true);
+    setAssignOfferTerms('');
+    setAssignEnqSearch('');
+    setAssignModalOpen(true);
+    loadAssignEnquiries('');
+  };
+
+  const handleAssignToEnquirySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignEnquiryId || !assignCouponId) {
+      toast('warning', 'Missing Selection', 'Please choose both an active coupon and a student enquiry.');
+      return;
+    }
+    setAssignSaving(true);
+    try {
+      const matchedEnq = assignEnqOptions.find((eq) => String(eq.id) === assignEnquiryId);
+      const res = await api.manageCouponInvitation({
+        action: 'assign_enquiry',
+        enquiry_id: Number(assignEnquiryId),
+        coupon_id: Number(assignCouponId),
+        course_id: assignCourseId ? Number(assignCourseId) : null,
+        expiry_days: Number(assignExpiryDays) || 7,
+        require_otp: assignRequireOtp,
+        offer_terms: assignOfferTerms.trim(),
+        send_offer_email: assignSendEmail && Boolean(matchedEnq?.email),
+      });
+      toast('success', 'Offer Link Created', res.message || 'Assigned coupon and generated application link.');
+      setAssignModalOpen(false);
+      loadCoupons();
+    } catch (err) {
+      toast('error', 'Assignment Failed', err instanceof ApiError ? err.message : 'Could not assign coupon to enquiry.');
+    } finally {
+      setAssignSaving(false);
+    }
+  };
+
+  const handleInvitationEmailAction = async (invId: number, action: 'send_email' | 'send_expiry_reminder') => {
+    setInvActionBusyId(invId);
+    try {
+      const res = await api.manageCouponInvitation({ action, invitation_id: invId });
+      toast('success', action === 'send_expiry_reminder' ? 'Reminder Sent' : 'Email Sent', res.message || 'Dispatched via SMTP.');
+      loadCoupons();
+    } catch (err) {
+      toast('error', 'Email Failed', err instanceof ApiError ? err.message : 'Could not send email notification.');
+    } finally {
+      setInvActionBusyId(null);
+    }
+  };
+
+  const handleLogInvitationWhatsapp = async (invId: number) => {
+    try {
+      await api.manageCouponInvitation({ action: 'log_whatsapp', invitation_id: invId });
+      loadCoupons();
+    } catch {
+      // Non-blocking audit log
+    }
+  };
+
+  const handleExecuteConfirmedAction = async () => {
+    if (!confirmModal) return;
+    setConfirmBusy(true);
+    try {
+      if (confirmModal.type === 'toggle_coupon') {
+        await handleToggleCouponStatus(confirmModal.id, (confirmModal.nextStatus || 'Disabled') as CouponMasterStatus);
+      } else if (confirmModal.type === 'toggle_referral') {
+        await handleToggleReferralStatus(confirmModal.id, (confirmModal.nextStatus || 'Disabled') as ReferralStatus);
+      } else if (confirmModal.type === 'revoke_invitation') {
+        const res = await api.manageCouponInvitation({
+          action: 'revoke_link',
+          invitation_id: confirmModal.id,
+          reason: confirmReason.trim() || 'Revoked by administrator',
+        });
+        toast('success', 'Link Revoked', res.message || 'Application link revoked.');
+        loadCoupons();
+      } else if (confirmModal.type === 'regenerate_invitation') {
+        const res = await api.manageCouponInvitation({
+          action: 'regenerate_link',
+          invitation_id: confirmModal.id,
+          expiry_days: 7,
+        });
+        toast('success', 'Link Regenerated', res.message || 'New secure link generated.');
+        loadCoupons();
+      }
+      setConfirmModal(null);
+      setConfirmReason('');
+    } catch (err) {
+      toast('error', 'Action Failed', err instanceof ApiError ? err.message : 'Could not complete requested action.');
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
   const openReferralModal = (prof?: ReferralProfile) => {
     if (prof) {
       setEditingRefId(prof.id);
@@ -398,6 +616,7 @@ export const CouponsReferralsPage: React.FC = () => {
       setROwnerAdminId(prof.owner_admin_id ? String(prof.owner_admin_id) : '');
       setROwnerEmail(prof.owner_email || '');
       setROwnerPhone(prof.owner_phone || '');
+      setREligibleCourseIds(Array.isArray(prof.eligible_course_ids) ? prof.eligible_course_ids : []);
       setRValidFrom(prof.valid_from || '');
       setRValidUntil(prof.valid_until || '');
       setRMaxReferrals(prof.max_referrals != null ? String(prof.max_referrals) : '');
@@ -411,6 +630,7 @@ export const CouponsReferralsPage: React.FC = () => {
       setROwnerAdminId('');
       setROwnerEmail('');
       setROwnerPhone('');
+      setREligibleCourseIds([]);
       setRValidFrom('');
       setRValidUntil('');
       setRMaxReferrals('');
@@ -442,6 +662,7 @@ export const CouponsReferralsPage: React.FC = () => {
         owner_admin_id: rOwnerAdminId ? Number(rOwnerAdminId) : null,
         owner_email: rOwnerEmail.trim(),
         owner_phone: rOwnerPhone.trim(),
+        eligible_course_ids: rEligibleCourseIds,
         valid_from: rValidFrom || null,
         valid_until: rValidUntil || null,
         max_referrals: rMaxReferrals.trim() ? Number(rMaxReferrals) : null,
@@ -492,6 +713,15 @@ export const CouponsReferralsPage: React.FC = () => {
             <RefreshCw className={`h-3.5 w-3.5 ${(loadingCoupons || loadingReferrals || loadingReports) ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+          {activeTab === 'coupons' && canAssignCoupon && !migrationRequired && (
+            <button
+              type="button"
+              onClick={() => openAssignEnquiryModal()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <UserPlus className="h-3.5 w-3.5" /> Assign to Enquiry
+            </button>
+          )}
           {activeTab === 'coupons' && canCreateCoupon && !migrationRequired && (
             <button
               type="button"
@@ -584,63 +814,153 @@ export const CouponsReferralsPage: React.FC = () => {
       {/* TAB 1: COUPONS & SCHOLARSHIP OFFERS */}
       {activeTab === 'coupons' && canViewCoupons && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Total Coupons</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">{couponKpis.total_coupons}</div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Total Coupons</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{couponKpis.total_coupons}</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Active Offers</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-emerald-600">{couponKpis.active_coupons}</div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Active Offers</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{couponKpis.active_coupons}</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Pending Student Offers</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-amber-600">{couponKpis.pending_offers}</div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Expired Coupons</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-500">{couponKpis.expired_coupons ?? 0}</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Confirmed Redemptions</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-sky-600">{couponKpis.redeemed_count}</div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Total Assigned</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{couponKpis.assigned_count ?? 0}</div>
             </div>
-            <div className="col-span-2 sm:col-span-1 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Discount Redeemed</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-[var(--crm-primary)]">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Pending Applications</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-amber-600">{couponKpis.pending_applications ?? couponKpis.pending_offers}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Applied / Accepted</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-indigo-600">{couponKpis.applied_accepted_count ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Reserved Holds</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-sky-600">{couponKpis.reserved_count ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Confirmed Redemptions</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{couponKpis.redeemed_count}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Unused Remaining</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-700 dark:text-slate-200">{couponKpis.unused_remaining ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Discount Redeemed</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-[var(--crm-primary)]">
                 ₹{Number(couponKpis.total_discount_given || 0).toLocaleString('en-IN')}
               </div>
             </div>
           </div>
 
           {/* Filter Strip */}
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  value={couponSearch}
+                  onChange={(e) => setCouponSearch(e.target.value)}
+                  placeholder="Search coupon code, title, or target..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
               <input
-                value={couponSearch}
-                onChange={(e) => setCouponSearch(e.target.value)}
-                placeholder="Search coupon code, title, or target mobile/email..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                value={couponStudentQuery}
+                onChange={(e) => setCouponStudentQuery(e.target.value)}
+                placeholder="Filter by student name / mobile..."
+                className="min-w-[180px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
               />
+              <select
+                value={couponCategoryFilter}
+                onChange={(e) => setCouponCategoryFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Categories</option>
+                <option value="Campaign">Campaign</option>
+                <option value="Individual">Individual</option>
+                <option value="Referral">Referral</option>
+              </select>
+              <select
+                value={couponStatusFilter}
+                onChange={(e) => setCouponStatusFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Statuses</option>
+                <option value="Active">Active</option>
+                <option value="Draft">Draft</option>
+                <option value="Expired">Expired</option>
+                <option value="Disabled">Disabled</option>
+              </select>
             </div>
-            <select
-              value={couponCategoryFilter}
-              onChange={(e) => setCouponCategoryFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">All Categories</option>
-              <option value="Campaign">Campaign</option>
-              <option value="Individual">Individual</option>
-              <option value="Referral">Referral</option>
-            </select>
-            <select
-              value={couponStatusFilter}
-              onChange={(e) => setCouponStatusFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">All Statuses</option>
-              <option value="Active">Active</option>
-              <option value="Draft">Draft</option>
-              <option value="Expired">Expired</option>
-              <option value="Disabled">Disabled</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <select
+                value={couponCourseFilter}
+                onChange={(e) => setCouponCourseFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Courses</option>
+                {courses.map((crs) => (
+                  <option key={crs.id} value={crs.id}>
+                    {crs.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={couponReferralFilter}
+                onChange={(e) => setCouponReferralFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Referral Owners</option>
+                {referralOptions.map((rp) => (
+                  <option key={rp.id} value={rp.id}>
+                    {rp.referral_code} · {rp.owner_name}
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={couponDateFrom}
+                  onChange={(e) => setCouponDateFrom(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={couponDateTo}
+                  onChange={(e) => setCouponDateTo(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              {(couponSearch || couponStudentQuery || couponCategoryFilter || couponStatusFilter || couponCourseFilter || couponReferralFilter || couponDateFrom || couponDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCouponSearch('');
+                    setCouponStudentQuery('');
+                    setCouponCategoryFilter('');
+                    setCouponStatusFilter('');
+                    setCouponCourseFilter('');
+                    setCouponReferralFilter('');
+                    setCouponDateFrom('');
+                    setCouponDateTo('');
+                  }}
+                  className="ml-auto text-xs font-medium text-[var(--crm-primary)] hover:underline"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Coupons Table */}
@@ -738,6 +1058,24 @@ export const CouponsReferralsPage: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openHistoryModal(c)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] font-medium hover:bg-slate-50 dark:border-slate-700"
+                            title="View usage history & audit logs"
+                          >
+                            <History className="h-3 w-3" /> History
+                          </button>
+                          {canAssignCoupon && c.status === 'Active' && (
+                            <button
+                              type="button"
+                              onClick={() => openAssignEnquiryModal(c)}
+                              className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300"
+                              title="Assign this coupon to an enquiry"
+                            >
+                              <UserPlus className="h-3 w-3" /> Assign
+                            </button>
+                          )}
                           {canManageCoupon && (
                             <button
                               type="button"
@@ -761,12 +1099,22 @@ export const CouponsReferralsPage: React.FC = () => {
                           {canManageCoupon && (
                             <button
                               type="button"
-                              onClick={() =>
-                                handleToggleCouponStatus(
-                                  c.id,
-                                  c.status === 'Active' ? 'Disabled' : 'Active'
-                                )
-                              }
+                              onClick={() => {
+                                const nextSt = c.status === 'Active' ? 'Disabled' : 'Active';
+                                if (nextSt === 'Disabled') {
+                                  setConfirmModal({
+                                    type: 'toggle_coupon',
+                                    id: c.id,
+                                    nextStatus: 'Disabled',
+                                    title: `Disable Coupon ${c.coupon_code}?`,
+                                    message: `Disabling "${c.coupon_name}" stops new assignments and pending application redemption while preserving historical snapshots.`,
+                                    confirmLabel: 'Confirm Disable',
+                                    danger: true,
+                                  });
+                                } else {
+                                  handleToggleCouponStatus(c.id, 'Active');
+                                }
+                              }}
                               className={`rounded border px-2 py-1 text-[11px] font-semibold ${
                                 c.status === 'Active'
                                   ? 'border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300'
@@ -783,6 +1131,196 @@ export const CouponsReferralsPage: React.FC = () => {
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Enquiry Offer Invitations & Secure Application Links */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Enquiry Offer Invitations &amp; Secure Application Links
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Track OTP-gated <code className="font-mono-tabular">/admission-application?token=...</code> links issued to prospective applicants.
+                </p>
+              </div>
+              {canAssignCoupon && (
+                <button
+                  type="button"
+                  onClick={() => openAssignEnquiryModal()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
+                >
+                  <UserPlus className="h-3.5 w-3.5" /> Issue New Link
+                </button>
+              )}
+            </div>
+            {recentInvitations.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">
+                No enquiry coupon application links have been generated yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                      <th className="py-2 font-medium">Student / Enquiry</th>
+                      <th className="py-2 font-medium">Coupon &amp; Course</th>
+                      <th className="py-2 text-right font-medium">Offer Snapshot</th>
+                      <th className="py-2 font-medium">Verification &amp; Lifecycle</th>
+                      <th className="py-2 font-medium">Expires</th>
+                      <th className="py-2 text-right font-medium">Link Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {recentInvitations.slice(0, 30).map((inv) => {
+                      const isTerminal = inv.status === 'Redeemed' || inv.status === 'Revoked' || inv.status === 'Expired';
+                      const canShare = !isTerminal && Boolean(inv.application_url);
+                      return (
+                        <tr key={inv.id}>
+                          <td className="py-2.5 pr-3">
+                            {inv.enquiry_id ? (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/enquiries/${inv.enquiry_id}`)}
+                                className="font-semibold text-[var(--crm-primary)] hover:underline text-left"
+                              >
+                                {inv.student_name} {inv.enquiry_code ? `(${inv.enquiry_code})` : ''}
+                              </button>
+                            ) : (
+                              <span className="font-semibold">{inv.student_name}</span>
+                            )}
+                            <div className="text-[11px] text-slate-500 font-mono-tabular">
+                              {inv.mobile_number} {inv.email ? `· ${inv.email}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-mono-tabular font-bold">{inv.coupon_code_snapshot}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {inv.course_name || 'Applicant selects course'}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono-tabular">
+                            <div className="text-emerald-700 font-semibold">
+                              -₹{Number(inv.discount_amount_snapshot || 0).toLocaleString('en-IN')}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Final ₹{Number(inv.final_payable_snapshot || 0).toLocaleString('en-IN')}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(inv.status)}`}>
+                                {inv.status}
+                              </span>
+                              {inv.require_otp && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] ${
+                                    inv.otp_verified
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  <KeyRound className="h-2.5 w-2.5" />
+                                  {inv.otp_verified ? 'Verified' : 'OTP'}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 text-slate-500 whitespace-nowrap font-mono-tabular">
+                            {formatDateOnly(inv.expires_at)}
+                          </td>
+                          <td className="py-2.5 text-right whitespace-nowrap space-x-1">
+                            {canShare && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(inv.application_url!, 'Application Link')}
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 dark:border-slate-700"
+                                title="Copy secure application URL"
+                              >
+                                {copiedCode === inv.application_url ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                Copy
+                              </button>
+                            )}
+                            {canShare && canAssignCoupon && inv.email && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={invActionBusyId === inv.id}
+                                  onClick={() => handleInvitationEmailAction(inv.id, 'send_email')}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700"
+                                  title="Send application link email"
+                                >
+                                  <Mail className="h-3 w-3 text-blue-600" /> Email
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={invActionBusyId === inv.id}
+                                  onClick={() => handleInvitationEmailAction(inv.id, 'send_expiry_reminder')}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700"
+                                  title="Send expiry reminder email"
+                                >
+                                  <Bell className="h-3 w-3 text-amber-600" />
+                                </button>
+                              </>
+                            )}
+                            {canShare && canAssignCoupon && (
+                              <a
+                                href={buildWhatsAppUrl(inv.mobile_number, inv.whatsapp_message || inv.application_url || '')}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => handleLogInvitationWhatsapp(inv.id)}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                title="Share via WhatsApp"
+                              >
+                                <MessageCircle className="h-3 w-3" />
+                              </a>
+                            )}
+                            {canAssignCoupon && inv.status !== 'Redeemed' && inv.status !== 'Revoked' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmModal({
+                                    type: 'regenerate_invitation',
+                                    id: inv.id,
+                                    title: `Regenerate Link for ${inv.student_name}?`,
+                                    message: `This will invalidate the old link for ${inv.coupon_code_snapshot} and issue a fresh 7-day token requiring re-verification.`,
+                                    confirmLabel: 'Regenerate Link',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 dark:border-slate-700"
+                                title="Regenerate link"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                              </button>
+                            )}
+                            {(canAssignCoupon || canManageCoupon) && inv.status !== 'Redeemed' && inv.status !== 'Revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmReason('');
+                                  setConfirmModal({
+                                    type: 'revoke_invitation',
+                                    id: inv.id,
+                                    title: `Revoke Link (${inv.coupon_code_snapshot})?`,
+                                    message: `Revoking blocks ${inv.student_name} from using this application link and releases any reserved coupon quota.`,
+                                    confirmLabel: 'Confirm Revoke',
+                                    danger: true,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[10px] font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300"
+                                title="Revoke application link"
+                              >
+                                <ShieldAlert className="h-3 w-3" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Recent Student Offer Assignments */}
@@ -985,7 +1523,22 @@ export const CouponsReferralsPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleToggleReferralStatus(p.id, p.status === 'Active' ? 'Disabled' : 'Active')}
+                              onClick={() => {
+                                const nextSt = p.status === 'Active' ? 'Disabled' : 'Active';
+                                if (nextSt === 'Disabled') {
+                                  setConfirmModal({
+                                    type: 'toggle_referral',
+                                    id: p.id,
+                                    nextStatus: 'Disabled',
+                                    title: `Disable Referral Code ${p.referral_code}?`,
+                                    message: `Disabling referral attribution for "${p.owner_name}" stops new attribution logging on /admission-offer/${p.referral_code}.`,
+                                    confirmLabel: 'Confirm Disable',
+                                    danger: true,
+                                  });
+                                } else {
+                                  handleToggleReferralStatus(p.id, 'Active');
+                                }
+                              }}
                               className={`rounded border px-2 py-1 text-[11px] font-semibold ${
                                 p.status === 'Active'
                                   ? 'border-red-200 text-red-700 hover:bg-red-50'
@@ -1729,6 +2282,32 @@ export const CouponsReferralsPage: React.FC = () => {
                   />
                 </div>
                 <div className="sm:col-span-2">
+                  <label className="block font-medium mb-1.5">
+                    Eligible Courses (Optional — Leave unchecked for All Courses)
+                  </label>
+                  <div className="max-h-28 overflow-y-auto grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
+                    {courses.map((crs) => {
+                      const checked = rEligibleCourseIds.includes(Number(crs.id));
+                      return (
+                        <label key={crs.id} className="flex items-center gap-2 cursor-pointer truncate">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setREligibleCourseIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, Number(crs.id)]
+                                  : prev.filter((id) => id !== Number(crs.id))
+                              )
+                            }
+                          />
+                          <span className="truncate">{crs.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
                   <label className="block font-medium mb-1">Internal Notes</label>
                   <textarea
                     rows={2}
@@ -1756,6 +2335,295 @@ export const CouponsReferralsPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ASSIGN COUPON TO ENQUIRY MODAL */}
+      {assignModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 sm:py-8">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Assign Coupon &amp; Issue Application Link
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAssignModalOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleAssignToEnquirySubmit} className="mt-4 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-medium mb-1">Active Coupon / Scholarship *</label>
+                <select
+                  required
+                  value={assignCouponId}
+                  onChange={(e) => setAssignCouponId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">-- Select active coupon --</option>
+                  {coupons
+                    .filter((c) => c.status === 'Active')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.coupon_code} — {c.coupon_name} ({c.discount_type === 'Percentage' ? `${c.discount_value}%` : `₹${c.discount_value}`})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Find Student Enquiry *</label>
+                <div className="flex gap-1.5 mb-1.5">
+                  <input
+                    value={assignEnqSearch}
+                    onChange={(e) => setAssignEnqSearch(e.target.value)}
+                    placeholder="Search student name, mobile, or code..."
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => loadAssignEnquiries(assignEnqSearch)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium hover:bg-slate-50 dark:border-slate-700"
+                  >
+                    {loadingEnqOptions ? '...' : 'Search'}
+                  </button>
+                </div>
+                <select
+                  required
+                  value={assignEnquiryId}
+                  onChange={(e) => setAssignEnquiryId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">{loadingEnqOptions ? 'Loading enquiries...' : '-- Select student enquiry --'}</option>
+                  {assignEnqOptions.map((eq) => (
+                    <option key={eq.id} value={eq.id}>
+                      {eq.enquiry_code} · {eq.full_name} (+91 {eq.mobile_number}) — {eq.status_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Target Course</label>
+                  <select
+                    value={assignCourseId}
+                    onChange={(e) => setAssignCourseId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="">Auto / Student Selects</option>
+                    {courses.map((crs) => (
+                      <option key={crs.id} value={crs.id}>
+                        {crs.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Link Validity (Days)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="90"
+                    value={assignExpiryDays}
+                    onChange={(e) => setAssignExpiryDays(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Custom Terms (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={assignOfferTerms}
+                  onChange={(e) => setAssignOfferTerms(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                <label className="flex items-center gap-2 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={assignRequireOtp}
+                    onChange={(e) => setAssignRequireOtp(e.target.checked)}
+                  />
+                  Require 6-digit Mobile OTP verification before coupon unlock
+                </label>
+                <label className="flex items-center gap-2 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={assignSendEmail}
+                    onChange={(e) => setAssignSendEmail(e.target.checked)}
+                  />
+                  Email link immediately if student email is on record
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setAssignModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 font-medium dark:border-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={assignSaving}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 font-semibold text-white disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {assignSaving ? 'Assigning...' : 'Generate Offer Link'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* COUPON USAGE HISTORY MODAL */}
+      {historyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 sm:py-8">
+          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Coupon Usage History — {historyData?.coupon?.coupon_code}
+                </h2>
+                <p className="text-xs text-slate-500">{historyData?.coupon?.coupon_name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {historyLoading ? (
+              <p className="py-10 text-center text-xs text-slate-400">Loading usage history &amp; audit trail...</p>
+            ) : (
+              <div className="mt-4 space-y-5 text-xs max-h-[70vh] overflow-y-auto pr-1">
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white mb-2">
+                    Enrolment Assignments ({historyData?.assignments.length || 0})
+                  </h3>
+                  {(historyData?.assignments || []).length === 0 ? (
+                    <p className="text-slate-400">No enrolment-level coupon assignments yet.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                      {(historyData?.assignments || []).map((a) => (
+                        <div key={a.id} className="flex items-center justify-between p-2.5">
+                          <div>
+                            <div className="font-semibold">{a.student_name} ({a.admission_number})</div>
+                            <div className="text-[11px] text-slate-500">{a.course_name} · {formatDateTime(a.assigned_at)}</div>
+                          </div>
+                          <div className="text-right">
+                            <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(a.status)}`}>
+                              {a.status}
+                            </span>
+                            <div className="mt-0.5 font-mono-tabular text-emerald-600 font-semibold">
+                              -₹{Number(a.discount_amount || 0).toLocaleString('en-IN')}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white mb-2">
+                    Enquiry Invitations &amp; Application Links ({historyData?.invitations.length || 0})
+                  </h3>
+                  {(historyData?.invitations || []).length === 0 ? (
+                    <p className="text-slate-400">No enquiry application links issued for this coupon yet.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                      {(historyData?.invitations || []).map((inv) => (
+                        <div key={inv.id} className="flex items-center justify-between p-2.5">
+                          <div>
+                            <div className="font-semibold">{inv.student_name} ({inv.enquiry_code || 'Enquiry'})</div>
+                            <div className="text-[11px] text-slate-500">
+                              {inv.course_name || 'Course pending'} · Expires {formatDateOnly(inv.expires_at)}
+                            </div>
+                          </div>
+                          <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(inv.status)}`}>
+                            {inv.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white mb-2">
+                    Audit Trail ({historyData?.audit_logs.length || 0})
+                  </h3>
+                  {(historyData?.audit_logs || []).length === 0 ? (
+                    <p className="text-slate-400">No audit entries logged yet.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                      {(historyData?.audit_logs || []).map((lg) => (
+                        <div key={lg.id} className="p-2.5 flex items-center justify-between gap-2">
+                          <div>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold dark:bg-slate-800">
+                              {lg.action}
+                            </span>{' '}
+                            <span>{lg.summary}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                            {lg.actor_admin_name || lg.actor_type} · {formatDateTime(lg.created_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMATION MODAL */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">{confirmModal.title}</h2>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">{confirmModal.message}</p>
+            {confirmModal.type === 'revoke_invitation' && (
+              <div className="mt-3">
+                <label className="block text-xs font-medium mb-1">Revocation Reason (Optional)</label>
+                <input
+                  value={confirmReason}
+                  onChange={(e) => setConfirmReason(e.target.value)}
+                  placeholder="Reason for revoking link..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={handleExecuteConfirmedAction}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                  confirmModal.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-[var(--crm-btn-bg)] hover:bg-[var(--crm-primary-hover)]'
+                }`}
+              >
+                {confirmBusy ? 'Processing...' : confirmModal.confirmLabel}
+              </button>
+            </div>
           </div>
         </div>
       )}

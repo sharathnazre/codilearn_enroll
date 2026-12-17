@@ -70,6 +70,12 @@ final class Migrations
         'crm_student_emergency_contacts',
         'crm_student_documents',
         'crm_student_info_audit_logs',
+        'crm_referral_profiles',
+        'crm_coupons',
+        'crm_coupon_assignments',
+        'crm_referral_attributions',
+        'crm_coupon_audit_logs',
+        'crm_coupon_invitations',
     ];
 
     public static function getExistingTables(PDO $pdo): array
@@ -983,6 +989,48 @@ final class Migrations
                 }
                 if (!$hasCol('crm_enrolments', 'referral_profile_id')) {
                     $db->exec("ALTER TABLE `crm_enrolments` ADD COLUMN `referral_profile_id` INT UNSIGNED NULL AFTER `referral_code`");
+                }
+            }
+        );
+
+        // Step 13: Enquiry Coupon Invitations, Secure Application Links & OTP Verification (v2026_12_17_0013)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_17_0013_coupon_invitations_and_otp',
+            'Add crm_coupon_invitations table, mobile OTP tracking, and 7 coupon lifecycle communication templates',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_17_coupon_invitations_and_otp.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_17_coupon_invitations_and_otp.sql is missing.');
+                }
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        if ($stmtSql !== '') {
+                            $db->exec($stmtSql);
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    $db->exec(trim($buffer));
+                }
+
+                $colChk = $db->prepare(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+                );
+                $colChk->execute([':t' => 'crm_coupon_audit_logs', ':c' => 'invitation_id']);
+                if ((int)$colChk->fetchColumn() === 0) {
+                    $db->exec("ALTER TABLE `crm_coupon_audit_logs` ADD COLUMN `invitation_id` BIGINT UNSIGNED NULL AFTER `assignment_id`");
                 }
             }
         );

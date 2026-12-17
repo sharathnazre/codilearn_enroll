@@ -45,7 +45,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $params[':otype'] = $ownerType;
     }
     if ($search !== '') {
-        $where[] = '(rp.referral_code LIKE :s1 OR rp.owner_name LIKE :s2 OR COALESCE(rp.owner_email, "") LIKE :s3)';
+        $where[] = '(rp.referral_code LIKE :s1 OR rp.owner_name LIKE :s2 OR COALESCE(rp.email, "") LIKE :s3)';
         $like = '%' . $search . '%';
         $params[':s1'] = $like;
         $params[':s2'] = $like;
@@ -54,6 +54,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
 
     $pStmt = $pdo->prepare(
         "SELECT rp.*,
+                rp.email AS owner_email,
+                rp.phone AS owner_phone,
                 adm.full_name AS owner_admin_name,
                 (SELECT COUNT(*) FROM crm_referral_attributions ra WHERE ra.referral_profile_id = rp.id) AS total_enquiries_count,
                 (SELECT COUNT(*) FROM crm_referral_attributions ra2 WHERE ra2.referral_profile_id = rp.id AND ra2.enrolment_id IS NOT NULL) AS converted_enrolments_count,
@@ -68,6 +70,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     $profiles = [];
     foreach ($pStmt->fetchAll() as $row) {
         $row['referral_url'] = Security::appUrl('admission-offer/' . $row['referral_code']);
+        $row['eligible_course_ids'] = CouponHelper::decodeIdList($row['eligible_course_ids_json'] ?? null);
         $row['total_enquiries_count'] = (int)($row['total_enquiries_count'] ?? 0);
         $row['converted_enrolments_count'] = (int)($row['converted_enrolments_count'] ?? 0);
         $row['confirmed_count'] = (int)($row['confirmed_count'] ?? 0);
@@ -207,10 +210,13 @@ $ownerAdminId = array_key_exists('owner_admin_id', $body)
     : ($existing && $existing['owner_admin_id'] !== null ? (int)$existing['owner_admin_id'] : null);
 $ownerEmail = array_key_exists('owner_email', $body)
     ? Validator::cleanString((string)$body['owner_email'], 160)
-    : (string)($existing['owner_email'] ?? '');
+    : (string)($existing['email'] ?? '');
 $ownerPhone = array_key_exists('owner_phone', $body)
     ? Validator::cleanString((string)$body['owner_phone'], 24)
-    : (string)($existing['owner_phone'] ?? '');
+    : (string)($existing['phone'] ?? '');
+$eligibleCoursesJson = array_key_exists('eligible_course_ids', $body)
+    ? CouponHelper::encodeIdList($body['eligible_course_ids'])
+    : ($existing['eligible_course_ids_json'] ?? null);
 $refCodeRaw = (string)($body['referral_code'] ?? ($existing['referral_code'] ?? ''));
 $refCode = $refCodeRaw !== ''
     ? CouponHelper::normalizeCode($refCodeRaw)
@@ -256,10 +262,10 @@ if ((int)$dupStmt->fetchColumn() > 0) {
 if ($action === 'create') {
     $ins = $pdo->prepare(
         "INSERT INTO crm_referral_profiles (
-            referral_code, owner_name, owner_type, owner_admin_id, owner_email, owner_phone,
+            referral_code, owner_name, owner_type, owner_admin_id, email, phone, eligible_course_ids_json,
             status, valid_from, valid_until, max_referrals, notes, created_by_admin_id
          ) VALUES (
-            :rc, :oname, :otype, :oaid, :oem, :oph,
+            :rc, :oname, :otype, :oaid, :oem, :oph, :ecourses,
             :st, :vf, :vu, :mref, :notes, :by_id
          )"
     );
@@ -270,6 +276,7 @@ if ($action === 'create') {
         ':oaid' => $ownerAdminId,
         ':oem' => $ownerEmail !== '' ? strtolower($ownerEmail) : null,
         ':oph' => $ownerPhone !== '' ? $ownerPhone : null,
+        ':ecourses' => $eligibleCoursesJson,
         ':st' => $status,
         ':vf' => $validFrom,
         ':vu' => $validUntil,
@@ -292,8 +299,9 @@ $pdo->prepare(
          owner_name = :oname,
          owner_type = :otype,
          owner_admin_id = :oaid,
-         owner_email = :oem,
-         owner_phone = :oph,
+         email = :oem,
+         phone = :oph,
+         eligible_course_ids_json = :ecourses,
          status = :st,
          valid_from = :vf,
          valid_until = :vu,
@@ -307,6 +315,7 @@ $pdo->prepare(
     ':oaid' => $ownerAdminId,
     ':oem' => $ownerEmail !== '' ? strtolower($ownerEmail) : null,
     ':oph' => $ownerPhone !== '' ? $ownerPhone : null,
+    ':ecourses' => $eligibleCoursesJson,
     ':st' => $status,
     ':vf' => $validFrom,
     ':vu' => $validUntil,
