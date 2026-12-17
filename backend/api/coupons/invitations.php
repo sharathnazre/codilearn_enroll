@@ -142,12 +142,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
                 eq.status_name AS enquiry_status,
                 crs.name AS course_name,
                 adm.full_name AS created_by_name,
-                rv.full_name AS revoked_by_name
+                rv.full_name AS revoked_by_name,
+                COALESCE(rp.id, rp_enq.id) AS referral_profile_id,
+                COALESCE(rp.referral_code, ra_enq.referral_code) AS referral_code,
+                COALESCE(rp.owner_name, rp_enq.owner_name) AS referral_owner_name,
+                COALESCE(rp.owner_type, rp_enq.owner_type) AS referral_owner_type
          FROM crm_coupon_invitations ci
          LEFT JOIN crm_enquiries eq ON eq.id = ci.enquiry_id
          LEFT JOIN crm_courses crs ON crs.id = ci.course_id
          LEFT JOIN crm_admins adm ON adm.id = ci.created_by_admin_id
          LEFT JOIN crm_admins rv ON rv.id = ci.revoked_by_admin_id
+         LEFT JOIN crm_coupons c ON c.id = ci.coupon_id
+         LEFT JOIN crm_referral_profiles rp ON rp.id = c.referral_profile_id
+         LEFT JOIN crm_referral_attributions ra_enq ON ra_enq.enquiry_id = ci.enquiry_id
+         LEFT JOIN crm_referral_profiles rp_enq ON rp_enq.id = ra_enq.referral_profile_id
          WHERE " . implode(' AND ', $where) . "
          ORDER BY ci.created_at DESC, ci.id DESC
          LIMIT 200"
@@ -478,10 +486,18 @@ if ($action === 'assign_enquiry') {
     }
 
     $invStmt = $pdo->prepare(
-        "SELECT ci.*, eq.enquiry_code, crs.name AS course_name
+        "SELECT ci.*, eq.enquiry_code, crs.name AS course_name,
+                COALESCE(rp.id, rp_enq.id) AS referral_profile_id,
+                COALESCE(rp.referral_code, ra_enq.referral_code) AS referral_code,
+                COALESCE(rp.owner_name, rp_enq.owner_name) AS referral_owner_name,
+                COALESCE(rp.owner_type, rp_enq.owner_type) AS referral_owner_type
          FROM crm_coupon_invitations ci
          LEFT JOIN crm_enquiries eq ON eq.id = ci.enquiry_id
          LEFT JOIN crm_courses crs ON crs.id = ci.course_id
+         LEFT JOIN crm_coupons c ON c.id = ci.coupon_id
+         LEFT JOIN crm_referral_profiles rp ON rp.id = c.referral_profile_id
+         LEFT JOIN crm_referral_attributions ra_enq ON ra_enq.enquiry_id = ci.enquiry_id
+         LEFT JOIN crm_referral_profiles rp_enq ON rp_enq.id = ra_enq.referral_profile_id
          WHERE ci.id = :id LIMIT 1"
     );
     $invStmt->execute([':id' => $invitationId]);

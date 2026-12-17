@@ -426,7 +426,7 @@ export const DiagnosticsPanel: React.FC = () => {
                 </div>
 
                 {c.issues && c.issues.length > 0 && (
-                  <div className="mt-2.5 ml-6 overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 dark:border-red-900/50 dark:bg-red-950/20">
+                  <div className="mt-2.5 sm:ml-6 overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 dark:border-red-900/50 dark:bg-red-950/20">
                     <table className="w-full text-left text-[11px]">
                       <thead>
                         <tr className="border-b border-red-200/70 text-red-900 dark:border-red-900/50 dark:text-red-300">
@@ -490,7 +490,7 @@ export const DiagnosticsPanel: React.FC = () => {
                   <p className="p-3 text-slate-400">No migrations recorded in crm_migrations yet.</p>
                 ) : (
                   migrationPlan.applied_migrations.map((m: any) => (
-                    <div key={m.version} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div key={m.version} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="font-mono-tabular font-semibold text-slate-900 dark:text-white">{m.version}</div>
                         <div className="text-[11px] text-slate-500">{m.description}</div>
@@ -560,26 +560,28 @@ export const DiagnosticsPanel: React.FC = () => {
             </div>
           )}
 
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                <th className="py-2">Version</th>
-                <th className="py-2">Operation</th>
-                <th className="py-2">Result</th>
-                <th className="py-2">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {migrationResult.migrations.map((m: any) => (
-                <tr key={m.version}>
-                  <td className="py-2 font-mono-tabular">{m.version}</td>
-                  <td className="py-2">{m.description}</td>
-                  <td className={`py-2 font-bold ${m.status === 'FAIL' ? 'text-red-600' : 'text-emerald-600'}`}>{m.status}</td>
-                  <td className="py-2 text-slate-500">{m.message}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <th className="py-2 pr-3">Version</th>
+                  <th className="py-2 pr-3">Operation</th>
+                  <th className="py-2 pr-3">Result</th>
+                  <th className="py-2">Details</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {migrationResult.migrations.map((m: any) => (
+                  <tr key={m.version}>
+                    <td className="py-2 pr-3 font-mono-tabular whitespace-nowrap">{m.version}</td>
+                    <td className="py-2 pr-3">{m.description}</td>
+                    <td className={`py-2 pr-3 font-bold ${m.status === 'FAIL' ? 'text-red-600' : 'text-emerald-600'}`}>{m.status}</td>
+                    <td className="py-2 text-slate-500">{m.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

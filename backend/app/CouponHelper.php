@@ -67,7 +67,7 @@ final class CouponHelper
         'Reserved',
         'Redeemed',
     ];
-    public const REFERRAL_OWNER_TYPES = ['Trainer', 'Counsellor', 'Partner'];
+    public const REFERRAL_OWNER_TYPES = ['Trainer', 'Counsellor', 'Employee', 'Partner', 'Other'];
     public const REFERRAL_STATUSES = ['Active', 'Inactive', 'Expired', 'Disabled'];
     public const CONFIRMED_ENROLMENT_STATUSES = ['Enrolled', 'Active', 'Completed'];
 
@@ -277,10 +277,52 @@ final class CouponHelper
                 $pdo->exec($repairInvSql);
             }
 
+            // Step 15 self-healing guards (referral owner types, per-student coupon limit, referral visits table)
+            $rpOwnerType = self::fetchColumnType($pdo, 'crm_referral_profiles', 'owner_type', true);
+            if ($rpOwnerType !== null && (stripos($rpOwnerType, "'Employee'") === false || stripos($rpOwnerType, "'Other'") === false)) {
+                $pdo->exec(
+                    "ALTER TABLE `crm_referral_profiles`
+                     MODIFY COLUMN `owner_type` ENUM('Trainer','Counsellor','Employee','Partner','Other') NOT NULL DEFAULT 'Trainer'"
+                );
+                self::fetchColumnType($pdo, 'crm_referral_profiles', 'owner_type', true);
+            }
+
+            if (self::fetchColumnType($pdo, 'crm_coupons', 'id', true) !== null && self::fetchColumnType($pdo, 'crm_coupons', 'max_usage_per_student', true) === null) {
+                $pdo->exec(
+                    "ALTER TABLE `crm_coupons`
+                     ADD COLUMN `max_usage_per_student` INT UNSIGNED NULL DEFAULT NULL AFTER `usage_limit`"
+                );
+                self::fetchColumnType($pdo, 'crm_coupons', 'max_usage_per_student', true);
+            }
+
+            if (!SchemaCompat::hasTable($pdo, 'crm_referral_visits') && self::fetchColumnType($pdo, 'crm_referral_profiles', 'id', true) !== null) {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS `crm_referral_visits` (
+                        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        `referral_profile_id` INT UNSIGNED NOT NULL,
+                        `referral_code` VARCHAR(48) NOT NULL,
+                        `visitor_hash` CHAR(64) NOT NULL,
+                        `landing_url` VARCHAR(500) NULL,
+                        `referrer_url` VARCHAR(500) NULL,
+                        `ip_address` VARCHAR(45) NULL,
+                        `user_agent` VARCHAR(255) NULL,
+                        `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        INDEX `idx_crm_ref_visit_prof_date` (`referral_profile_id`, `created_at`),
+                        INDEX `idx_crm_ref_visit_dedupe` (`referral_profile_id`, `visitor_hash`, `created_at`),
+                        CONSTRAINT `fk_crm_ref_visit_profile`
+                            FOREIGN KEY (`referral_profile_id`) REFERENCES `crm_referral_profiles`(`id`) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+            }
+
+            SchemaCompat::resetCache();
+
             if (
                 self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Applied')
                 && self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Removed')
                 && self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Pending Enrolment')
+                && self::fetchColumnType($pdo, 'crm_coupons', 'max_usage_per_student', true) !== null
+                && SchemaCompat::hasTable($pdo, 'crm_referral_visits')
             ) {
                 self::$manualWorkflowSchemaChecked = true;
             }
@@ -764,6 +806,21 @@ final class CouponHelper
             }
         }
 
+        // Per-student coupon usage limit check (enforces max_usage_per_student across mobile/email/enquiry/enrolment)
+        $perStudentLimit = isset($coupon['max_usage_per_student']) && $coupon['max_usage_per_student'] !== null
+            ? (int)$coupon['max_usage_per_student']
+            : null;
+        if ($perStudentLimit !== null && $perStudentLimit > 0) {
+            $studentUsedCount = self::countStudentCouponUsage($pdo, (int)$coupon['id'], $context);
+            if ($studentUsedCount >= $perStudentLimit) {
+                return [
+                    'ok' => false,
+                    'error' => "Coupon {$coupon['coupon_code']} has already reached its per-student limit ({$perStudentLimit}) for this student.",
+                    'discount_amount' => 0.0,
+                ];
+            }
+        }
+
         // Course applicability check
         $courseId = isset($context['course_id']) && is_numeric($context['course_id']) ? (int)$context['course_id'] : 0;
         $allowedCourses = self::decodeIdList($coupon['applicable_course_ids_json'] ?? null);
@@ -820,6 +877,110 @@ final class CouponHelper
 
         $grossFee = (float)($context['gross_fee'] ?? 0.0);
         return self::calculateDiscountForFee($coupon, $grossFee);
+    }
+
+    /**
+     * Counts redeemed + active pending offers of a coupon belonging to the same student
+     * (excluding the current assignment/invitation/enrolment being evaluated).
+     */
+    public static function countStudentCouponUsage(PDO $pdo, int $couponId, array $context): int
+    {
+        $excludeEnrolId = isset($context['enrolment_id']) ? (int)$context['enrolment_id'] : 0;
+        $excludeAssignmentId = isset($context['exclude_assignment_id']) ? (int)$context['exclude_assignment_id'] : 0;
+        $excludeInvId = isset($context['exclude_invitation_id']) ? (int)$context['exclude_invitation_id'] : 0;
+        $excludeEnqId = isset($context['enquiry_id']) ? (int)$context['enquiry_id'] : 0;
+
+        $stuMob = Validator::normalizeIndianMobile((string)($context['mobile_number'] ?? ''));
+        $stuEmail = strtolower(trim((string)($context['email'] ?? '')));
+
+        if ($excludeEnrolId <= 0 && $excludeEnqId <= 0 && $stuMob === '' && $stuEmail === '') {
+            return 0;
+        }
+
+        $count = 0;
+        $countedInvIds = [];
+
+        $aStmt = $pdo->prepare(
+            "SELECT ca.id, ca.enrolment_id, ca.enquiry_id, ca.status, en.mobile_number, en.email
+             FROM crm_coupon_assignments ca
+             INNER JOIN crm_enrolments en ON en.id = ca.enrolment_id
+             WHERE ca.coupon_id = :cid
+               AND ca.status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment','Redeemed')"
+        );
+        $aStmt->execute([':cid' => $couponId]);
+        foreach ($aStmt->fetchAll() as $row) {
+            $aId = (int)$row['id'];
+            $rEnrolId = (int)$row['enrolment_id'];
+            $rEnqId = !empty($row['enquiry_id']) ? (int)$row['enquiry_id'] : 0;
+
+            if ($excludeAssignmentId > 0 && $aId === $excludeAssignmentId) {
+                continue;
+            }
+            if ($excludeEnrolId > 0 && $rEnrolId === $excludeEnrolId) {
+                continue;
+            }
+            if ($excludeEnrolId === 0 && $excludeInvId > 0 && $excludeEnqId > 0 && $rEnqId === $excludeEnqId && (string)$row['status'] !== 'Redeemed') {
+                continue;
+            }
+
+            $rMob = Validator::normalizeIndianMobile((string)($row['mobile_number'] ?? ''));
+            $rEmail = strtolower(trim((string)($row['email'] ?? '')));
+
+            $sameStudent = ($excludeEnqId > 0 && $rEnqId === $excludeEnqId)
+                || ($stuMob !== '' && $rMob !== '' && $stuMob === $rMob)
+                || ($stuEmail !== '' && $rEmail !== '' && $stuEmail === $rEmail);
+
+            if ($sameStudent) {
+                $count++;
+            }
+        }
+
+        if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+            $iStmt = $pdo->prepare(
+                "SELECT id, enquiry_id, enrolment_id, assignment_id, mobile_number, email, status
+                 FROM crm_coupon_invitations
+                 WHERE coupon_id = :cid
+                   AND assignment_id IS NULL
+                   AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Pending Enrolment','Reserved','Redeemed')
+                   AND (status = 'Redeemed' OR expires_at >= NOW())"
+            );
+            $iStmt->execute([':cid' => $couponId]);
+            foreach ($iStmt->fetchAll() as $ir) {
+                $iId = (int)$ir['id'];
+                if ($excludeInvId > 0 && $iId === $excludeInvId) {
+                    continue;
+                }
+                if (isset($countedInvIds[$iId])) {
+                    continue;
+                }
+                $iEnrolId = !empty($ir['enrolment_id']) ? (int)$ir['enrolment_id'] : 0;
+                $iEnqId = !empty($ir['enquiry_id']) ? (int)$ir['enquiry_id'] : 0;
+
+                if ($excludeEnrolId > 0 && $iEnrolId > 0 && $iEnrolId === $excludeEnrolId) {
+                    continue;
+                }
+                if ($excludeEnrolId > 0 && $iEnrolId === 0 && $excludeEnqId > 0 && $iEnqId === $excludeEnqId && (string)$ir['status'] !== 'Redeemed') {
+                    continue;
+                }
+                if ($excludeEnrolId === 0 && $excludeInvId > 0 && $excludeEnqId > 0 && $iEnqId === $excludeEnqId && (string)$ir['status'] !== 'Redeemed') {
+                    continue;
+                }
+
+                $iMob = Validator::normalizeIndianMobile((string)($ir['mobile_number'] ?? ''));
+                $iEmail = strtolower(trim((string)($ir['email'] ?? '')));
+
+                $sameStudent = ($excludeEnqId > 0 && $iEnqId === $excludeEnqId)
+                    || ($stuMob !== '' && $iMob !== '' && $stuMob === $iMob)
+                    || ($stuEmail !== '' && $iEmail !== '' && $stuEmail === $iEmail);
+
+                if ($sameStudent) {
+                    $countedInvIds[$iId] = true;
+                    $count++;
+                }
+            }
+        }
+
+        return $count;
     }
 
     /**
@@ -1963,6 +2124,25 @@ final class CouponHelper
             $coupon = $cStmt->fetch();
 
             if ($coupon) {
+                $perStudentLimit = isset($coupon['max_usage_per_student']) && $coupon['max_usage_per_student'] !== null
+                    ? (int)$coupon['max_usage_per_student']
+                    : null;
+                if ($perStudentLimit !== null && $perStudentLimit > 0) {
+                    $enInfoStmt = $pdo->prepare("SELECT enquiry_id, mobile_number, email FROM crm_enrolments WHERE id = :id LIMIT 1");
+                    $enInfoStmt->execute([':id' => $enrolmentId]);
+                    $enInfo = $enInfoStmt->fetch() ?: [];
+                    $priorCount = self::countStudentCouponUsage($pdo, $cid, [
+                        'enrolment_id' => $enrolmentId,
+                        'exclude_assignment_id' => (int)$assignment['id'],
+                        'enquiry_id' => !empty($enInfo['enquiry_id']) ? (int)$enInfo['enquiry_id'] : 0,
+                        'mobile_number' => (string)($enInfo['mobile_number'] ?? ''),
+                        'email' => (string)($enInfo['email'] ?? ''),
+                    ]);
+                    if ($priorCount >= $perStudentLimit) {
+                        throw new \RuntimeException("Coupon {$coupon['coupon_code']} per-student limit ({$perStudentLimit}) has already been reached.");
+                    }
+                }
+
                 $limit = $coupon['usage_limit'] !== null ? (int)$coupon['usage_limit'] : null;
                 $updSql = "UPDATE crm_coupons SET used_count = used_count + 1 WHERE id = :id";
                 if ($limit !== null && $limit > 0) {
@@ -2028,9 +2208,25 @@ final class CouponHelper
             foreach ($invStmt->fetchAll() as $inv) {
                 $invCid = (int)$inv['coupon_id'];
                 if (!in_array($invCid, $redeemedCouponIds, true)) {
-                    $cStmt2 = $pdo->prepare("SELECT id, coupon_code, usage_limit, used_count FROM crm_coupons WHERE id = :id FOR UPDATE");
+                    $cStmt2 = $pdo->prepare("SELECT id, coupon_code, usage_limit, max_usage_per_student, used_count FROM crm_coupons WHERE id = :id FOR UPDATE");
                     $cStmt2->execute([':id' => $invCid]);
                     if ($cRow2 = $cStmt2->fetch()) {
+                        $perStuLim2 = isset($cRow2['max_usage_per_student']) && $cRow2['max_usage_per_student'] !== null
+                            ? (int)$cRow2['max_usage_per_student']
+                            : null;
+                        if ($perStuLim2 !== null && $perStuLim2 > 0) {
+                            $prior2 = self::countStudentCouponUsage($pdo, $invCid, [
+                                'enrolment_id' => $enrolmentId,
+                                'exclude_invitation_id' => (int)$inv['id'],
+                                'enquiry_id' => $linkedEnquiryId,
+                                'mobile_number' => (string)($inv['mobile_number'] ?? ''),
+                                'email' => (string)($inv['email'] ?? ''),
+                            ]);
+                            if ($prior2 >= $perStuLim2) {
+                                throw new \RuntimeException("Coupon {$cRow2['coupon_code']} per-student limit ({$perStuLim2}) has already been reached.");
+                            }
+                        }
+
                         $limit2 = $cRow2['usage_limit'] !== null ? (int)$cRow2['usage_limit'] : null;
                         $updSql2 = "UPDATE crm_coupons SET used_count = used_count + 1 WHERE id = :id";
                         if ($limit2 !== null && $limit2 > 0) {
@@ -2288,6 +2484,146 @@ final class CouponHelper
     }
 
     /**
+     * Records a referral link visit in crm_referral_visits (30-min deduplicated per visitor+code)
+     * WITHOUT creating duplicate enquiries or applying any discount.
+     */
+    public static function recordReferralVisit(
+        PDO $pdo,
+        array $profile,
+        ?string $landingUrl = null,
+        ?string $referrerUrl = null
+    ): bool {
+        if (empty($profile['id']) || !SchemaCompat::hasTable($pdo, 'crm_referral_visits')) {
+            return false;
+        }
+        try {
+            $rpId = (int)$profile['id'];
+            $refCode = (string)($profile['referral_code'] ?? '');
+            $ip = Security::clientIp();
+            $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+            $visitorHash = hash('sha256', strtoupper($refCode) . '|' . $ip . '|' . $ua);
+
+            $dup = $pdo->prepare(
+                "SELECT id
+                 FROM crm_referral_visits
+                 WHERE referral_profile_id = :rpid
+                   AND visitor_hash = :vh
+                   AND created_at >= DATE_SUB(NOW(), INTERVAL 30 MINUTE)
+                 LIMIT 1"
+            );
+            $dup->execute([':rpid' => $rpId, ':vh' => $visitorHash]);
+            if ($dup->fetchColumn()) {
+                return false;
+            }
+
+            $pdo->prepare(
+                "INSERT INTO crm_referral_visits (
+                    referral_profile_id, referral_code, visitor_hash,
+                    landing_url, referrer_url, ip_address, user_agent
+                 ) VALUES (
+                    :rpid, :rc, :vh,
+                    :lurl, :rurl, :ip, :ua
+                 )"
+            )->execute([
+                ':rpid' => $rpId,
+                ':rc' => $refCode,
+                ':vh' => $visitorHash,
+                ':lurl' => $landingUrl !== null && trim($landingUrl) !== '' ? substr(trim($landingUrl), 0, 500) : null,
+                ':rurl' => $referrerUrl !== null && trim($referrerUrl) !== '' ? substr(trim($referrerUrl), 0, 500) : null,
+                ':ip' => $ip !== '' ? substr($ip, 0, 45) : null,
+                ':ua' => $ua !== '' ? $ua : null,
+            ]);
+            return true;
+        } catch (Throwable $e) {
+            Response::log('REFERRAL_VISIT_LOG_WARN: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Resolves public referral person identity (never staff email/phone) for a coupon,
+     * enquiry, or enrolment so students and staff always see who referred them.
+     *
+     * @return array{referral_profile_id:int, referral_code:string, owner_name:string, owner_type:string}|null
+     */
+    public static function resolveReferralContext(
+        PDO $pdo,
+        ?int $referralProfileId = null,
+        ?int $couponId = null,
+        ?int $enquiryId = null,
+        ?int $enrolmentId = null
+    ): ?array {
+        if (!SchemaCompat::hasTable($pdo, 'crm_referral_profiles')) {
+            return null;
+        }
+        $rpId = ($referralProfileId !== null && $referralProfileId > 0) ? $referralProfileId : 0;
+
+        if ($rpId <= 0 && $couponId !== null && $couponId > 0 && SchemaCompat::hasTable($pdo, 'crm_coupons')) {
+            $cStmt = $pdo->prepare("SELECT referral_profile_id FROM crm_coupons WHERE id = :cid LIMIT 1");
+            $cStmt->execute([':cid' => $couponId]);
+            $rpId = (int)($cStmt->fetchColumn() ?: 0);
+        }
+
+        if ($rpId > 0) {
+            $rpStmt = $pdo->prepare(
+                "SELECT id AS referral_profile_id, referral_code, owner_name, owner_type
+                 FROM crm_referral_profiles
+                 WHERE id = :rpid LIMIT 1"
+            );
+            $rpStmt->execute([':rpid' => $rpId]);
+            if ($row = $rpStmt->fetch()) {
+                return [
+                    'referral_profile_id' => (int)$row['referral_profile_id'],
+                    'referral_code' => (string)$row['referral_code'],
+                    'owner_name' => (string)$row['owner_name'],
+                    'owner_type' => (string)$row['owner_type'],
+                ];
+            }
+        }
+
+        if (SchemaCompat::hasTable($pdo, 'crm_referral_attributions')) {
+            if ($enrolmentId !== null && $enrolmentId > 0) {
+                $raStmt = $pdo->prepare(
+                    "SELECT rp.id AS referral_profile_id, rp.referral_code, rp.owner_name, rp.owner_type
+                     FROM crm_referral_attributions ra
+                     INNER JOIN crm_referral_profiles rp ON rp.id = ra.referral_profile_id
+                     WHERE ra.enrolment_id = :enid
+                     ORDER BY ra.id DESC LIMIT 1"
+                );
+                $raStmt->execute([':enid' => $enrolmentId]);
+                if ($row = $raStmt->fetch()) {
+                    return [
+                        'referral_profile_id' => (int)$row['referral_profile_id'],
+                        'referral_code' => (string)$row['referral_code'],
+                        'owner_name' => (string)$row['owner_name'],
+                        'owner_type' => (string)$row['owner_type'],
+                    ];
+                }
+            }
+            if ($enquiryId !== null && $enquiryId > 0) {
+                $raStmt = $pdo->prepare(
+                    "SELECT rp.id AS referral_profile_id, rp.referral_code, rp.owner_name, rp.owner_type
+                     FROM crm_referral_attributions ra
+                     INNER JOIN crm_referral_profiles rp ON rp.id = ra.referral_profile_id
+                     WHERE ra.enquiry_id = :eid
+                     ORDER BY ra.id DESC LIMIT 1"
+                );
+                $raStmt->execute([':eid' => $enquiryId]);
+                if ($row = $raStmt->fetch()) {
+                    return [
+                        'referral_profile_id' => (int)$row['referral_profile_id'],
+                        'referral_code' => (string)$row['referral_code'],
+                        'owner_name' => (string)$row['owner_name'],
+                        'owner_type' => (string)$row['owner_type'],
+                    ];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Links an existing enquiry's referral attribution to a newly created enrolment inside a transaction.
      */
     public static function syncReferralFromEnquiryOnEnrol(
@@ -2478,11 +2814,23 @@ final class CouponHelper
             }
         }
 
+        $refCtx = self::resolveReferralContext(
+            $pdo,
+            null,
+            !empty($row['coupon_id']) ? (int)$row['coupon_id'] : null,
+            !empty($row['enquiry_id']) ? (int)$row['enquiry_id'] : null,
+            $enrolmentId
+        );
+
         return [
             'assignment_id' => (int)$row['id'],
             'coupon_code' => (string)$row['coupon_code_snapshot'],
             'coupon_name' => (string)$row['coupon_name_snapshot'],
             'category' => (string)$row['category_snapshot'],
+            'referral_profile_id' => $refCtx['referral_profile_id'] ?? null,
+            'referral_code' => $refCtx['referral_code'] ?? null,
+            'referral_owner_name' => $refCtx['owner_name'] ?? null,
+            'referral_owner_type' => $refCtx['owner_type'] ?? null,
             'original_course_fee' => $origCourseFee,
             'original_total_fee' => $origTotal,
             'discount_type' => (string)$row['discount_type_snapshot'],
@@ -2784,10 +3132,13 @@ final class CouponHelper
         if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
             self::syncLinkedInvitationToAssignment($pdo, $enrolmentId);
             $stmt = $pdo->prepare(
-                "SELECT ca.*, a.full_name AS assigned_by_name, rv.full_name AS revoked_by_name
+                "SELECT ca.*, a.full_name AS assigned_by_name, rv.full_name AS revoked_by_name,
+                        rp.id AS referral_profile_id, rp.referral_code, rp.owner_name AS referral_owner_name, rp.owner_type AS referral_owner_type
                  FROM crm_coupon_assignments ca
                  LEFT JOIN crm_admins a ON a.id = ca.assigned_by_admin_id
                  LEFT JOIN crm_admins rv ON rv.id = ca.revoked_by_admin_id
+                 LEFT JOIN crm_coupons c ON c.id = ca.coupon_id
+                 LEFT JOIN crm_referral_profiles rp ON rp.id = c.referral_profile_id
                  WHERE ca.enrolment_id = :enid
                  ORDER BY ca.id DESC"
             );
@@ -2835,6 +3186,13 @@ final class CouponHelper
         $benefitLabel = ($assignment['discount_type_snapshot'] ?? 'Fixed Amount') === 'Percentage'
             ? number_format((float)$assignment['discount_value_snapshot'], 0) . '% off'
             : '₹' . number_format((float)$assignment['discount_value_snapshot'], 2) . ' off';
+        $refCtx = self::resolveReferralContext(
+            $pdo,
+            null,
+            !empty($assignment['coupon_id']) ? (int)$assignment['coupon_id'] : null,
+            !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null,
+            !empty($enrolment['id']) ? (int)$enrolment['id'] : null
+        );
         $lines = [
             "Dear {$enrolment['full_name']},",
             "",
@@ -2843,6 +3201,9 @@ final class CouponHelper
             "• Offer Benefit: {$benefitLabel}",
             "• Current Payable Fee (Before Coupon): ₹" . number_format((float)$assignment['original_total_fee'], 2),
         ];
+        if ($refCtx) {
+            $lines[] = "• Referred By: {$refCtx['owner_name']} ({$refCtx['referral_code']})";
+        }
         if (!empty($assignment['expires_at'])) {
             $lines[] = "• Valid Until: {$assignment['expires_at']}";
         }
@@ -2952,12 +3313,24 @@ final class CouponHelper
             ? date('d M Y, h:i A', strtotime((string)$invitation['expires_at']))
             : 'Limited Time';
 
+        $refCtx = self::resolveReferralContext(
+            $pdo,
+            !empty($invitation['referral_profile_id']) ? (int)$invitation['referral_profile_id'] : null,
+            !empty($invitation['coupon_id']) ? (int)$invitation['coupon_id'] : null,
+            !empty($invitation['enquiry_id']) ? (int)$invitation['enquiry_id'] : null,
+            !empty($invitation['enrolment_id']) ? (int)$invitation['enrolment_id'] : null
+        );
+        $refPersonName = (string)($extraVars['referral_owner_name'] ?? $invitation['referral_owner_name'] ?? ($refCtx['owner_name'] ?? ''));
+        $refCodeVal = (string)($extraVars['referral_code'] ?? $invitation['referral_code'] ?? ($refCtx['referral_code'] ?? ''));
+
         $replacements = [
             '{Student Name}' => (string)($invitation['student_name'] ?? $invitation['full_name'] ?? 'Applicant'),
             '{Course Name}' => $courseName,
             '{Institute Name}' => $instituteName,
             '{Offer Name}' => (string)($invitation['coupon_name_snapshot'] ?? 'Special Offer'),
             '{Coupon Code}' => (string)($invitation['coupon_code_snapshot'] ?? ''),
+            '{Referral Person Name}' => $refPersonName,
+            '{Referral Code}' => $refCodeVal,
             '{Original Fee}' => $origFee,
             '{Discount Amount}' => $discAmt,
             '{Final Payable}' => $finalFee,
@@ -2987,26 +3360,29 @@ final class CouponHelper
         }
 
         if ($body === '') {
+            $refLine = $refPersonName !== ''
+                ? "\nReferred by: {Referral Person Name}" . ($refCodeVal !== '' ? " ({Referral Code})" : '')
+                : '';
             $fallbacks = [
                 'coupon_assigned' => [
                     'subject' => 'Your Special Admission Offer — {Coupon Code} | {Institute Name}',
-                    'body' => "Dear {Student Name},\n\nYou have been assigned a special admission offer ({Offer Name} — {Coupon Code}) for {Course Name}. Estimated discount: {Discount Amount}. Valid until {Expiry Date}.\n\nLink: {Application Link}",
+                    'body' => "Dear {Student Name},\n\nYou have been assigned a special admission offer ({Offer Name} — {Coupon Code}) for {Course Name}. Estimated discount: {Discount Amount}. Valid until {Expiry Date}.{$refLine}\n\nOpen your link and enter {Coupon Code} then click Apply Coupon:\n{Application Link}",
                 ],
                 'link_shared' => [
                     'subject' => 'Apply Your Admission Offer — {Course Name} | {Institute Name}',
-                    'body' => "Dear {Student Name},\n\nOpen your secure admission application link, verify your mobile via OTP, and enter coupon {Coupon Code}:\n{Application Link}\n\nValid Until: {Expiry Date}",
+                    'body' => "Dear {Student Name},\n\nOpen your secure admission application link, verify your mobile via OTP, and enter coupon {Coupon Code} then click Apply Coupon:\n{Application Link}{$refLine}\n\nValid Until: {Expiry Date}",
                 ],
                 'expiry_reminder' => [
                     'subject' => 'Reminder: Admission Offer {Coupon Code} Expires Soon | {Institute Name}',
-                    'body' => "Dear {Student Name},\n\nYour offer {Coupon Code} ({Discount Amount} off) for {Course Name} expires on {Expiry Date}.\nApply now: {Application Link}",
+                    'body' => "Dear {Student Name},\n\nYour offer {Coupon Code} ({Discount Amount} off) for {Course Name} expires on {Expiry Date}.{$refLine}\nApply now: {Application Link}",
                 ],
                 'application_submitted' => [
                     'subject' => 'Admission Application Received — {Course Name} | {Institute Name}',
-                    'body' => "Dear {Student Name},\n\nThank you for submitting your application for {Course Name}. Offer Reference: {Coupon Code}, Final Payable: {Final Payable}.",
+                    'body' => "Dear {Student Name},\n\nThank you for submitting your application for {Course Name}. Offer Reference: {Coupon Code}, Final Payable: {Final Payable}.{$refLine}",
                 ],
                 'offer_accepted' => [
                     'subject' => 'Offer Accepted & Reserved — {Coupon Code} | {Institute Name}',
-                    'body' => "Dear {Student Name},\n\nYour acceptance of offer {Coupon Code} (-{Discount Amount}) for {Course Name} has been recorded. Final Fee: {Final Payable}.",
+                    'body' => "Dear {Student Name},\n\nYour acceptance of offer {Coupon Code} (-{Discount Amount}) for {Course Name} has been recorded. Final Fee: {Final Payable}.{$refLine}",
                 ],
                 'offer_rejected' => [
                     'subject' => 'Offer Decision Recorded — {Coupon Code} | {Institute Name}',
@@ -3014,7 +3390,7 @@ final class CouponHelper
                 ],
                 'enrolment_confirmed' => [
                     'subject' => 'Enrolment Confirmed & Offer Redeemed — {Course Name} | {Institute Name}',
-                    'body' => "Dear {Student Name},\n\nCongratulations! Your enrolment for {Course Name} is confirmed and coupon {Coupon Code} (-{Discount Amount}) has been redeemed. Final Fee: {Final Payable}.",
+                    'body' => "Dear {Student Name},\n\nCongratulations! Your enrolment for {Course Name} is confirmed and coupon {Coupon Code} (-{Discount Amount}) has been redeemed. Final Fee: {Final Payable}.{$refLine}",
                 ],
             ];
             $fb = $fallbacks[$eventKey] ?? $fallbacks['link_shared'];

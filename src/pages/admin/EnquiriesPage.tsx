@@ -517,7 +517,7 @@ export const EnquiriesPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
             <input
               type="text"
               value={courseFilter}
@@ -526,7 +526,7 @@ export const EnquiriesPage: React.FC = () => {
                 setPage(1);
               }}
               placeholder="Filter course..."
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
             <select
               value={counsellorFilter}
@@ -534,7 +534,7 @@ export const EnquiriesPage: React.FC = () => {
                 setCounsellorFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             >
               <option value="">All Counsellors</option>
               {counsellors.map((c) => (
@@ -549,7 +549,7 @@ export const EnquiriesPage: React.FC = () => {
                 setPriorityFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">All Priorities</option>
               <option value="High">High Priority</option>
@@ -562,7 +562,7 @@ export const EnquiriesPage: React.FC = () => {
                 setRetentionFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">Retention: All</option>
               <option value="on">Retention ON</option>
@@ -575,7 +575,8 @@ export const EnquiriesPage: React.FC = () => {
                 setDateFrom(e.target.value);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              aria-label="From Date"
+              className="flex-1 min-w-[130px] sm:flex-initial rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
             />
             <input
               type="date"
@@ -584,7 +585,8 @@ export const EnquiriesPage: React.FC = () => {
                 setDateTo(e.target.value);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              aria-label="To Date"
+              className="flex-1 min-w-[130px] sm:flex-initial rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
             />
           </div>
 
@@ -1188,7 +1190,7 @@ export const EnquiriesPage: React.FC = () => {
         </div>
 
         {/* Pagination Footer */}
-        <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <span className="font-mono-tabular">
             Showing {items.length} of {pagination.total} enquiries · Page {pagination.page} of{' '}
             {Math.max(1, pagination.total_pages)}
@@ -1216,8 +1218,8 @@ export const EnquiriesPage: React.FC = () => {
 
       {/* Create Manual Enquiry Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">Create Manual Enquiry</h2>
               <button type="button" onClick={() => setCreateOpen(false)} className="text-slate-400 hover:text-slate-700">
@@ -1356,8 +1358,8 @@ export const EnquiriesPage: React.FC = () => {
 
       {/* Duplicate Leads Scanner Modal */}
       {dupModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-2xl max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4">
+          <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">Duplicate Leads Detection</h2>
@@ -1381,7 +1383,7 @@ export const EnquiriesPage: React.FC = () => {
                     </div>
                     <div className="space-y-1.5">
                       {(g.records || []).map((rec: any) => (
-                        <div key={rec.id} className="flex items-center justify-between text-xs bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5 rounded">
+                        <div key={rec.id} className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5 rounded">
                           <div>
                             <span className="font-semibold">{rec.full_name}</span> ({rec.enquiry_code}) · {rec.status_name}
                           </div>

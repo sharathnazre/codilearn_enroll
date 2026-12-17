@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CalendarPlus,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   Edit3,
   ExternalLink,
@@ -204,6 +206,18 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [revokeReason, setRevokeReason] = useState('');
   const [revokingOffer, setRevokingOffer] = useState(false);
   const [notifyingOffer, setNotifyingOffer] = useState(false);
+  const [copiedValKey, setCopiedValKey] = useState<string | null>(null);
+
+  const handleCopyVal = async (val: string, key: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedValKey(key);
+      toast('success', 'Copied', `${label} copied to clipboard.`);
+      window.setTimeout(() => setCopiedValKey(null), 2000);
+    } catch {
+      toast('info', label, val);
+    }
+  };
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -880,8 +894,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
               <div className="flex flex-wrap items-center gap-3">
                 {ctx?.can_view_fees && fee && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-right dark:border-slate-800 dark:bg-slate-950">
-                    <div className="flex items-center justify-end gap-1.5 text-[11px] text-slate-500">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-left sm:text-right dark:border-slate-800 dark:bg-slate-950">
+                    <div className="flex items-center justify-start sm:justify-end gap-1.5 text-[11px] text-slate-500">
                       <span>Fee Status:</span>
                       <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getFeeStatusBadgeClass(fee.fee_status)}`}>
                         {fee.fee_status}
@@ -941,7 +955,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
           )}
 
           {/* Section Tabs */}
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-full sm:w-fit dark:bg-slate-800">
             {[
               { id: 'overview', label: 'Overview', show: true },
               {
@@ -976,7 +990,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-6 space-y-3 dark:border-slate-800 dark:bg-slate-900">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Personal &amp; Contact Details</h3>
-                <dl className="grid grid-cols-2 gap-3 text-xs">
+                <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div>
                     <dt className="text-slate-500">Full Name</dt>
                     <dd className="font-semibold text-slate-900 dark:text-white">{en.full_name}</dd>
@@ -987,22 +1001,22 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   </div>
                   <div>
                     <dt className="text-slate-500">Email</dt>
-                    <dd>{en.email || '—'}</dd>
+                    <dd className="break-all">{en.email || '—'}</dd>
                   </div>
                   <div>
                     <dt className="text-slate-500">Alternate Phone</dt>
                     <dd className="font-mono-tabular">{en.alternate_phone || '—'}</dd>
                   </div>
-                  <div className="col-span-2">
+                  <div className="sm:col-span-2">
                     <dt className="text-slate-500">Address</dt>
-                    <dd>{en.address || '—'}</dd>
+                    <dd className="break-words">{en.address || '—'}</dd>
                   </div>
                 </dl>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-6 space-y-3 dark:border-slate-800 dark:bg-slate-900">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Course, Batch &amp; Academic Assignment</h3>
-                <dl className="grid grid-cols-2 gap-3 text-xs">
+                <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div>
                     <dt className="text-slate-500">Course</dt>
                     <dd className="font-semibold text-slate-900 dark:text-white">{en.course_name}</dd>
@@ -1027,7 +1041,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     <dt className="text-slate-500">Assigned Trainer</dt>
                     <dd>{en.trainer_name || 'Unassigned'}</dd>
                   </div>
-                  <div className="col-span-2">
+                  <div className="sm:col-span-2">
                     <dt className="text-slate-500">Remarks</dt>
                     <dd className="whitespace-pre-wrap">{en.remarks || 'No remarks.'}</dd>
                   </div>
@@ -1073,21 +1087,33 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               </div>
 
               {/* Referral Attribution Card (Tracking Only) */}
-              {bundle.offer_bundle?.referral_attribution && (
-                <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 lg:col-span-12 flex flex-wrap items-center justify-between gap-3 dark:border-sky-900/60 dark:bg-sky-950/30">
-                  <div className="flex items-start gap-2.5 text-xs">
-                    <Share2 className="h-4 w-4 text-sky-700 mt-0.5 shrink-0" />
-                    <div>
-                      <div className="font-bold text-sky-950 dark:text-sky-200">
-                        Referral Attribution: <span className="font-mono-tabular">{bundle.offer_bundle.referral_attribution.referral_code}</span>
-                      </div>
-                      <div className="text-sky-900 dark:text-sky-300">
-                        Referred by <strong>{bundle.offer_bundle.referral_attribution.owner_name}</strong> ({bundle.offer_bundle.referral_attribution.owner_type}) · Attribution Status: <strong>{bundle.offer_bundle.referral_attribution.status}</strong> (Tracking only)
+              {bundle.offer_bundle?.referral_attribution && (() => {
+                const attr = bundle.offer_bundle.referral_attribution;
+                const refShareUrl = `${window.location.origin}/admission-offer/${attr.referral_code}`;
+                return (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 lg:col-span-12 flex flex-wrap items-center justify-between gap-3 dark:border-sky-900/60 dark:bg-sky-950/30">
+                    <div className="flex items-start gap-2.5 text-xs">
+                      <Share2 className="h-4 w-4 text-sky-700 mt-0.5 shrink-0" />
+                      <div>
+                        <div className="font-bold text-sky-950 dark:text-sky-200">
+                          Referral Attribution: <span className="font-mono-tabular">{attr.referral_code}</span>
+                        </div>
+                        <div className="text-sky-900 dark:text-sky-300">
+                          Referred by <strong>{attr.owner_name}</strong> ({attr.owner_type}) · Attribution Status: <strong>{attr.status}</strong> (Tracking only)
+                        </div>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyVal(refShareUrl, `ref-${attr.referral_code}`, 'Referral Link')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-50 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200"
+                    >
+                      {copiedValKey === `ref-${attr.referral_code}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      Copy Referral Link
+                    </button>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Coupon & Special Admission Offer Card */}
               {ctx?.can_view_coupons && (
@@ -1158,50 +1184,65 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                               · Assigned by {offer.assigned_by_name || 'Staff'} on {formatDateTime(offer.assigned_at)}
                               {offer.expires_at ? ` · Valid until ${formatDateOnly(offer.expires_at)}` : ''}
                             </div>
+                            {offer.referral_owner_name && (
+                              <div className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
+                                Referred by <strong>{offer.referral_owner_name}</strong> ({offer.referral_code})
+                              </div>
+                            )}
                           </div>
-                          {!isReadOnly && (
-                            <div className="flex flex-wrap items-center gap-2">
-                              {en.email && (
-                                <button
-                                  type="button"
-                                  disabled={notifyingOffer}
-                                  onClick={() => handleSendOfferEmail(offer)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                                >
-                                  <Mail className="h-3.5 w-3.5 text-blue-600" /> Send Email
-                                </button>
-                              )}
-                              {en.mobile_number && (
-                                <a
-                                  href={waUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={() => {
-                                    api.assignCouponToEnrolment({
-                                      action: 'log_whatsapp',
-                                      enrolment_id: en.id,
-                                      assignment_id: offer.id,
-                                    }).catch(() => null);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-800 dark:text-emerald-300"
-                                >
-                                  <MessageCircle className="h-3.5 w-3.5" /> Share WhatsApp
-                                </a>
-                              )}
-                              {ctx.can_assign_coupons && offer.status !== 'Redeemed' && offer.status !== 'Revoked' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRevokeTarget(offer);
-                                    setRevokeReason('');
-                                  }}
-                                  className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-slate-800 dark:text-red-300"
-                                >
-                                  Revoke Offer
-                                </button>
-                              )}
-                            </div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyVal(offer.coupon_code_snapshot, `offer-code-${offer.id}`, 'Coupon Code')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              {copiedValKey === `offer-code-${offer.id}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                              Copy Code
+                            </button>
+                            {!isReadOnly && (
+                              <>
+                                {en.email && (
+                                  <button
+                                    type="button"
+                                    disabled={notifyingOffer}
+                                    onClick={() => handleSendOfferEmail(offer)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                  >
+                                    <Mail className="h-3.5 w-3.5 text-blue-600" /> Send Email
+                                  </button>
+                                )}
+                                {en.mobile_number && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => {
+                                      api.assignCouponToEnrolment({
+                                        action: 'log_whatsapp',
+                                        enrolment_id: en.id,
+                                        assignment_id: offer.id,
+                                      }).catch(() => null);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-800 dark:text-emerald-300"
+                                  >
+                                    <MessageCircle className="h-3.5 w-3.5" /> Share WhatsApp
+                                  </a>
+                                )}
+                                {ctx.can_assign_coupons && offer.status !== 'Redeemed' && offer.status !== 'Revoked' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRevokeTarget(offer);
+                                      setRevokeReason('');
+                                    }}
+                                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-slate-800 dark:text-red-300"
+                                  >
+                                    Revoke Offer
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 gap-3 rounded-lg border border-emerald-200/80 bg-white p-3 text-xs sm:grid-cols-3 dark:border-emerald-900/40 dark:bg-slate-900">
@@ -1590,7 +1631,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Discounts, Scholarships &amp; Concessions</h3>
                 {ctx.can_manage_discounts && fee && (
                   <form onSubmit={handleCreateAdjustment} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <select
                         value={adjType}
                         onChange={(e) => setAdjType(e.target.value as any)}
@@ -1644,7 +1685,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     <p className="py-6 text-center text-slate-400">No discounts or scholarships recorded.</p>
                   ) : (
                     bundle.adjustments.map((adj) => (
-                      <div key={adj.id} className="py-3 flex items-start justify-between gap-3">
+                      <div key={adj.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <div className="font-semibold text-slate-900 dark:text-white">
                             {adj.adjustment_type} · ₹{Number(adj.calculated_amount).toLocaleString('en-IN')}
@@ -1696,7 +1737,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Fee Refunds</h3>
                 {ctx.can_manage_refunds && fee && Number(fee.total_paid) > Number(fee.total_refunded) && (
                   <form onSubmit={handleCreateRefund} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <input
                         type="number"
                         required
@@ -1757,7 +1798,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     <p className="py-6 text-center text-slate-400">No refund requests recorded.</p>
                   ) : (
                     bundle.refunds.map((ref) => (
-                      <div key={ref.id} className="py-3 flex items-start justify-between gap-3">
+                      <div key={ref.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <div className="font-semibold text-slate-900 dark:text-white">
                             ₹{Number(ref.amount).toLocaleString('en-IN')} · {ref.refund_method}
@@ -1865,7 +1906,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               ) : (
                 <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
                   {bundle.documents.map((doc) => (
-                    <div key={doc.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                    <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
                       <div className="flex items-center gap-3 min-w-0">
                         <FileText className="h-4 w-4 text-[var(--crm-primary)] shrink-0" />
                         <div className="min-w-0">
@@ -1924,7 +1965,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   {en.enquiry_id ? (
                     hasPermission('followups.manage') && (
                       <form onSubmit={handleScheduleFollowup} className="mt-3 space-y-2.5 text-xs">
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <input
                             type="date"
                             required
@@ -1949,7 +1990,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                             <option value="Fee Reminder">Fee Reminder</option>
                           </select>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row">
                           <input
                             value={fuNotes}
                             onChange={(e) => setFuNotes(e.target.value)}
@@ -2048,8 +2089,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
       {/* Edit Profile / Academic Progress Modal */}
       {editOpen && en && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 {isTrainer ? 'Update Student Training Progress' : 'Edit Student Profile'}
@@ -2209,8 +2250,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
       {/* Record Payment Modal */}
       {payOpen && fee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
                 <CreditCard className="h-4 w-4 text-emerald-600" /> Record Fee Payment
@@ -2231,7 +2272,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-medium mb-1">Payment Type *</label>
                   <select
@@ -2259,7 +2300,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-medium mb-1">Payment Date *</label>
                   <input
@@ -2285,7 +2326,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-medium mb-1">Target Installment</label>
                   <select
@@ -2454,8 +2495,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
         const customDiff = Math.round((remainingTarget - customSum) * 100) / 100;
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-            <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] overflow-y-auto">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+            <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90dvh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">Configure Installment Schedule</h3>
                 <button type="button" onClick={() => setInstOpen(false)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">
@@ -2601,14 +2642,14 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       </span>
                     </div>
                     {instCustomRows.map((row, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                      <div key={idx} className="grid grid-cols-1 gap-2 items-center rounded-lg border border-slate-200 p-2 sm:border-0 sm:p-0 sm:grid-cols-12 dark:border-slate-800">
                         <input
                           value={row.title}
                           onChange={(e) =>
                             setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)))
                           }
                           placeholder="Title"
-                          className="col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                          className="sm:col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
                         />
                         <input
                           type="number"
@@ -2618,7 +2659,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                             setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, amount_due: e.target.value } : x)))
                           }
                           placeholder="Amount"
-                          className="col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                          className="sm:col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
                         />
                         <input
                           type="date"
@@ -2626,13 +2667,13 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                           onChange={(e) =>
                             setInstCustomRows((prev) => prev.map((x, i) => (i === idx ? { ...x, due_date: e.target.value } : x)))
                           }
-                          className="col-span-3 rounded-lg border border-slate-300 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                          className="sm:col-span-3 rounded-lg border border-slate-300 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-950"
                         />
                         <button
                           type="button"
                           onClick={() => setInstCustomRows((prev) => prev.filter((_, i) => i !== idx))}
                           disabled={instCustomRows.length <= 1}
-                          className="col-span-1 text-red-500 hover:text-red-700 disabled:opacity-30"
+                          className="sm:col-span-1 justify-self-end sm:justify-self-auto text-red-500 hover:text-red-700 disabled:opacity-30"
                         >
                           <X className="h-4 w-4" />
                         </button>
@@ -2688,8 +2729,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
       {/* ASSIGN COUPON / SPECIAL OFFER MODAL */}
       {assignOfferOpen && en && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">Assign Coupon / Special Admission Offer</h3>
               <button type="button" onClick={() => setAssignOfferOpen(false)} className="text-slate-500 hover:text-slate-700">
@@ -2699,7 +2740,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
             <form onSubmit={handleAssignOfferSubmit} className="mt-4 space-y-4 text-xs">
               {ctx?.can_create_coupons && (
-                <div className="flex gap-1.5 rounded-lg bg-slate-100 p-1 w-fit dark:bg-slate-800">
+                <div className="flex flex-wrap gap-1.5 rounded-lg bg-slate-100 p-1 w-full sm:w-fit dark:bg-slate-800">
                   <button
                     type="button"
                     onClick={() => setAssignMode('existing')}
@@ -2735,11 +2776,24 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                     >
                       <option value="">-- Choose coupon --</option>
-                      {eligibleCoupons.map((cp) => (
-                        <option key={cp.id} value={cp.id}>
-                          {cp.coupon_code} · {cp.coupon_name} ({cp.discount_type === 'Percentage' ? `${cp.discount_value}%` : `₹${cp.discount_value}`})
-                        </option>
-                      ))}
+                      {[...eligibleCoupons]
+                        .sort((a, b) => {
+                          const refId = bundle?.offer_bundle?.referral_attribution?.referral_profile_id;
+                          const aMatch = refId && Number(a.referral_profile_id) === Number(refId) ? 1 : 0;
+                          const bMatch = refId && Number(b.referral_profile_id) === Number(refId) ? 1 : 0;
+                          return bMatch - aMatch;
+                        })
+                        .map((cp) => {
+                          const attr = bundle?.offer_bundle?.referral_attribution;
+                          const matchesRef =
+                            attr?.referral_profile_id && Number(cp.referral_profile_id) === Number(attr.referral_profile_id);
+                          return (
+                            <option key={cp.id} value={cp.id}>
+                              {matchesRef ? `[Matches Referral: ${attr.owner_name}] ` : ''}
+                              {cp.coupon_code} · {cp.coupon_name} ({cp.discount_type === 'Percentage' ? `${cp.discount_value}%` : `₹${cp.discount_value}`})
+                            </option>
+                          );
+                        })}
                     </select>
                   </div>
                   {assignPreview && (

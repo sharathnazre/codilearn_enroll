@@ -130,7 +130,7 @@ export const AdminLoginPage: React.FC = () => {
           Back to Public Enquiry Page
         </button>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-6">
             <BrandMark branding={branding} variant="login" showTagline className="mb-3" />
             <h1 className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
@@ -166,7 +166,7 @@ export const AdminLoginPage: React.FC = () => {
                 <strong>{!apiAvailable ? 'Hostinger PHP API Connection Error:' : 'Hostinger MariaDB Connection Issue:'}</strong>{' '}
                 {apiWarning || `Unable to verify ${getApiBase()}/health.php and ${getApiBase()}/auth/status.php.`}
               </div>
-              <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="font-mono-tabular text-[11px] opacity-80 truncate">
                   API: {getApiBase()}
                 </span>

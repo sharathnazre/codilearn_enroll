@@ -266,7 +266,7 @@ export const DashboardPage: React.FC = () => {
               );
             })}
           </div>
-          <div>
+          <div className="flex-1 min-w-[130px] sm:flex-initial">
             <label htmlFor="dash-from" className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
               From Date
             </label>
@@ -278,10 +278,10 @@ export const DashboardPage: React.FC = () => {
                 setActivePreset('custom');
                 setDateFrom(e.target.value);
               }}
-              className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </div>
-          <div>
+          <div className="flex-1 min-w-[130px] sm:flex-initial">
             <label htmlFor="dash-to" className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
               To Date
             </label>
@@ -293,7 +293,7 @@ export const DashboardPage: React.FC = () => {
                 setActivePreset('custom');
                 setDateTo(e.target.value);
               }}
-              className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </div>
         </div>
@@ -615,12 +615,12 @@ export const DashboardPage: React.FC = () => {
 
       {/* Charts Row 1 */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Enquiry Growth Trend</h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Daily total enquiries vs. completed submissions
           </p>
-          <div className="mt-4 h-64">
+          <div className="mt-4 h-64 min-w-0">
             {charts?.growth && charts.growth.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={charts.growth}>
@@ -640,10 +640,10 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 lg:col-span-4 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Student vs Professional</h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Audience distribution</p>
-          <div className="mt-4 h-64">
+          <div className="mt-4 h-64 min-w-0">
             {charts?.by_profile && charts.by_profile.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -674,9 +674,9 @@ export const DashboardPage: React.FC = () => {
 
       {/* Charts Row 2 */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Course-Wise Enquiries</h2>
-          <div className="mt-4 h-64">
+          <div className="mt-4 h-64 min-w-0">
             {charts?.by_course && charts.by_course.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={charts.by_course} layout="vertical" margin={{ left: 20 }}>
@@ -695,9 +695,9 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Source-Wise Enquiries</h2>
-          <div className="mt-4 h-64">
+          <div className="mt-4 h-64 min-w-0">
             {charts?.by_source && charts.by_source.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={charts.by_source}>

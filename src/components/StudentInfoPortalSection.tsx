@@ -782,16 +782,16 @@ export const StudentInfoPortalSection: React.FC<StudentInfoPortalSectionProps> =
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
             Personal, Contact &amp; Address
           </h4>
-          <dl className="grid grid-cols-2 gap-3 text-xs">
+          <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
             <div><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 dark:text-white">{p.full_name || '—'}</dd></div>
             <div><dt className="text-slate-500">Date of Birth</dt><dd>{p.date_of_birth ? formatDateOnly(p.date_of_birth) : '—'}</dd></div>
             <div><dt className="text-slate-500">Gender</dt><dd>{p.gender || '—'}</dd></div>
             <div><dt className="text-slate-500">Nationality / Language</dt><dd>{[p.nationality, p.preferred_language].filter(Boolean).join(' · ') || '—'}</dd></div>
             <div><dt className="text-slate-500">Primary Mobile</dt><dd className="font-mono-tabular font-semibold">{p.primary_mobile || '—'}</dd></div>
             <div><dt className="text-slate-500">Alternate Mobile</dt><dd className="font-mono-tabular">{p.alternate_mobile || '—'}</dd></div>
-            <div className="col-span-2"><dt className="text-slate-500">Email</dt><dd>{p.email || '—'}</dd></div>
-            <div className="col-span-2"><dt className="text-slate-500">Current Address</dt><dd>{[p.current_address, p.city, p.state, p.postal_code].filter(Boolean).join(', ') || '—'}</dd></div>
-            <div className="col-span-2"><dt className="text-slate-500">Permanent Address</dt><dd>{p.permanent_address || '—'}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-slate-500">Email</dt><dd className="break-all">{p.email || '—'}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-slate-500">Current Address</dt><dd className="break-words">{[p.current_address, p.city, p.state, p.postal_code].filter(Boolean).join(', ') || '—'}</dd></div>
+            <div className="sm:col-span-2"><dt className="text-slate-500">Permanent Address</dt><dd className="break-words">{p.permanent_address || '—'}</dd></div>
           </dl>
         </div>
 
@@ -823,23 +823,23 @@ export const StudentInfoPortalSection: React.FC<StudentInfoPortalSectionProps> =
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Employment &amp; Emergency Contact
             </h4>
-            <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
+            <dl className="mt-2 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
               <div><dt className="text-slate-500">Employment Status</dt><dd className="font-semibold text-slate-900 dark:text-white">{emp.employment_status}</dd></div>
               {(emp.employment_status === 'Employed' || emp.employment_status === 'Self-employed') && (
                 <div>
                   <dt className="text-slate-500">Organization &amp; Role</dt>
-                  <dd>{[emp.job_designation, emp.company_name].filter(Boolean).join(' at ') || '—'}</dd>
+                  <dd className="break-words">{[emp.job_designation, emp.company_name].filter(Boolean).join(' at ') || '—'}</dd>
                 </div>
               )}
               {(emp.employment_status === 'Employed' || emp.employment_status === 'Self-employed') && (
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <dt className="text-slate-500">Industry &amp; Experience</dt>
                   <dd>{[emp.industry, emp.total_experience ? `Total: ${emp.total_experience}` : '', emp.current_experience ? `Current: ${emp.current_experience}` : ''].filter(Boolean).join(' · ') || '—'}</dd>
                 </div>
               )}
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <dt className="text-slate-500">Emergency Contact</dt>
-                <dd className="font-medium text-slate-900 dark:text-white">
+                <dd className="font-medium text-slate-900 dark:text-white break-words">
                   {emg.contact_name
                     ? `${emg.contact_name} (${emg.relationship}) · ${emg.mobile_number}${emg.alternate_contact ? ` / ${emg.alternate_contact}` : ''}`
                     : '—'}
@@ -1108,7 +1108,7 @@ export const StudentInfoPortalSection: React.FC<StudentInfoPortalSectionProps> =
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <form
             onSubmit={handleRequestCorrections}
-            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 text-xs space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 text-xs space-y-4 max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1148,7 +1148,7 @@ export const StudentInfoPortalSection: React.FC<StudentInfoPortalSectionProps> =
               <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
                 Documents Requiring Re-upload (Optional)
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {DOC_CATEGORIES.map((cat) => {
                   const checked = correctionDocs.includes(cat);
                   return (

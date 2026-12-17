@@ -7,9 +7,11 @@ use App\CouponHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
+use App\Validator;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
+CouponHelper::ensureManualWorkflowSchema($pdo);
 
 $rawCode = (string)($_GET['code'] ?? '');
 $code = CouponHelper::normalizeCode($rawCode);
@@ -24,6 +26,17 @@ $profile = $stmt->fetch();
 
 if (!$profile || !CouponHelper::isReferralProfileActive($profile)) {
     Response::ok(['valid' => false, 'referral_code' => $code, 'owner_name' => null, 'owner_type' => null]);
+}
+
+if (empty($_GET['no_track'])) {
+    $landingUrl = Validator::cleanString((string)($_GET['landing_url'] ?? ''), 500);
+    $referrerUrl = Validator::cleanString((string)($_GET['referrer_url'] ?? ''), 500);
+    CouponHelper::recordReferralVisit(
+        $pdo,
+        $profile,
+        $landingUrl !== '' ? $landingUrl : null,
+        $referrerUrl !== '' ? $referrerUrl : null
+    );
 }
 
 // Public attribution metadata ONLY — NEVER expose any coupon, discount, or fee information

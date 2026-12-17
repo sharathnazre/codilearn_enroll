@@ -123,6 +123,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $resolvedOrigFee = CouponHelper::resolveCourseGrossFee($pdo, (int)$inv['course_id']);
     }
 
+    $refCtx = CouponHelper::resolveReferralContext(
+        $pdo,
+        null,
+        !empty($inv['coupon_id']) ? (int)$inv['coupon_id'] : null,
+        !empty($inv['enquiry_id']) ? (int)$inv['enquiry_id'] : null,
+        !empty($inv['enrolment_id']) ? (int)$inv['enrolment_id'] : null
+    );
+
     Response::ok([
         'csrf_token' => Security::getCsrfToken(),
         'branding' => Settings::getBranding($pdo),
@@ -145,6 +153,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             'original_fee' => $resolvedOrigFee,
             'assigned_coupon_code_hint' => $otpVerified ? (string)$inv['coupon_code_snapshot'] : null,
             'can_remove_coupon' => $otpVerified && in_array((string)$inv['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Reserved'], true),
+            'referral_code' => $refCtx['referral_code'] ?? null,
+            'referral_owner_name' => $refCtx['owner_name'] ?? null,
+            'referral_owner_type' => $refCtx['owner_type'] ?? null,
             // Reveal discount breakdown ONLY when the applicant has explicitly applied the coupon
             'offer_preview' => $showFeePreview ? [
                 'coupon_code' => (string)$inv['coupon_code_snapshot'],

@@ -371,9 +371,11 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <BrandMark branding={branding} variant="header" />
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 px-4 py-3.5 sm:px-6">
+          <div className="min-w-0">
+            <BrandMark branding={branding} variant="header" />
+          </div>
+          <div className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-emerald-700">
             <ShieldCheck className="h-4 w-4" /> Secure Admission Application
           </div>
         </div>
@@ -381,17 +383,17 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6">
         {loading ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-xs">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-10 text-center text-sm text-slate-500 shadow-xs">
             Verifying your secure admission invitation link...
           </div>
         ) : loadError ? (
-          <div className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs">
+          <div className="rounded-2xl border border-red-200 bg-white p-5 sm:p-8 text-center shadow-xs">
             <AlertTriangle className="mx-auto h-10 w-10 text-red-500" />
             <h1 className="mt-3 text-lg font-bold text-slate-900">Link Unavailable</h1>
             <p className="mt-1.5 text-sm text-slate-600">{loadError}</p>
           </div>
         ) : submittedState ? (
-          <div className="rounded-2xl border border-emerald-200 bg-white p-8 shadow-xs space-y-5">
+          <div className="rounded-2xl border border-emerald-200 bg-white p-5 sm:p-8 shadow-xs space-y-5">
             <div className="flex items-start gap-3">
               {submittedState.decision === 'reject' ? (
                 <XCircle className="h-8 w-8 shrink-0 text-amber-600" />
@@ -410,15 +412,15 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
 
             {offerPreview && submittedState.decision === 'accept' ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm space-y-2">
-                <div className="flex justify-between">
+                <div className="flex flex-wrap justify-between gap-2">
                   <span className="text-slate-500">Applied Coupon</span>
                   <span className="font-mono-tabular font-bold">{offerPreview.coupon_code}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap justify-between gap-2">
                   <span className="text-slate-500">Original Fee</span>
                   <span className="font-mono-tabular">₹{Number(offerPreview.original_fee).toLocaleString('en-IN')}</span>
                 </div>
-                <div className="flex justify-between text-emerald-700">
+                <div className="flex flex-wrap justify-between gap-2 text-emerald-700">
                   <span>Applied Discount</span>
                   <span className="font-mono-tabular font-semibold">
                     {offerPreview.discount_type === 'Percentage' && Number(offerPreview.discount_value || 0) > 0
@@ -426,7 +428,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                       : `-₹${Number(offerPreview.discount_amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
-                <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-base">
+                <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-2 font-bold text-base">
                   <span>Final Payable Fee</span>
                   <span className="font-mono-tabular text-[var(--crm-primary)]">
                     ₹{Number(offerPreview.final_payable).toLocaleString('en-IN')}
@@ -438,11 +440,11 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
               </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm space-y-1.5">
-                <div className="flex justify-between">
+                <div className="flex flex-wrap justify-between gap-2">
                   <span className="text-slate-500">Fee Basis</span>
                   <span className="font-semibold">Standard Course Fee (No Coupon Applied)</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex flex-wrap justify-between gap-2">
                   <span className="text-slate-500">Payable Fee</span>
                   <span className="font-mono-tabular font-bold">
                     ₹{Number(activeOriginalFee || 0).toLocaleString('en-IN')}
@@ -457,7 +459,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
         ) : (
           <div className="space-y-6">
             {/* Invitation Overview Banner */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold uppercase tracking-wide text-[var(--crm-primary)]">
@@ -478,7 +480,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
 
             {/* Step 1: Mobile OTP Verification Gate */}
             {!isOtpVerified ? (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-4">
                 <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
                   <Lock className="h-5 w-5 text-[var(--crm-primary)]" />
                   Step 1: Verify Your Mobile Number via OTP
@@ -493,7 +495,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                     value={mobileInput}
                     onChange={(e) => setMobileInput(e.target.value)}
                     placeholder={`Enter full mobile (${session.mobile_masked})`}
-                    className="flex-1 min-w-[220px] rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-tabular"
+                    className="w-full sm:w-auto flex-1 sm:min-w-[220px] rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-tabular"
                   />
                   <button
                     type="submit"
@@ -510,7 +512,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                       6-digit verification OTP sent to <strong>{otpSentHint}</strong>. Valid for 10 minutes.
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <div className="relative flex-1 min-w-[200px]">
+                      <div className="relative w-full sm:w-auto flex-1 sm:min-w-[200px]">
                         <KeyRound className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                         <input
                           required
@@ -535,15 +537,22 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
             ) : (
               <form onSubmit={handleSubmitApplication} className="space-y-6">
                 {/* 1. Application Summary, Applicant Details & Fee Details */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-base font-bold text-slate-900">
                       <Tag className="h-5 w-5 text-[var(--crm-primary)]" />
                       Application Details &amp; Course Fee Summary
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Mobile Verified
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {session.referral_owner_name && (
+                        <span className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-900">
+                          Referred by <strong>{session.referral_owner_name}</strong> ({session.referral_code})
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Mobile Verified
+                      </span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
@@ -617,7 +626,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                       </select>
                     </div>
 
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex items-center justify-between">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                           Original Course Fee
@@ -635,12 +644,17 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
 
                 {/* 2. Coupon Code Section (Rendered cleanly in Review / Submission Area) */}
                 {hasAssignedCoupon && (
-                  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-3">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-sm font-bold text-slate-900">Have a coupon code?</div>
                         <p className="text-xs text-slate-600">
                           Enter your assigned coupon code manually and click <strong>Apply Coupon</strong> to calculate your discounted payable fee.
+                          {session.referral_owner_name && (
+                            <span className="ml-1 text-sky-800">
+                              (Referred by <strong>{session.referral_owner_name}</strong> · <span className="font-mono-tabular">{session.referral_code}</span>)
+                            </span>
+                          )}
                         </p>
                       </div>
                       {session.assigned_coupon_code_hint && !offerPreview && (
@@ -662,7 +676,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                         }}
                         disabled={applyingCoupon || removingCoupon}
                         placeholder="Enter coupon code"
-                        className="flex-1 min-w-[200px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono-tabular uppercase"
+                        className="w-full sm:w-auto flex-1 sm:min-w-[200px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono-tabular uppercase"
                       />
                       <button
                         type="button"
@@ -703,7 +717,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                 )}
 
                 {/* 3. Updated Financial Summary */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-3">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700">
                       Updated Financial Summary
@@ -768,7 +782,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                 </div>
 
                 {/* 4. Final Acceptance Checkbox & 5. Submit Application */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xs space-y-4">
                   {offerPreview ? (
                     <div className="flex flex-wrap gap-3 text-xs">
                       <label className="flex items-center gap-2 cursor-pointer font-semibold">
@@ -855,7 +869,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                     <button
                       type="submit"
                       disabled={submitting || !consentAccepted || (offerDecision === 'accept' && !offerPreview)}
-                      className="rounded-xl bg-[var(--crm-btn-bg)] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[var(--crm-primary-hover)] disabled:opacity-50"
+                      className="w-full sm:w-auto rounded-xl bg-[var(--crm-btn-bg)] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[var(--crm-primary-hover)] disabled:opacity-50"
                     >
                       {submitting ? 'Submitting...' : 'Submit Application'}
                     </button>

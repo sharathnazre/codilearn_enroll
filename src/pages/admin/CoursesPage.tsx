@@ -350,7 +350,7 @@ export const CoursesPage: React.FC = () => {
   return (
     <AdminLayout title="Courses, Curriculum, Attachments & Statuses" breadcrumb="Catalog">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-full sm:w-fit dark:bg-slate-800">
           {(['courses', 'categories', 'statuses'] as const).map((t) => (
             <button
               key={t}
@@ -425,7 +425,7 @@ export const CoursesPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">Code</label>
                   <input
@@ -444,7 +444,7 @@ export const CoursesPage: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">Mode</label>
                   <select
@@ -714,7 +714,7 @@ export const CoursesPage: React.FC = () => {
             </form>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
@@ -786,7 +786,7 @@ export const CoursesPage: React.FC = () => {
             </div>
           )}
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
@@ -821,8 +821,8 @@ export const CoursesPage: React.FC = () => {
 
       {/* Course Attachments & Resource Links Modal */}
       {attachmentsCourse && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -918,7 +918,7 @@ export const CoursesPage: React.FC = () => {
                       ? `/${String(att.stored_path).replace(/^\/+/, '')}`
                       : '#';
                     return (
-                      <div key={att.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+                      <div key={att.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-xs">
                         <div className="flex items-center gap-2.5 min-w-0">
                           {renderAttachmentIcon(att.file_type)}
                           <div className="min-w-0">

@@ -91,6 +91,7 @@ final class SchemaInspector
         'crm_referral_attributions',
         'crm_coupon_audit_logs',
         'crm_coupon_invitations',
+        'crm_referral_visits',
     ];
 
     public const RUNTIME_PRIVILEGES = [
@@ -330,7 +331,7 @@ final class SchemaInspector
                 ['name' => 'id', 'expected_type' => 'int unsigned PK'],
                 ['name' => 'referral_code', 'expected_type' => 'varchar(48) UNIQUE'],
                 ['name' => 'owner_name', 'expected_type' => 'varchar(140)'],
-                ['name' => 'owner_type', 'expected_type' => "enum('Trainer','Counsellor','Partner')"],
+                ['name' => 'owner_type', 'expected_type' => "enum('Trainer','Counsellor','Employee','Partner','Other')"],
                 ['name' => 'email', 'expected_type' => 'varchar(160)'],
                 ['name' => 'phone', 'expected_type' => 'varchar(25)'],
                 ['name' => 'eligible_course_ids_json', 'expected_type' => 'text'],
@@ -343,6 +344,7 @@ final class SchemaInspector
                 ['name' => 'category', 'expected_type' => "enum('Campaign','Individual','Referral')"],
                 ['name' => 'discount_type', 'expected_type' => "enum('Fixed Amount','Percentage')"],
                 ['name' => 'discount_value', 'expected_type' => 'decimal(12,2)'],
+                ['name' => 'max_usage_per_student', 'expected_type' => 'int unsigned NULL', 'sql_add' => 'ALTER TABLE `crm_coupons` ADD COLUMN `max_usage_per_student` INT UNSIGNED NULL DEFAULT NULL AFTER `usage_limit`;'],
                 ['name' => 'status', 'expected_type' => "enum('Draft','Active','Expired','Disabled')"],
             ],
             'crm_coupon_assignments' => [
@@ -381,6 +383,13 @@ final class SchemaInspector
                 ['name' => 'pending_enrolment_at', 'expected_type' => 'datetime NULL', 'sql_add' => 'ALTER TABLE `crm_coupon_invitations` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`;'],
                 ['name' => 'application_submitted_at', 'expected_type' => 'datetime NULL', 'sql_add' => 'ALTER TABLE `crm_coupon_invitations` ADD COLUMN `application_submitted_at` DATETIME NULL AFTER `pending_enrolment_at`;'],
                 ['name' => 'expires_at', 'expected_type' => 'datetime'],
+            ],
+            'crm_referral_visits' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'referral_profile_id', 'expected_type' => 'int unsigned FK'],
+                ['name' => 'referral_code', 'expected_type' => 'varchar(48)'],
+                ['name' => 'visitor_hash', 'expected_type' => 'char(64)'],
+                ['name' => 'created_at', 'expected_type' => 'datetime'],
             ],
         ];
     }

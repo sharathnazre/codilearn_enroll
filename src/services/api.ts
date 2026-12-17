@@ -937,16 +937,34 @@ export const api = {
       migration_required?: boolean;
       profiles: any[];
       attributions: any[];
-      summary: { total_profiles: number; active_profiles: number; total_enquiries: number; confirmed_enrolments: number };
+      summary: {
+        total_profiles: number;
+        active_profiles: number;
+        total_visits?: number;
+        total_enquiries: number;
+        coupons_assigned?: number;
+        coupons_applied?: number;
+        applications_accepted?: number;
+        confirmed_enrolments: number;
+        redeemed_coupons?: number;
+        total_discount_granted?: number;
+      };
       staff_users: any[];
       can_manage?: boolean;
     }>('coupons/referrals.php', { query }),
   saveReferral: (payload: Record<string, any>) =>
     request<any>('coupons/referrals.php', { method: 'POST', body: payload }),
-  resolvePublicReferral: (code: string) =>
+  resolvePublicReferral: (code: string, meta?: { landing_url?: string; referrer_url?: string; no_track?: boolean }) =>
     request<{ valid: boolean; referral_code: string | null; owner_name: string | null; owner_type: string | null }>(
       'coupons/referral-resolve.php',
-      { query: { code } }
+      {
+        query: {
+          code,
+          landing_url: meta?.landing_url || undefined,
+          referrer_url: meta?.referrer_url || undefined,
+          no_track: meta?.no_track ? 1 : undefined,
+        },
+      }
     ),
   getCouponReports: (query: Record<string, any> = {}) =>
     request<any>('coupons/reports.php', { query }),

@@ -12,6 +12,7 @@ use App\Validator;
 
 Security::requireMethod('GET');
 $pdo = crm_db();
+CouponHelper::ensureManualWorkflowSchema($pdo);
 $user = Auth::requireAnyPermission($pdo, ['coupons.view', 'coupons.assign', 'coupons.manage', 'coupons.reports']);
 
 if (!CouponHelper::tablesReady($pdo)) {
@@ -162,6 +163,7 @@ foreach ($rows as $row) {
     $row['max_discount_amount'] = $row['max_discount_amount'] !== null ? (float)$row['max_discount_amount'] : null;
     $row['min_eligible_fee'] = (float)$row['min_eligible_fee'];
     $row['usage_limit'] = $row['usage_limit'] !== null ? (int)$row['usage_limit'] : null;
+    $row['max_usage_per_student'] = isset($row['max_usage_per_student']) && $row['max_usage_per_student'] !== null ? (int)$row['max_usage_per_student'] : null;
     $row['used_count'] = (int)$row['used_count'];
     $row['total_assigned_count'] = (int)($row['total_assigned_count'] ?? 0);
     $row['pending_assigned_count'] = (int)($row['pending_assigned_count'] ?? 0);
@@ -264,12 +266,20 @@ if (!$forEnrolment) {
     if ($hasInvTable) {
         $invRows = $pdo->query(
             "SELECT ci.*, eq.enquiry_code, eq.status_name AS enquiry_status, crs.name AS course_name,
-                    en.admission_number, en.enrolment_status, adm.full_name AS created_by_name
+                    en.admission_number, en.enrolment_status, adm.full_name AS created_by_name,
+                    COALESCE(rp.id, rp_enq.id) AS referral_profile_id,
+                    COALESCE(rp.referral_code, ra_enq.referral_code) AS referral_code,
+                    COALESCE(rp.owner_name, rp_enq.owner_name) AS referral_owner_name,
+                    COALESCE(rp.owner_type, rp_enq.owner_type) AS referral_owner_type
              FROM crm_coupon_invitations ci
              LEFT JOIN crm_enquiries eq ON eq.id = ci.enquiry_id
              LEFT JOIN crm_courses crs ON crs.id = ci.course_id
              LEFT JOIN crm_enrolments en ON en.id = ci.enrolment_id
              LEFT JOIN crm_admins adm ON adm.id = ci.created_by_admin_id
+             LEFT JOIN crm_coupons c ON c.id = ci.coupon_id
+             LEFT JOIN crm_referral_profiles rp ON rp.id = c.referral_profile_id
+             LEFT JOIN crm_referral_attributions ra_enq ON ra_enq.enquiry_id = ci.enquiry_id
+             LEFT JOIN crm_referral_profiles rp_enq ON rp_enq.id = ra_enq.referral_profile_id
              ORDER BY ci.created_at DESC, ci.id DESC
              LIMIT 100"
         )->fetchAll();

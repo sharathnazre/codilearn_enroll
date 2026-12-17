@@ -71,16 +71,36 @@ function getFeeStatusBadgeClass(status?: string | null): string {
 }
 
 export const FeesPage: React.FC = () => {
-  const { navigate, user, hasPermission, toast } = useApp();
+  const { navigate, routeSearch, user, hasPermission, toast } = useApp();
   const canConfigure = hasPermission('fees.configure') && user?.role_slug !== 'management_readonly';
   const canCollect = hasPermission('fees.collect') && user?.role_slug !== 'management_readonly';
   const canDiscounts = hasPermission('fees.discounts') && user?.role_slug !== 'management_readonly';
   const canRefunds = hasPermission('fees.refunds') && user?.role_slug !== 'management_readonly';
   const canExport = hasPermission('fees.reports') || hasPermission('reports.export');
+  const canViewLedger = hasPermission('fees.view') || hasPermission('fees.reports');
+  const canViewAdjustments = hasPermission('fees.view') || hasPermission('fees.discounts') || hasPermission('fees.refunds');
+  const canViewStructures = hasPermission('fees.configure') || hasPermission('fees.view');
+  const defaultTab: 'accounts' | 'dues' | 'adjustments' | 'structures' = canViewLedger ? 'accounts' : 'structures';
 
-  const [activeTab, setActiveTab] = useState<'accounts' | 'dues' | 'adjustments' | 'structures'>(
-    hasPermission('fees.view') || hasPermission('fees.reports') ? 'accounts' : 'structures'
+  const resolveFeeTab = useCallback(
+    (searchStr: string): 'accounts' | 'dues' | 'adjustments' | 'structures' => {
+      const requested = new URLSearchParams(searchStr).get('tab');
+      if (requested === 'accounts' && canViewLedger) return 'accounts';
+      if (requested === 'dues' && canViewLedger) return 'dues';
+      if (requested === 'adjustments' && canViewAdjustments) return 'adjustments';
+      if (requested === 'structures' && canViewStructures) return 'structures';
+      return defaultTab;
+    },
+    [canViewAdjustments, canViewLedger, canViewStructures, defaultTab]
   );
+
+  const [activeTab, setActiveTab] = useState<'accounts' | 'dues' | 'adjustments' | 'structures'>(() =>
+    resolveFeeTab(routeSearch)
+  );
+
+  useEffect(() => {
+    setActiveTab(resolveFeeTab(routeSearch));
+  }, [resolveFeeTab, routeSearch]);
   const [migrationRequired, setMigrationRequired] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -408,24 +428,27 @@ export const FeesPage: React.FC = () => {
       )}
 
       {/* Navigation Tabs */}
-      <div className="mb-5 flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
+      <div className="mb-5 flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-full sm:w-fit max-w-full dark:bg-slate-800">
         {[
-          { id: 'accounts', label: 'Student Fee Accounts', show: hasPermission('fees.view') || hasPermission('fees.reports') },
-          { id: 'dues', label: `Upcoming & Overdue Dues (${upcomingDues.length})`, show: hasPermission('fees.view') || hasPermission('fees.reports') },
+          { id: 'accounts', label: 'Student Fee Accounts', show: canViewLedger },
+          { id: 'dues', label: `Upcoming & Overdue Dues (${upcomingDues.length})`, show: canViewLedger },
           {
             id: 'adjustments',
             label: `Discounts & Refunds (${summary.pending_adjustments_count + summary.pending_refunds_count})`,
-            show: hasPermission('fees.view') || hasPermission('fees.discounts') || hasPermission('fees.refunds'),
+            show: canViewAdjustments,
           },
-          { id: 'structures', label: 'Course Fee Setup', show: hasPermission('fees.configure') || hasPermission('fees.view') },
+          { id: 'structures', label: 'Course Fee Setup', show: canViewStructures },
         ]
           .filter((t) => t.show)
           .map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id as any)}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              onClick={() => {
+                setActiveTab(t.id as any);
+                navigate(`/fees/?tab=${t.id}`, { replace: true });
+              }}
+              className={`rounded-md px-3.5 py-2 sm:py-1.5 text-xs font-medium transition-colors ${
                 activeTab === t.id
                   ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
@@ -445,7 +468,7 @@ export const FeesPage: React.FC = () => {
       {/* TAB 1: STUDENT FEE ACCOUNTS */}
       {activeTab === 'accounts' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="relative sm:col-span-2">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
@@ -636,9 +659,9 @@ export const FeesPage: React.FC = () => {
 
           {/* Course-Wise Revenue BarChart */}
           {courseBreakdown.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-4">Course-Wise Collection vs. Outstanding</h3>
-              <div className="h-64">
+              <div className="h-64 min-w-0 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={courseBreakdown}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -947,7 +970,7 @@ export const FeesPage: React.FC = () => {
                   Max Collectible: <strong className="font-mono-tabular">₹{payAccount.outstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Payment Type *</label>
                   <select
@@ -975,7 +998,7 @@ export const FeesPage: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Date *</label>
                   <input
@@ -1001,7 +1024,7 @@ export const FeesPage: React.FC = () => {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">
                     Transaction Ref / UTR{' '}
@@ -1064,9 +1087,9 @@ export const FeesPage: React.FC = () => {
 
       {/* Course Fee Structure Editor Modal */}
       {editingStructure && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Fee Configuration · {editingStructure.course_name}
               </h3>
@@ -1075,7 +1098,7 @@ export const FeesPage: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveStructure} className="mt-4 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Standard Course Fee (INR)</label>
                   <input

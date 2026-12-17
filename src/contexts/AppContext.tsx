@@ -133,6 +133,7 @@ const FALLBACK_PUBLIC_BUNDLE: PublicSiteBundle = {
 
 interface AppContextValue {
   route: string;
+  routeSearch: string;
   navigate: (path: string, options?: { replace?: boolean }) => void;
   user: AdminUser | null;
   authLoading: boolean;
@@ -158,10 +159,16 @@ function normalizeRouteFromLocation(): string {
   return stripBasePath(window.location.pathname);
 }
 
+function normalizeSearchFromLocation(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.search || '';
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialEnv = detectRuntimeEnvironment();
   const initialPreview = initialEnv === 'preview';
   const [route, setRoute] = useState<string>(() => normalizeRouteFromLocation());
+  const [routeSearch, setRouteSearch] = useState<string>(() => normalizeSearchFromLocation());
   const [user, setUser] = useState<AdminUser | null>(null);
   const [authLoading, setAuthLoading] = useState(!initialPreview);
   const [runtimeEnv] = useState<RuntimeEnvironment>(initialEnv);
@@ -188,17 +195,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const navigate = useCallback((nextPath: string, options?: { replace?: boolean }) => {
     const internal = stripBasePath(nextPath);
     const browserUrl = buildAppPath(nextPath);
+    let nextSearch = '';
+    try {
+      nextSearch = new URL(browserUrl, window.location.origin).search || '';
+    } catch {
+      const qIdx = nextPath.indexOf('?');
+      nextSearch = qIdx >= 0 ? nextPath.slice(qIdx) : '';
+    }
     if (options?.replace) {
       window.history.replaceState({}, '', browserUrl);
     } else {
       window.history.pushState({}, '', browserUrl);
     }
     setRoute(internal);
+    setRouteSearch(nextSearch);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   useEffect(() => {
-    const onPop = () => setRoute(normalizeRouteFromLocation());
+    const onPop = () => {
+      setRoute(normalizeRouteFromLocation());
+      setRouteSearch(normalizeSearchFromLocation());
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -372,6 +390,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         route,
+        routeSearch,
         navigate,
         user,
         authLoading,

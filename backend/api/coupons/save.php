@@ -21,6 +21,7 @@ if (Auth::isReadOnlyRole($user)) {
 }
 
 SchemaCompat::requireTable($pdo, 'crm_coupons', 'Coupons & Offers', 'v2026_12_16_0012');
+CouponHelper::ensureManualWorkflowSchema($pdo);
 
 $body = Security::getJsonBody();
 $action = Validator::cleanString($body['action'] ?? 'create', 30);
@@ -136,22 +137,23 @@ if ($action === 'duplicate') {
         Response::error('Source coupon not found.', 404);
     }
     $newCode = CouponHelper::generateUniqueCouponCode($pdo, substr((string)$src['coupon_code'], 0, 5));
+    $hasPerStuDup = SchemaCompat::hasColumn($pdo, 'crm_coupons', 'max_usage_per_student');
     $ins = $pdo->prepare(
         "INSERT INTO crm_coupons (
             coupon_code, coupon_name, category, discount_type, discount_value,
             max_discount_amount, min_eligible_fee, applicable_course_ids_json,
             referral_profile_id, target_enquiry_id, target_student_mobile, target_student_email,
-            valid_from, valid_until, usage_limit, used_count,
+            valid_from, valid_until, usage_limit, " . ($hasPerStuDup ? "max_usage_per_student, " : "") . "used_count,
             combinable_with_other_discounts, status, terms_conditions, created_by_admin_id
          ) VALUES (
             :code, :name, :cat, :dtype, :dval,
             :mcap, :minf, :courses,
             :rpid, :teid, :tmob, :temail,
-            :vf, :vu, :ulim, 0,
+            :vf, :vu, :ulim, " . ($hasPerStuDup ? ":mps, " : "") . "0,
             :comb, 'Draft', :terms, :by_id
          )"
     );
-    $ins->execute([
+    $dupExec = [
         ':code' => $newCode,
         ':name' => substr((string)$src['coupon_name'] . ' (Copy)', 0, 140),
         ':cat' => (string)$src['category'],
@@ -170,7 +172,11 @@ if ($action === 'duplicate') {
         ':comb' => (int)$src['combinable_with_other_discounts'],
         ':terms' => $src['terms_conditions'],
         ':by_id' => (int)$user['id'],
-    ]);
+    ];
+    if ($hasPerStuDup) {
+        $dupExec[':mps'] = isset($src['max_usage_per_student']) && $src['max_usage_per_student'] !== null ? (int)$src['max_usage_per_student'] : null;
+    }
+    $ins->execute($dupExec);
     $newId = (int)$pdo->lastInsertId();
     CouponHelper::logAudit($pdo, $newId, null, null, null, 'admin', (int)$user['id'], 'duplicated', "Duplicated {$src['coupon_code']} into {$newCode} (Draft).");
     Response::ok(['id' => $newId, 'coupon_code' => $newCode], 'Coupon duplicated as Draft.', 201);
@@ -246,6 +252,9 @@ $validUntil = array_key_exists('valid_until', $body)
 $usageLimit = array_key_exists('usage_limit', $body)
     ? (is_numeric($body['usage_limit']) && (int)$body['usage_limit'] > 0 ? (int)$body['usage_limit'] : null)
     : ($existing && $existing['usage_limit'] !== null ? (int)$existing['usage_limit'] : null);
+$maxUsagePerStudent = array_key_exists('max_usage_per_student', $body)
+    ? (is_numeric($body['max_usage_per_student']) && (int)$body['max_usage_per_student'] > 0 ? (int)$body['max_usage_per_student'] : null)
+    : ($existing && isset($existing['max_usage_per_student']) && $existing['max_usage_per_student'] !== null ? (int)$existing['max_usage_per_student'] : null);
 
 // Individual coupons default to single-use (usage_limit = 1) unless explicitly set higher
 if ($category === 'Individual' && $usageLimit === null) {
@@ -307,23 +316,25 @@ if ((int)$dupStmt->fetchColumn() > 0) {
     Response::error("Coupon code {$couponCode} is already in use.", 409);
 }
 
+$hasPerStuCol = SchemaCompat::hasColumn($pdo, 'crm_coupons', 'max_usage_per_student');
+
 if ($action === 'create') {
     $ins = $pdo->prepare(
         "INSERT INTO crm_coupons (
             coupon_code, coupon_name, category, discount_type, discount_value,
             max_discount_amount, min_eligible_fee, applicable_course_ids_json,
             referral_profile_id, target_enquiry_id, target_student_mobile, target_student_email,
-            valid_from, valid_until, usage_limit, used_count,
+            valid_from, valid_until, usage_limit, " . ($hasPerStuCol ? "max_usage_per_student, " : "") . "used_count,
             combinable_with_other_discounts, status, terms_conditions, created_by_admin_id
          ) VALUES (
             :code, :name, :cat, :dtype, :dval,
             :mcap, :minf, :courses,
             :rpid, :teid, :tmob, :temail,
-            :vf, :vu, :ulim, 0,
+            :vf, :vu, :ulim, " . ($hasPerStuCol ? ":mps, " : "") . "0,
             :comb, :st, :terms, :by_id
          )"
     );
-    $ins->execute([
+    $insExec = [
         ':code' => $couponCode,
         ':name' => $couponName,
         ':cat' => $category,
@@ -343,7 +354,11 @@ if ($action === 'create') {
         ':st' => $status,
         ':terms' => $terms !== '' ? $terms : null,
         ':by_id' => (int)$user['id'],
-    ]);
+    ];
+    if ($hasPerStuCol) {
+        $insExec[':mps'] = $maxUsagePerStudent;
+    }
+    $ins->execute($insExec);
     $newId = (int)$pdo->lastInsertId();
 
     CouponHelper::logAudit($pdo, $newId, null, $referralProfileId, null, 'admin', (int)$user['id'], 'created', "Created {$category} coupon {$couponCode} ({$couponName}).");
@@ -370,12 +385,13 @@ $upd = $pdo->prepare(
          valid_from = :vf,
          valid_until = :vu,
          usage_limit = :ulim,
+         " . ($hasPerStuCol ? "max_usage_per_student = :mps," : "") . "
          combinable_with_other_discounts = :comb,
          status = :st,
          terms_conditions = :terms
      WHERE id = :id"
 );
-$upd->execute([
+$updExec = [
     ':code' => $couponCode,
     ':name' => $couponName,
     ':cat' => $category,
@@ -395,7 +411,11 @@ $upd->execute([
     ':st' => $status,
     ':terms' => $terms !== '' ? $terms : null,
     ':id' => $id,
-]);
+];
+if ($hasPerStuCol) {
+    $updExec[':mps'] = $maxUsagePerStudent;
+}
+$upd->execute($updExec);
 
 CouponHelper::logAudit(
     $pdo,

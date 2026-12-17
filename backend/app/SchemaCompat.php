@@ -15,6 +15,12 @@ final class SchemaCompat
     private static array $tableCache = [];
     private static array $columnCache = [];
 
+    public static function resetCache(): void
+    {
+        self::$tableCache = [];
+        self::$columnCache = [];
+    }
+
     public static function hasTable(PDO $pdo, string $table): bool
     {
         if (array_key_exists($table, self::$tableCache)) {

@@ -58,14 +58,14 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
       : 'Course Fee Installment / Payment';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 print:bg-white print:p-0">
-      <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[92vh] overflow-y-auto print:max-h-none print:border-none print:shadow-none print:bg-white print:text-slate-900">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800 print:hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 print:bg-white print:p-0">
+      <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90dvh] overflow-y-auto print:max-h-none print:border-none print:shadow-none print:bg-white print:text-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 pb-3 dark:border-slate-800 print:hidden">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
             {receipt?.receipt_type_label || 'Fee Payment Receipt'}{' '}
             {receipt?.receipt_number ? `· ${receipt.receipt_number}` : ''}
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isOfficial && (
               <>
                 <a
@@ -144,7 +144,7 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
                   {[receipt.institute?.phone, receipt.institute?.email].filter(Boolean).join(' · ')}
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-left sm:text-right">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   {receipt.receipt_type_label || 'Official Fee Receipt'}
                 </div>
@@ -155,7 +155,7 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
                 {receipt.generated_at && (
                   <div className="text-[11px] text-slate-400">Generated: {receipt.generated_at}</div>
                 )}
-                <div className="mt-1 flex items-center justify-end gap-1.5">
+                <div className="mt-1 flex items-center justify-start sm:justify-end gap-1.5">
                   <span
                     className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${
                       receipt.is_reversed
@@ -200,7 +200,7 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-500 dark:bg-slate-950">
                   <tr>

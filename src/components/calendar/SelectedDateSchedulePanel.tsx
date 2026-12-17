@@ -125,15 +125,15 @@ export const SelectedDateSchedulePanel: React.FC<SelectedDateSchedulePanelProps>
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           {/* Left: Time + Content */}
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <div className="w-24 shrink-0 pt-0.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
+            <div className="flex w-full items-center justify-between gap-2 sm:block sm:w-24 sm:shrink-0 sm:pt-0.5">
               <div className="flex items-center gap-1.5">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${getDotClass(ev, overdue)}`} />
                 <span className="font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
                   {ev.time ? ev.time.slice(0, 5) : 'All Day'}
                 </span>
               </div>
-              <div className="mt-0.5 pl-3.5 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="sm:mt-0.5 sm:pl-3.5 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                 {ev.time
                   ? `${formatTimeRange(ev).split('–')[1]?.trim() || ''} (${ev.duration_minutes}m)`
                   : 'Unscheduled'}
@@ -303,7 +303,7 @@ export const SelectedDateSchedulePanel: React.FC<SelectedDateSchedulePanelProps>
       className="mt-6 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4 dark:border-slate-800">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <CalendarIcon className="h-4 w-4 text-[var(--crm-primary)]" />
@@ -398,7 +398,7 @@ export const SelectedDateSchedulePanel: React.FC<SelectedDateSchedulePanelProps>
       </div>
 
       {/* Filters Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/40">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-950/40">
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
             {[
@@ -477,7 +477,7 @@ export const SelectedDateSchedulePanel: React.FC<SelectedDateSchedulePanelProps>
       </div>
 
       {/* Body */}
-      <div className="p-5">
+      <div className="p-4 sm:p-5">
         {loading ? (
           <div className="space-y-3" aria-busy="true">
             {[1, 2, 3].map((row) => (

@@ -105,7 +105,7 @@ function getReferralStatusClass(status: string): string {
 }
 
 export const CouponsReferralsPage: React.FC = () => {
-  const { user, hasPermission, navigate, toast } = useApp();
+  const { user, hasPermission, navigate, routeSearch, toast } = useApp();
   const isReadOnly = user?.role_slug === 'management_readonly';
 
   const canViewCoupons =
@@ -129,7 +129,18 @@ export const CouponsReferralsPage: React.FC = () => {
     hasPermission('coupons.view');
 
   const defaultTab = canViewCoupons ? 'coupons' : canViewReferrals ? 'referrals' : 'reports';
-  const [activeTab, setActiveTab] = useState<'coupons' | 'referrals' | 'reports'>(defaultTab);
+  const resolveCouponTab = useCallback(
+    (searchStr: string): 'coupons' | 'referrals' | 'reports' => {
+      const requested = new URLSearchParams(searchStr).get('tab');
+      if (requested === 'coupons' && canViewCoupons) return 'coupons';
+      if (requested === 'referrals' && canViewReferrals) return 'referrals';
+      if (requested === 'reports' && canViewReports) return 'reports';
+      return defaultTab;
+    },
+    [canViewCoupons, canViewReferrals, canViewReports, defaultTab]
+  );
+
+  const [activeTab, setActiveTab] = useState<'coupons' | 'referrals' | 'reports'>(() => resolveCouponTab(routeSearch));
   const [migrationRequired, setMigrationRequired] = useState(false);
 
   // Coupons tab state
@@ -225,6 +236,7 @@ export const CouponsReferralsPage: React.FC = () => {
   const [cValidFrom, setCValidFrom] = useState('');
   const [cValidUntil, setCValidUntil] = useState('');
   const [cUsageLimit, setCUsageLimit] = useState('');
+  const [cMaxUsagePerStudent, setCMaxUsagePerStudent] = useState('');
   const [cCombinable, setCCombinable] = useState(false);
   const [cStatus, setCStatus] = useState<CouponMasterStatus>('Active');
   const [cTerms, setCTerms] = useState('');
@@ -237,13 +249,24 @@ export const CouponsReferralsPage: React.FC = () => {
   const [referralSummary, setReferralSummary] = useState({
     total_profiles: 0,
     active_profiles: 0,
+    total_visits: 0,
     total_enquiries: 0,
+    coupons_assigned: 0,
+    coupons_applied: 0,
+    applications_accepted: 0,
     confirmed_enrolments: 0,
+    redeemed_coupons: 0,
+    total_discount_granted: 0,
   });
   const [staffUsers, setStaffUsers] = useState<any[]>([]);
   const [refSearch, setRefSearch] = useState('');
   const [refOwnerTypeFilter, setRefOwnerTypeFilter] = useState('');
   const [refStatusFilter, setRefStatusFilter] = useState('');
+  const [refCourseFilter, setRefCourseFilter] = useState('');
+  const [refCouponStatusFilter, setRefCouponStatusFilter] = useState('');
+  const [refEnrolmentStatusFilter, setRefEnrolmentStatusFilter] = useState('');
+  const [refDateFrom, setRefDateFrom] = useState('');
+  const [refDateTo, setRefDateTo] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   // Referral Create / Edit Modal
@@ -261,6 +284,18 @@ export const CouponsReferralsPage: React.FC = () => {
   const [rMaxReferrals, setRMaxReferrals] = useState('');
   const [rStatus, setRStatus] = useState<ReferralStatus>('Active');
   const [rNotes, setRNotes] = useState('');
+  const [rLinkCouponEnabled, setRLinkCouponEnabled] = useState(false);
+  const [rCouponId, setRCouponId] = useState<number | null>(null);
+  const [rCouponCode, setRCouponCode] = useState('');
+  const [rCouponName, setRCouponName] = useState('');
+  const [rCouponDiscountType, setRCouponDiscountType] = useState<CouponDiscountType>('Fixed Amount');
+  const [rCouponDiscountValue, setRCouponDiscountValue] = useState('');
+  const [rCouponMaxCap, setRCouponMaxCap] = useState('');
+  const [rCouponMinFee, setRCouponMinFee] = useState('0');
+  const [rCouponUsageLimit, setRCouponUsageLimit] = useState('');
+  const [rCouponMaxPerStudent, setRCouponMaxPerStudent] = useState('1');
+  const [rCouponStatus, setRCouponStatus] = useState<CouponMasterStatus>('Active');
+  const [rCouponTerms, setRCouponTerms] = useState('');
   const [savingReferral, setSavingReferral] = useState(false);
 
   // Reports tab state
@@ -269,6 +304,8 @@ export const CouponsReferralsPage: React.FC = () => {
   const [repDateTo, setRepDateTo] = useState('');
   const [repCategory, setRepCategory] = useState('');
   const [repStatus, setRepStatus] = useState('');
+  const [repReferralId, setRepReferralId] = useState('');
+  const [repCourseId, setRepCourseId] = useState('');
   const [reportData, setReportData] = useState<any>(null);
 
   const loadCoupons = useCallback(async () => {
@@ -323,13 +360,18 @@ export const CouponsReferralsPage: React.FC = () => {
           search: refSearch.trim() || undefined,
           owner_type: refOwnerTypeFilter || undefined,
           status: refStatusFilter || undefined,
+          course_id: refCourseFilter || undefined,
+          coupon_status: refCouponStatusFilter || undefined,
+          enrolment_status: refEnrolmentStatusFilter || undefined,
+          date_from: refDateFrom || undefined,
+          date_to: refDateTo || undefined,
         }),
         courses.length === 0 ? api.listCourses(true).catch(() => null) : Promise.resolve(null),
       ]);
       setMigrationRequired(Boolean(res.data.migration_required));
       setReferralProfiles(res.data.profiles || []);
       setAttributions(res.data.attributions || []);
-      if (res.data.summary) setReferralSummary(res.data.summary);
+      if (res.data.summary) setReferralSummary((prev) => ({ ...prev, ...res.data.summary }));
       setStaffUsers(res.data.staff_users || []);
       if (crsRes?.data?.courses) {
         setCourses(crsRes.data.courses);
@@ -339,7 +381,19 @@ export const CouponsReferralsPage: React.FC = () => {
     } finally {
       setLoadingReferrals(false);
     }
-  }, [canViewReferrals, refSearch, refOwnerTypeFilter, refStatusFilter, courses.length, toast]);
+  }, [
+    canViewReferrals,
+    refSearch,
+    refOwnerTypeFilter,
+    refStatusFilter,
+    refCourseFilter,
+    refCouponStatusFilter,
+    refEnrolmentStatusFilter,
+    refDateFrom,
+    refDateTo,
+    courses.length,
+    toast,
+  ]);
 
   const loadReports = useCallback(async () => {
     if (!canViewReports) return;
@@ -350,6 +404,8 @@ export const CouponsReferralsPage: React.FC = () => {
         date_to: repDateTo || undefined,
         category: repCategory || undefined,
         status: repStatus || undefined,
+        referral_profile_id: repReferralId || undefined,
+        course_id: repCourseId || undefined,
       });
       setMigrationRequired(Boolean(res.data.migration_required));
       setReportData(res.data);
@@ -358,18 +414,35 @@ export const CouponsReferralsPage: React.FC = () => {
     } finally {
       setLoadingReports(false);
     }
-  }, [canViewReports, repDateFrom, repDateTo, repCategory, repStatus, toast]);
+  }, [canViewReports, repDateFrom, repDateTo, repCategory, repStatus, repReferralId, repCourseId, toast]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(routeSearch);
+    const nextTab = resolveCouponTab(routeSearch);
+    setActiveTab(nextTab);
+    const action = params.get('action');
+    if (action === 'create' && canCreateCoupon) {
+      setActiveTab('coupons');
+      openCouponModal();
+      navigate('/coupons/?tab=coupons', { replace: true });
+    } else if (action === 'assign' && canAssignCoupon) {
+      setActiveTab('coupons');
+      openAssignEnquiryModal();
+      navigate('/coupons/?tab=coupons', { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeSearch, resolveCouponTab, canCreateCoupon, canAssignCoupon]);
 
   useEffect(() => {
     if (activeTab === 'coupons') loadCoupons();
     else if (activeTab === 'referrals') loadReferrals();
     else if (activeTab === 'reports') {
       loadReports();
-      if (canViewCoupons && auditLogs.length === 0) {
+      if (canViewCoupons && (auditLogs.length === 0 || courses.length === 0 || referralOptions.length === 0)) {
         loadCoupons();
       }
     }
-  }, [activeTab, loadCoupons, loadReferrals, loadReports, canViewCoupons, auditLogs.length]);
+  }, [activeTab, loadCoupons, loadReferrals, loadReports, canViewCoupons, auditLogs.length, courses.length, referralOptions.length]);
 
   const handleCopyText = async (text: string, label: string) => {
     try {
@@ -399,6 +472,7 @@ export const CouponsReferralsPage: React.FC = () => {
       setCValidFrom(coupon.valid_from || '');
       setCValidUntil(coupon.valid_until || '');
       setCUsageLimit(coupon.usage_limit != null ? String(coupon.usage_limit) : '');
+      setCMaxUsagePerStudent(coupon.max_usage_per_student != null ? String(coupon.max_usage_per_student) : '');
       setCCombinable(Boolean(coupon.combinable_with_other_discounts));
       setCStatus(coupon.status);
       setCTerms(coupon.terms_conditions || '');
@@ -418,6 +492,7 @@ export const CouponsReferralsPage: React.FC = () => {
       setCValidFrom('');
       setCValidUntil('');
       setCUsageLimit('');
+      setCMaxUsagePerStudent('');
       setCCombinable(false);
       setCStatus('Active');
       setCTerms('');
@@ -456,6 +531,7 @@ export const CouponsReferralsPage: React.FC = () => {
         valid_from: cValidFrom || null,
         valid_until: cValidUntil || null,
         usage_limit: cUsageLimit.trim() ? Number(cUsageLimit) : cCategory === 'Individual' ? 1 : null,
+        max_usage_per_student: cMaxUsagePerStudent.trim() ? Number(cMaxUsagePerStudent) : null,
         combinable_with_other_discounts: cCombinable,
         status: cStatus,
         terms_conditions: cTerms.trim(),
@@ -636,6 +712,34 @@ export const CouponsReferralsPage: React.FC = () => {
       setRMaxReferrals(prof.max_referrals != null ? String(prof.max_referrals) : '');
       setRStatus(prof.status);
       setRNotes(prof.notes || '');
+      const linked = prof.linked_coupons && prof.linked_coupons.length > 0 ? prof.linked_coupons[0] : null;
+      if (linked) {
+        setRLinkCouponEnabled(true);
+        setRCouponId(linked.id);
+        setRCouponCode(linked.coupon_code);
+        setRCouponName(linked.coupon_name);
+        setRCouponDiscountType(linked.discount_type);
+        setRCouponDiscountValue(String(linked.discount_value));
+        setRCouponMaxCap(linked.max_discount_amount != null ? String(linked.max_discount_amount) : '');
+        setRCouponMinFee(String(linked.min_eligible_fee ?? 0));
+        setRCouponUsageLimit(linked.usage_limit != null ? String(linked.usage_limit) : '');
+        setRCouponMaxPerStudent(linked.max_usage_per_student != null ? String(linked.max_usage_per_student) : '1');
+        setRCouponStatus(linked.status);
+        setRCouponTerms(linked.terms_conditions || '');
+      } else {
+        setRLinkCouponEnabled(false);
+        setRCouponId(null);
+        setRCouponCode('');
+        setRCouponName('');
+        setRCouponDiscountType('Fixed Amount');
+        setRCouponDiscountValue('');
+        setRCouponMaxCap('');
+        setRCouponMinFee('0');
+        setRCouponUsageLimit('');
+        setRCouponMaxPerStudent('1');
+        setRCouponStatus('Active');
+        setRCouponTerms('');
+      }
     } else {
       setEditingRefId(null);
       setRCode('');
@@ -650,6 +754,18 @@ export const CouponsReferralsPage: React.FC = () => {
       setRMaxReferrals('');
       setRStatus('Active');
       setRNotes('');
+      setRLinkCouponEnabled(false);
+      setRCouponId(null);
+      setRCouponCode('');
+      setRCouponName('');
+      setRCouponDiscountType('Fixed Amount');
+      setRCouponDiscountValue('');
+      setRCouponMaxCap('');
+      setRCouponMinFee('0');
+      setRCouponUsageLimit('');
+      setRCouponMaxPerStudent('1');
+      setRCouponStatus('Active');
+      setRCouponTerms('');
     }
     setRefModalOpen(true);
   };
@@ -663,11 +779,24 @@ export const CouponsReferralsPage: React.FC = () => {
     }
   };
 
+  const handleGenerateLinkedCouponCode = async () => {
+    try {
+      const res = await api.saveCoupon({ action: 'generate_code', prefix: 'REF' });
+      if (res.data?.coupon_code) setRCouponCode(res.data.coupon_code);
+    } catch (err) {
+      toast('error', 'Generation Failed', err instanceof ApiError ? err.message : 'Could not generate coupon code.');
+    }
+  };
+
   const handleSaveReferral = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (rLinkCouponEnabled && (!rCouponDiscountValue.trim() || Number(rCouponDiscountValue) <= 0)) {
+      toast('warning', 'Linked Coupon Discount Required', 'Enter a positive discount value or uncheck linked referral coupon configuration.');
+      return;
+    }
     setSavingReferral(true);
     try {
-      await api.saveReferral({
+      const payload: Record<string, any> = {
         action: editingRefId ? 'update' : 'create',
         id: editingRefId ?? undefined,
         referral_code: rCode.trim().toUpperCase(),
@@ -682,10 +811,27 @@ export const CouponsReferralsPage: React.FC = () => {
         max_referrals: rMaxReferrals.trim() ? Number(rMaxReferrals) : null,
         status: rStatus,
         notes: rNotes.trim(),
-      });
+      };
+      if (rLinkCouponEnabled) {
+        payload.linked_coupon = {
+          id: rCouponId || undefined,
+          coupon_code: rCouponCode.trim().toUpperCase(),
+          coupon_name: rCouponName.trim() || `${rOwnerName.trim()} Referral Offer`,
+          discount_type: rCouponDiscountType,
+          discount_value: Number(rCouponDiscountValue),
+          max_discount_amount: rCouponMaxCap.trim() ? Number(rCouponMaxCap) : null,
+          min_eligible_fee: Number(rCouponMinFee || 0),
+          usage_limit: rCouponUsageLimit.trim() ? Number(rCouponUsageLimit) : null,
+          max_usage_per_student: rCouponMaxPerStudent.trim() ? Number(rCouponMaxPerStudent) : null,
+          status: rCouponStatus,
+          terms_conditions: rCouponTerms.trim(),
+        };
+      }
+      await api.saveReferral(payload);
       toast('success', editingRefId ? 'Referral Profile Updated' : 'Referral Link Created', 'Attribution profile saved.');
       setRefModalOpen(false);
       loadReferrals();
+      if (canViewCoupons) loadCoupons();
     } catch (err) {
       toast('error', 'Save Failed', err instanceof ApiError ? err.message : 'Could not save referral profile.');
     } finally {
@@ -783,11 +929,14 @@ export const CouponsReferralsPage: React.FC = () => {
       )}
 
       {/* Navigation Tabs */}
-      <div className="mb-6 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 w-fit dark:border-slate-800 dark:bg-slate-900">
+      <div className="mb-6 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 w-full sm:w-fit max-w-full dark:border-slate-800 dark:bg-slate-900">
         {canViewCoupons && (
           <button
             type="button"
-            onClick={() => setActiveTab('coupons')}
+            onClick={() => {
+              setActiveTab('coupons');
+              navigate('/coupons/?tab=coupons', { replace: true });
+            }}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               activeTab === 'coupons'
                 ? 'bg-[var(--crm-btn-bg)] text-white'
@@ -800,7 +949,10 @@ export const CouponsReferralsPage: React.FC = () => {
         {canViewReferrals && (
           <button
             type="button"
-            onClick={() => setActiveTab('referrals')}
+            onClick={() => {
+              setActiveTab('referrals');
+              navigate('/coupons/?tab=referrals', { replace: true });
+            }}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               activeTab === 'referrals'
                 ? 'bg-[var(--crm-btn-bg)] text-white'
@@ -813,7 +965,10 @@ export const CouponsReferralsPage: React.FC = () => {
         {canViewReports && (
           <button
             type="button"
-            onClick={() => setActiveTab('reports')}
+            onClick={() => {
+              setActiveTab('reports');
+              navigate('/coupons/?tab=reports', { replace: true });
+            }}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               activeTab === 'reports'
                 ? 'bg-[var(--crm-btn-bg)] text-white'
@@ -895,7 +1050,7 @@ export const CouponsReferralsPage: React.FC = () => {
           {/* Filter Strip */}
           <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative flex-1 min-w-[180px]">
+              <div className="relative w-full sm:flex-1 sm:min-w-[180px]">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
                   value={couponSearch}
@@ -908,7 +1063,7 @@ export const CouponsReferralsPage: React.FC = () => {
                 value={couponStudentQuery}
                 onChange={(e) => setCouponStudentQuery(e.target.value)}
                 placeholder="Filter by student name / mobile..."
-                className="min-w-[180px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                className="w-full sm:w-auto sm:min-w-[180px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
               />
               <select
                 value={couponCategoryFilter}
@@ -1082,7 +1237,7 @@ export const CouponsReferralsPage: React.FC = () => {
                             {c.valid_until ? formatDateOnly(c.valid_until) : 'No expiry'}
                           </div>
                           <div className="mt-0.5 font-mono-tabular text-[11px]">
-                            Redeemed: <strong>{c.used_count}</strong> / {c.usage_limit ?? '∞'} · Pending: {c.pending_assigned_count ?? 0}
+                            Redeemed: <strong>{c.used_count}</strong> / {c.usage_limit ?? '∞'} · Per Student: {c.max_usage_per_student ?? '∞'} · Pending: {c.pending_assigned_count ?? 0}
                           </div>
                         </td>
                         <td className="px-4 py-3">
@@ -1240,6 +1395,11 @@ export const CouponsReferralsPage: React.FC = () => {
                             <div className="text-[11px] text-slate-500">
                               {inv.coupon_name_snapshot} · {inv.course_name || 'Applicant selects course'}
                             </div>
+                            {inv.referral_owner_name && (
+                              <div className="text-[11px] text-sky-700 dark:text-sky-300">
+                                Referred by {inv.referral_owner_name} ({inv.referral_code})
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 pr-3">
                             <span
@@ -1286,6 +1446,15 @@ export const CouponsReferralsPage: React.FC = () => {
                             {formatDateOnly(inv.expires_at)}
                           </td>
                           <td className="py-2.5 text-right whitespace-nowrap space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(inv.coupon_code_snapshot, 'Coupon Code')}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium hover:bg-slate-50 dark:border-slate-700"
+                              title="Copy coupon code"
+                            >
+                              {copiedCode === inv.coupon_code_snapshot ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                              Code
+                            </button>
                             {canShare && (
                               <button
                                 type="button"
@@ -1294,7 +1463,7 @@ export const CouponsReferralsPage: React.FC = () => {
                                 title="Copy secure application URL"
                               >
                                 {copiedCode === inv.application_url ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                                Copy
+                                Link
                               </button>
                             )}
                             {canShare && canAssignCoupon && inv.email && (
@@ -1425,7 +1594,14 @@ export const CouponsReferralsPage: React.FC = () => {
                           </td>
                           <td className="py-2.5">{a.course_name}</td>
                           <td className="py-2.5">
-                            <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}
+                            <div>
+                              <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}
+                            </div>
+                            {a.referral_owner_name && (
+                              <div className="text-[11px] text-sky-700 dark:text-sky-300">
+                                Referred by {a.referral_owner_name} ({a.referral_code})
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5">
                             <span
@@ -1472,61 +1648,159 @@ export const CouponsReferralsPage: React.FC = () => {
           <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/80 p-3.5 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
             <Info className="h-4 w-4 mt-0.5 shrink-0" />
             <div>
-              <strong>Attribution Only Policy:</strong> Public referral URLs (<code className="font-mono-tabular">/admission-offer/{'{referral_code}'}</code>) record trainer, counsellor, or partner attribution on incoming enquiries and enrolments. Visiting a referral link never grants an automatic fee discount—coupons or scholarship offers must always be explicitly assigned by authorized staff.
+              <strong>Attribution Only Policy:</strong> Public referral URLs (<code className="font-mono-tabular">/admission-offer/{'{referral_code}'}</code>) record link visits and trainer, counsellor, employee, or partner attribution on incoming enquiries and enrolments. Visiting a referral link never grants an automatic fee discount—linked referral coupons must still be explicitly assigned by staff and manually entered &amp; applied by the student.
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Referral Profiles</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">{referralSummary.total_profiles}</div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Referral Profiles</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{referralSummary.total_profiles}</div>
+              <div className="text-[10px] text-slate-400">Active: {referralSummary.active_profiles}</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Active Profiles</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-emerald-600">{referralSummary.active_profiles}</div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Link Visits</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{referralSummary.total_visits ?? 0}</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Attributed Enquiries</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-sky-600">{referralSummary.total_enquiries}</div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Enquiries</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-sky-600">{referralSummary.total_enquiries}</div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-xs text-slate-500">Confirmed Enrolments</div>
-              <div className="mt-1 font-mono-tabular text-xl font-bold text-[var(--crm-primary)]">{referralSummary.confirmed_enrolments}</div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Coupons Assigned</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{referralSummary.coupons_assigned ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Coupons Applied</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-indigo-600">{referralSummary.coupons_applied ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Confirmed</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-700">{referralSummary.confirmed_enrolments}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Redeemed</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{referralSummary.redeemed_coupons ?? 0}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Discount Granted</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-[var(--crm-primary)]">
+                ₹{Number(referralSummary.total_discount_granted || 0).toLocaleString('en-IN')}
+              </div>
             </div>
           </div>
 
           {/* Filter Bar */}
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-              <input
-                value={refSearch}
-                onChange={(e) => setRefSearch(e.target.value)}
-                placeholder="Search referral code, owner name, or email..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
+          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  value={refSearch}
+                  onChange={(e) => setRefSearch(e.target.value)}
+                  placeholder="Search referral code, owner name, or email..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <select
+                value={refOwnerTypeFilter}
+                onChange={(e) => setRefOwnerTypeFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Owner Types</option>
+                <option value="Trainer">Trainer</option>
+                <option value="Counsellor">Counsellor</option>
+                <option value="Employee">Employee</option>
+                <option value="Partner">Partner</option>
+                <option value="Other">Other</option>
+              </select>
+              <select
+                value={refStatusFilter}
+                onChange={(e) => setRefStatusFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Profile Statuses</option>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+                <option value="Expired">Expired</option>
+                <option value="Disabled">Disabled</option>
+              </select>
+              <select
+                value={refCourseFilter}
+                onChange={(e) => setRefCourseFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Courses</option>
+                {courses.map((crs) => (
+                  <option key={crs.id} value={crs.id}>
+                    {crs.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            <select
-              value={refOwnerTypeFilter}
-              onChange={(e) => setRefOwnerTypeFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">All Owner Types</option>
-              <option value="Trainer">Trainer</option>
-              <option value="Counsellor">Counsellor</option>
-              <option value="Partner">Partner</option>
-            </select>
-            <select
-              value={refStatusFilter}
-              onChange={(e) => setRefStatusFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">All Statuses</option>
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-              <option value="Expired">Expired</option>
-              <option value="Disabled">Disabled</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={refCouponStatusFilter}
+                onChange={(e) => setRefCouponStatusFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Coupon Statuses</option>
+                <option value="Assigned">Assigned</option>
+                <option value="Applied">Applied</option>
+                <option value="Accepted">Accepted</option>
+                <option value="Redeemed">Redeemed</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Revoked">Revoked</option>
+              </select>
+              <select
+                value={refEnrolmentStatusFilter}
+                onChange={(e) => setRefEnrolmentStatusFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="">All Enrolment Statuses</option>
+                <option value="Admission Pending">Admission Pending</option>
+                <option value="Enrolled">Enrolled</option>
+                <option value="Active">Active</option>
+                <option value="Completed">Completed</option>
+                <option value="Dropped Out">Dropped Out</option>
+              </select>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={refDateFrom}
+                  onChange={(e) => setRefDateFrom(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={refDateTo}
+                  onChange={(e) => setRefDateTo(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              {(refSearch || refOwnerTypeFilter || refStatusFilter || refCourseFilter || refCouponStatusFilter || refEnrolmentStatusFilter || refDateFrom || refDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefSearch('');
+                    setRefOwnerTypeFilter('');
+                    setRefStatusFilter('');
+                    setRefCourseFilter('');
+                    setRefCouponStatusFilter('');
+                    setRefEnrolmentStatusFilter('');
+                    setRefDateFrom('');
+                    setRefDateTo('');
+                  }}
+                  className="ml-auto font-medium text-[var(--crm-primary)] hover:underline"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Referral Profiles Table */}
@@ -1535,28 +1809,33 @@ export const CouponsReferralsPage: React.FC = () => {
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950">
                   <th className="px-4 py-3 font-medium">Referral Code &amp; Link</th>
-                  <th className="px-4 py-3 font-medium">Owner</th>
-                  <th className="px-4 py-3 text-right font-medium">Enquiries</th>
-                  <th className="px-4 py-3 text-right font-medium">Enrolled</th>
-                  <th className="px-4 py-3 text-right font-medium">Confirmed</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 font-medium">Referral Person</th>
+                  <th className="px-4 py-3 font-medium">Linked Coupon &amp; Offer</th>
+                  <th className="px-3 py-3 text-right font-medium">Visits</th>
+                  <th className="px-3 py-3 text-right font-medium">Enquiries</th>
+                  <th className="px-3 py-3 text-right font-medium">Assigned / Applied</th>
+                  <th className="px-3 py-3 text-right font-medium">Confirmed</th>
+                  <th className="px-3 py-3 text-right font-medium">Redeemed</th>
+                  <th className="px-3 py-3 text-right font-medium">Discount</th>
+                  <th className="px-3 py-3 font-medium">Status</th>
                   {canManageReferrals && <th className="px-4 py-3 text-right font-medium">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loadingReferrals ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400">Loading referral profiles...</td>
+                    <td colSpan={11} className="px-4 py-10 text-center text-slate-400">Loading referral profiles...</td>
                   </tr>
                 ) : referralProfiles.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400">No referral profiles found.</td>
+                    <td colSpan={11} className="px-4 py-10 text-center text-slate-400">No referral profiles found.</td>
                   </tr>
                 ) : (
                   referralProfiles.map((p) => {
                     const shareUrl = p.referral_url || `${window.location.origin}/admission-offer/${p.referral_code}`;
+                    const linkedList = p.linked_coupons || [];
                     return (
-                      <tr key={p.id}>
+                      <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-3">
                           <div className="font-mono-tabular font-bold text-slate-900 dark:text-white">{p.referral_code}</div>
                           <div className="mt-1 flex items-center gap-2">
@@ -1566,7 +1845,7 @@ export const CouponsReferralsPage: React.FC = () => {
                               className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-[var(--crm-primary)] hover:bg-slate-50 dark:border-slate-700"
                             >
                               {copiedCode === shareUrl ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                              Copy Referral Link
+                              Copy Link
                             </button>
                             <a
                               href={shareUrl}
@@ -1582,15 +1861,57 @@ export const CouponsReferralsPage: React.FC = () => {
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900 dark:text-white">{p.owner_name}</div>
                           <div className="text-[11px] text-slate-500">
-                            {p.owner_type} {p.owner_admin_name ? `· Linked to ${p.owner_admin_name}` : ''}
+                            {p.owner_type} {p.owner_admin_name ? `· ${p.owner_admin_name}` : ''}
                           </div>
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono-tabular">{p.total_enquiries_count ?? 0}</td>
-                        <td className="px-4 py-3 text-right font-mono-tabular">{p.converted_enrolments_count ?? 0}</td>
-                        <td className="px-4 py-3 text-right font-mono-tabular font-bold text-emerald-600">
-                          {p.confirmed_count ?? p.successful_enrolments_count ?? 0}
+                          {(p.valid_from || p.valid_until) && (
+                            <div className="text-[10px] text-slate-400">
+                              {p.valid_from ? formatDateOnly(p.valid_from) : 'Now'} → {p.valid_until ? formatDateOnly(p.valid_until) : '∞'}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
+                          {linkedList.length === 0 ? (
+                            <span className="text-[11px] text-slate-400">Tracking only (no linked coupon)</span>
+                          ) : (
+                            <div className="space-y-1">
+                              {linkedList.map((lc) => (
+                                <div key={lc.id} className="flex items-center gap-1.5">
+                                  <span className="font-mono-tabular rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-bold dark:border-slate-700 dark:bg-slate-800">
+                                    {lc.coupon_code}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyText(lc.coupon_code, 'Coupon Code')}
+                                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                    title="Copy linked coupon code"
+                                  >
+                                    {copiedCode === lc.coupon_code ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                  </button>
+                                  <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    {lc.discount_type === 'Percentage' ? `${lc.discount_value}%` : `₹${Number(lc.discount_value).toLocaleString('en-IN')}`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono-tabular">{p.link_visits_count ?? 0}</td>
+                        <td className="px-3 py-3 text-right font-mono-tabular">{p.total_enquiries_count ?? 0}</td>
+                        <td className="px-3 py-3 text-right font-mono-tabular">
+                          <span>{p.coupons_assigned_count ?? 0}</span>
+                          <span className="text-slate-400"> / </span>
+                          <span className="text-indigo-600 font-semibold">{p.coupons_applied_count ?? 0}</span>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono-tabular font-bold text-emerald-700">
+                          {p.confirmed_count ?? p.successful_enrolments_count ?? 0}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono-tabular font-semibold text-emerald-600">
+                          {p.redeemed_coupons_count ?? 0}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono-tabular font-semibold">
+                          ₹{Number(p.total_discount_granted || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-3 py-3">
                           <span className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${getReferralStatusClass(p.status)}`}>
                             {p.status}
                           </span>
@@ -1652,9 +1973,10 @@ export const CouponsReferralsPage: React.FC = () => {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                      <th className="py-2 font-medium">Code / Owner</th>
+                      <th className="py-2 font-medium">Code / Referral Person</th>
                       <th className="py-2 font-medium">Enquiry</th>
                       <th className="py-2 font-medium">Student Enrolment</th>
+                      <th className="py-2 font-medium">Coupon &amp; Redemption</th>
                       <th className="py-2 font-medium">Status</th>
                       <th className="py-2 font-medium">Attributed / Confirmed</th>
                     </tr>
@@ -1662,11 +1984,11 @@ export const CouponsReferralsPage: React.FC = () => {
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {attributions.map((ra) => (
                       <tr key={ra.id}>
-                        <td className="py-2.5">
+                        <td className="py-2.5 pr-3">
                           <div className="font-mono-tabular font-bold">{ra.referral_code}</div>
                           <div className="text-[11px] text-slate-500">{ra.owner_name} ({ra.owner_type})</div>
                         </td>
-                        <td className="py-2.5">
+                        <td className="py-2.5 pr-3">
                           {ra.enquiry_id ? (
                             <button
                               type="button"
@@ -1680,7 +2002,7 @@ export const CouponsReferralsPage: React.FC = () => {
                           )}
                           {ra.enquiry_mobile && <div className="text-[11px] text-slate-500 font-mono-tabular">{ra.enquiry_mobile}</div>}
                         </td>
-                        <td className="py-2.5">
+                        <td className="py-2.5 pr-3">
                           {ra.enrolment_id ? (
                             <button
                               type="button"
@@ -1694,7 +2016,22 @@ export const CouponsReferralsPage: React.FC = () => {
                           )}
                           {ra.course_name && <div className="text-[11px] text-slate-500">{ra.course_name}</div>}
                         </td>
-                        <td className="py-2.5">
+                        <td className="py-2.5 pr-3">
+                          {ra.coupon_code ? (
+                            <div>
+                              <span className="font-mono-tabular font-semibold">{ra.coupon_code}</span>{' '}
+                              <span className="text-[11px] text-slate-500">({ra.coupon_status || 'Assigned'})</span>
+                              {Number(ra.redeemed_discount || 0) > 0 && (
+                                <div className="text-[11px] font-mono-tabular font-semibold text-emerald-700">
+                                  -₹{Number(ra.redeemed_discount).toLocaleString('en-IN')}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3">
                           <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getReferralStatusClass(ra.status)}`}>
                             {ra.status}
                           </span>
@@ -1768,6 +2105,36 @@ export const CouponsReferralsPage: React.FC = () => {
                   <option value="Revoked">Revoked</option>
                 </select>
               </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Referral Person</label>
+                <select
+                  value={repReferralId}
+                  onChange={(e) => setRepReferralId(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">All Referrals</option>
+                  {referralOptions.map((rp) => (
+                    <option key={rp.id} value={rp.id}>
+                      {rp.referral_code} · {rp.owner_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-500 mb-1">Course</label>
+                <select
+                  value={repCourseId}
+                  onChange={(e) => setRepCourseId(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">All Courses</option>
+                  {courses.map((crs) => (
+                    <option key={crs.id} value={crs.id}>
+                      {crs.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1778,13 +2145,25 @@ export const CouponsReferralsPage: React.FC = () => {
                 <Download className="h-3.5 w-3.5" /> Coupons CSV
               </a>
               <a
-                href={api.buildCouponReportsCsvUrl('assignments', { date_from: repDateFrom, date_to: repDateTo, category: repCategory, status: repStatus })}
+                href={api.buildCouponReportsCsvUrl('assignments', {
+                  date_from: repDateFrom,
+                  date_to: repDateTo,
+                  category: repCategory,
+                  status: repStatus,
+                  referral_profile_id: repReferralId,
+                  course_id: repCourseId,
+                })}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Download className="h-3.5 w-3.5" /> Assignments CSV
               </a>
               <a
-                href={api.buildCouponReportsCsvUrl('referrals', { date_from: repDateFrom, date_to: repDateTo })}
+                href={api.buildCouponReportsCsvUrl('referrals', {
+                  date_from: repDateFrom,
+                  date_to: repDateTo,
+                  referral_profile_id: repReferralId,
+                  course_id: repCourseId,
+                })}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-3 py-2 text-xs font-semibold text-white"
               >
                 <Download className="h-3.5 w-3.5" /> Referrals CSV
@@ -1874,26 +2253,40 @@ export const CouponsReferralsPage: React.FC = () => {
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                       <th className="py-2 font-medium">Owner &amp; Code</th>
+                      <th className="py-2 font-medium">Coupon</th>
+                      <th className="py-2 text-right font-medium">Visits</th>
                       <th className="py-2 text-right font-medium">Enquiries</th>
-                      <th className="py-2 text-right font-medium">Enrolled</th>
+                      <th className="py-2 text-right font-medium">Assigned / Applied</th>
                       <th className="py-2 text-right font-medium">Confirmed</th>
+                      <th className="py-2 text-right font-medium">Redeemed</th>
+                      <th className="py-2 text-right font-medium">Discount</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {(reportData?.by_referral || []).length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-6 text-center text-slate-400">No referral funnel records yet.</td>
+                        <td colSpan={8} className="py-6 text-center text-slate-400">No referral funnel records yet.</td>
                       </tr>
                     ) : (
                       (reportData?.by_referral || []).map((r: any) => (
                         <tr key={r.id}>
-                          <td className="py-2">
+                          <td className="py-2 pr-2">
                             <span className="font-mono-tabular font-semibold">{r.referral_code}</span> · {r.owner_name}
                             <div className="text-[11px] text-slate-500">{r.owner_type}</div>
                           </td>
+                          <td className="py-2 pr-2 font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300">
+                            {r.linked_coupon_codes || '—'}
+                          </td>
+                          <td className="py-2 text-right font-mono-tabular">{r.visits_count ?? 0}</td>
                           <td className="py-2 text-right font-mono-tabular">{r.total_enquiries}</td>
-                          <td className="py-2 text-right font-mono-tabular">{r.total_enrolments}</td>
-                          <td className="py-2 text-right font-mono-tabular font-bold text-emerald-600">{r.confirmed_enrolments}</td>
+                          <td className="py-2 text-right font-mono-tabular">
+                            {r.coupons_assigned ?? 0} / <span className="text-indigo-600">{r.coupons_applied ?? 0}</span>
+                          </td>
+                          <td className="py-2 text-right font-mono-tabular font-bold text-emerald-700">{r.confirmed_enrolments}</td>
+                          <td className="py-2 text-right font-mono-tabular text-emerald-600 font-semibold">{r.redeemed_coupons ?? 0}</td>
+                          <td className="py-2 text-right font-mono-tabular font-semibold">
+                            ₹{Number(r.total_discount_granted || 0).toLocaleString('en-IN')}
+                          </td>
                         </tr>
                       ))
                     )}
@@ -2117,7 +2510,18 @@ export const CouponsReferralsPage: React.FC = () => {
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
-                <div className="flex items-end pb-2">
+                <div>
+                  <label className="block font-medium mb-1">Max Usage Per Student (Blank = Unlimited)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={cMaxUsagePerStudent}
+                    onChange={(e) => setCMaxUsagePerStudent(e.target.value)}
+                    placeholder="e.g. 1"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex items-center pt-1">
                   <label className="flex items-center gap-2 font-medium cursor-pointer">
                     <input
                       type="checkbox"
@@ -2175,7 +2579,7 @@ export const CouponsReferralsPage: React.FC = () => {
                 <label className="block font-medium mb-1.5">
                   Applicable Courses (Leave all unchecked for All Courses)
                 </label>
-                <div className="max-h-32 overflow-y-auto grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
+                <div className="max-h-32 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                   {courses.map((crs) => {
                     const checked = cCourseIds.includes(Number(crs.id));
                     return (
@@ -2268,7 +2672,9 @@ export const CouponsReferralsPage: React.FC = () => {
                   >
                     <option value="Trainer">Trainer</option>
                     <option value="Counsellor">Counsellor</option>
+                    <option value="Employee">Employee</option>
                     <option value="Partner">Partner</option>
+                    <option value="Other">Other</option>
                   </select>
                 </div>
                 <div className="sm:col-span-2">
@@ -2375,7 +2781,7 @@ export const CouponsReferralsPage: React.FC = () => {
                   <label className="block font-medium mb-1.5">
                     Eligible Courses (Optional — Leave unchecked for All Courses)
                   </label>
-                  <div className="max-h-28 overflow-y-auto grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
+                  <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                     {courses.map((crs) => {
                       const checked = rEligibleCourseIds.includes(Number(crs.id));
                       return (
@@ -2405,6 +2811,152 @@ export const CouponsReferralsPage: React.FC = () => {
                     onChange={(e) => setRNotes(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                   />
+                </div>
+
+                {/* Optional Linked Referral Coupon Configuration */}
+                <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      Configure Linked Referral Coupon (Optional)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={rLinkCouponEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setRLinkCouponEnabled(checked);
+                        if (checked && !rCouponName && rOwnerName) {
+                          setRCouponName(`${rOwnerName.trim()} Referral Offer`);
+                        }
+                      }}
+                    />
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    Links a Referral-category coupon to this referral person. Visiting the referral link never auto-applies this coupon—staff assign it to the student, and the student enters &amp; applies the code manually.
+                  </p>
+                  {rLinkCouponEnabled && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-1">
+                      <div>
+                        <label className="block font-medium mb-1">Coupon Code (Auto if blank)</label>
+                        <div className="flex gap-1.5">
+                          <input
+                            value={rCouponCode}
+                            onChange={(e) => setRCouponCode(e.target.value.toUpperCase())}
+                            placeholder="e.g. REF-ARUN26"
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular uppercase dark:border-slate-700 dark:bg-slate-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleGenerateLinkedCouponCode}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+                          >
+                            Gen
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Offer Title</label>
+                        <input
+                          value={rCouponName}
+                          onChange={(e) => setRCouponName(e.target.value)}
+                          placeholder="e.g. Trainer Referral Scholarship"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Discount Type *</label>
+                        <select
+                          value={rCouponDiscountType}
+                          onChange={(e) => setRCouponDiscountType(e.target.value as CouponDiscountType)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <option value="Fixed Amount">Fixed Amount (INR)</option>
+                          <option value="Percentage">Percentage (%)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">
+                          Discount Value {rCouponDiscountType === 'Percentage' ? '(%)' : '(INR)'} *
+                        </label>
+                        <input
+                          type="number"
+                          required={rLinkCouponEnabled}
+                          min="0.01"
+                          max={rCouponDiscountType === 'Percentage' ? 100 : undefined}
+                          step="0.01"
+                          value={rCouponDiscountValue}
+                          onChange={(e) => setRCouponDiscountValue(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Max Discount Cap (INR)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={rCouponMaxCap}
+                          onChange={(e) => setRCouponMaxCap(e.target.value)}
+                          placeholder="No cap"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Min Eligible Fee (INR)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={rCouponMinFee}
+                          onChange={(e) => setRCouponMinFee(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Total Usage Limit</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={rCouponUsageLimit}
+                          onChange={(e) => setRCouponUsageLimit(e.target.value)}
+                          placeholder="Unlimited"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Max Per Student</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={rCouponMaxPerStudent}
+                          onChange={(e) => setRCouponMaxPerStudent(e.target.value)}
+                          placeholder="1"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Coupon Status</label>
+                        <select
+                          value={rCouponStatus}
+                          onChange={(e) => setRCouponStatus(e.target.value as CouponMasterStatus)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <option value="Active">Active</option>
+                          <option value="Draft">Draft</option>
+                          <option value="Disabled">Disabled</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Offer Terms</label>
+                        <input
+                          value={rCouponTerms}
+                          onChange={(e) => setRCouponTerms(e.target.value)}
+                          placeholder="Shown on student portal..."
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2495,7 +3047,7 @@ export const CouponsReferralsPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Target Course</label>
                   <select
@@ -2574,19 +3126,19 @@ export const CouponsReferralsPage: React.FC = () => {
 
       {/* COUPON USAGE HISTORY MODAL */}
       {historyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 sm:py-8">
-          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-3 sm:p-4 sm:py-8">
+          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
                   Coupon Usage History — {historyData?.coupon?.coupon_code}
                 </h2>
-                <p className="text-xs text-slate-500">{historyData?.coupon?.coupon_name}</p>
+                <p className="text-xs text-slate-500 truncate">{historyData?.coupon?.coupon_name}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setHistoryModalOpen(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2594,7 +3146,7 @@ export const CouponsReferralsPage: React.FC = () => {
             {historyLoading ? (
               <p className="py-10 text-center text-xs text-slate-400">Loading usage history &amp; audit trail...</p>
             ) : (
-              <div className="mt-4 space-y-5 text-xs max-h-[70vh] overflow-y-auto pr-1">
+              <div className="mt-4 space-y-5 text-xs max-h-[70dvh] overflow-y-auto pr-1">
                 <div>
                   <h3 className="font-bold text-slate-900 dark:text-white mb-2">
                     Enrolment Assignments ({historyData?.assignments.length || 0})
@@ -2604,12 +3156,12 @@ export const CouponsReferralsPage: React.FC = () => {
                   ) : (
                     <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
                       {(historyData?.assignments || []).map((a) => (
-                        <div key={a.id} className="flex items-center justify-between p-2.5">
-                          <div>
+                        <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+                          <div className="min-w-0">
                             <div className="font-semibold">{a.student_name} ({a.admission_number})</div>
                             <div className="text-[11px] text-slate-500">{a.course_name} · {formatDateTime(a.assigned_at)}</div>
                           </div>
-                          <div className="text-right">
+                          <div className="text-left sm:text-right">
                             <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(a.status)}`}>
                               {a.status}
                             </span>
@@ -2632,8 +3184,8 @@ export const CouponsReferralsPage: React.FC = () => {
                   ) : (
                     <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
                       {(historyData?.invitations || []).map((inv) => (
-                        <div key={inv.id} className="flex items-center justify-between p-2.5">
-                          <div>
+                        <div key={inv.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+                          <div className="min-w-0">
                             <div className="font-semibold">{inv.student_name} ({inv.enquiry_code || 'Enquiry'})</div>
                             <div className="text-[11px] text-slate-500">
                               {inv.course_name || 'Course pending'} · Expires {formatDateOnly(inv.expires_at)}

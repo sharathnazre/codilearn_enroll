@@ -85,6 +85,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
   const [indCombinable, setIndCombinable] = useState(false);
   const [savingOffer, setSavingOffer] = useState(false);
   const [copiedUrlId, setCopiedUrlId] = useState<number | null>(null);
+  const [copiedTextKey, setCopiedTextKey] = useState<string | null>(null);
   const [invBusyId, setInvBusyId] = useState<number | null>(null);
 
   // Confirmation modal for Revoke / Regenerate link
@@ -453,6 +454,17 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
     }
   };
 
+  const handleCopyValue = async (value: string, key: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedTextKey(key);
+      toast('success', 'Copied', `${label} copied to clipboard.`);
+      window.setTimeout(() => setCopiedTextKey(null), 2000);
+    } catch {
+      toast('info', label, value);
+    }
+  };
+
   const handleInvitationEmail = async (invId: number, action: 'send_email' | 'send_expiry_reminder') => {
     setInvBusyId(invId);
     try {
@@ -529,7 +541,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
       title={enquiry ? `${enquiry.full_name} (${enquiry.enquiry_code})` : 'Enquiry Details'}
       breadcrumb="Enquiries / Details"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => navigate('/admin/enquiries')}
@@ -743,7 +755,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Email</dt>
-                  <dd className="mt-0.5 text-slate-900 dark:text-white">{enquiry.email || '—'}</dd>
+                  <dd className="mt-0.5 break-all text-slate-900 dark:text-white">{enquiry.email || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Training Mode / Location</dt>
@@ -794,7 +806,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
             {/* Source & UTM Attribution */}
             <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Source &amp; UTM Attribution</h3>
-              <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+              <dl className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
                 <div>
                   <dt className="text-slate-500">Source</dt>
                   <dd className="mt-0.5 font-medium">{enquiry.source_name}</dd>
@@ -819,33 +831,50 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                   <dt className="text-slate-500">UTM Term / Content</dt>
                   <dd className="mt-0.5">{enquiry.utm_term || '—'} / {enquiry.utm_content || '—'}</dd>
                 </div>
-                <div className="col-span-2 sm:col-span-3">
+                <div className="sm:col-span-3">
                   <dt className="text-slate-500">Landing Page / Referrer</dt>
                   <dd className="mt-0.5 break-all text-slate-600 dark:text-slate-400">
                     {enquiry.landing_page || '—'} {enquiry.referring_url ? `(Ref: ${enquiry.referring_url})` : ''}
                   </dd>
                 </div>
-                {enquiry.referral_attribution && (
-                  <div className="col-span-2 sm:col-span-3 rounded-lg border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/30">
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">
-                      Referral Attribution (Tracking Only)
-                    </dt>
-                    <dd className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-800 dark:text-slate-200">
-                      <span>
-                        Code: <strong className="font-mono-tabular">{enquiry.referral_attribution.referral_code}</strong>
-                      </span>
-                      <span>
-                        Owner: <strong>{enquiry.referral_attribution.owner_name}</strong> ({enquiry.referral_attribution.owner_type})
-                      </span>
-                      <span>
-                        Status: <strong>{enquiry.referral_attribution.status}</strong>
-                      </span>
-                      <span className="text-slate-500">
-                        Attributed: {formatDateTime(enquiry.referral_attribution.attributed_at)}
-                      </span>
-                    </dd>
-                  </div>
-                )}
+                {enquiry.referral_attribution && (() => {
+                  const refShareUrl = `${window.location.origin}/admission-offer/${enquiry.referral_attribution.referral_code}`;
+                  return (
+                    <div className="sm:col-span-3 rounded-lg border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/30">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <dt className="text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">
+                          Referral Attribution (Tracking Only)
+                        </dt>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyValue(refShareUrl, `ref-${enquiry.referral_attribution?.referral_code}`, 'Referral Link')}
+                          className="inline-flex items-center gap-1 rounded border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-50 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200"
+                        >
+                          {copiedTextKey === `ref-${enquiry.referral_attribution.referral_code}` ? (
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          Copy Referral Link
+                        </button>
+                      </div>
+                      <dd className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-800 dark:text-slate-200">
+                        <span>
+                          Code: <strong className="font-mono-tabular">{enquiry.referral_attribution.referral_code}</strong>
+                        </span>
+                        <span>
+                          Owner: <strong>{enquiry.referral_attribution.owner_name}</strong> ({enquiry.referral_attribution.owner_type})
+                        </span>
+                        <span>
+                          Status: <strong>{enquiry.referral_attribution.status}</strong>
+                        </span>
+                        <span className="text-slate-500">
+                          Attributed: {formatDateTime(enquiry.referral_attribution.attributed_at)}
+                        </span>
+                      </dd>
+                    </div>
+                  );
+                })()}
               </dl>
             </div>
 
@@ -934,9 +963,14 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                                 Course: <strong>{inv.course_name || 'Student chooses on link'}</strong> · Expires:{' '}
                                 <span className="font-mono-tabular">{formatDateTime(inv.expires_at)}</span>
                               </div>
+                              {inv.referral_owner_name && (
+                                <div className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
+                                  Referred by <strong>{inv.referral_owner_name}</strong> ({inv.referral_code})
+                                </div>
+                              )}
                             </div>
 
-                            <div className="text-right font-mono-tabular">
+                            <div className="text-left sm:text-right font-mono-tabular">
                               <div className="text-[11px] text-slate-500">
                                 Orig ₹{Number(inv.original_fee_snapshot || 0).toLocaleString('en-IN')} ·{' '}
                                 <span className={isApplied ? 'text-emerald-600 font-semibold' : 'text-slate-500'}>
@@ -956,6 +990,14 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                           )}
 
                           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(inv.coupon_code_snapshot, `code-${inv.id}`, 'Coupon Code')}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              {copiedTextKey === `code-${inv.id}` ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                              Copy Code
+                            </button>
                             {canShare && (
                               <button
                                 type="button"
@@ -1074,7 +1116,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <select
                   value={selectedTplId}
                   onChange={(e) => applyTemplateToComposer(e.target.value)}
@@ -1327,7 +1369,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 Schedule Follow-up
               </h3>
               <form onSubmit={handleScheduleFollowup} className="mt-3 space-y-3">
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <input
                     type="date"
                     required
@@ -1388,8 +1430,8 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
 
       {/* Convert to Admission Modal */}
       {convertOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Convert Enquiry to Admission</h2>
             <p className="mt-1 text-xs text-slate-500">
               Records admission details while preserving the original enquiry history.
@@ -1404,7 +1446,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-medium mb-1">Admission Reference</label>
                   <input
@@ -1456,8 +1498,8 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
 
       {/* Assign Coupon / Application Link Modal */}
       {offerModalOpen && enquiry && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4 sm:py-8">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-4 sm:py-8">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1511,16 +1553,29 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                   >
                     <option value="">{loadingCouponsList ? 'Loading coupons...' : '-- Select an active coupon --'}</option>
-                    {activeCoupons.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.coupon_code} — {c.coupon_name} ({c.discount_type === 'Percentage' ? `${c.discount_value}%` : `₹${c.discount_value}`})
-                      </option>
-                    ))}
+                    {[...activeCoupons]
+                      .sort((a, b) => {
+                        const refId = enquiry.referral_attribution?.referral_profile_id;
+                        const aMatch = refId && Number(a.referral_profile_id) === Number(refId) ? 1 : 0;
+                        const bMatch = refId && Number(b.referral_profile_id) === Number(refId) ? 1 : 0;
+                        return bMatch - aMatch;
+                      })
+                      .map((c) => {
+                        const matchesRef =
+                          enquiry.referral_attribution?.referral_profile_id &&
+                          Number(c.referral_profile_id) === Number(enquiry.referral_attribution.referral_profile_id);
+                        return (
+                          <option key={c.id} value={c.id}>
+                            {matchesRef ? `[Matches Referral: ${enquiry.referral_attribution?.owner_name}] ` : ''}
+                            {c.coupon_code} — {c.coupon_name} ({c.discount_type === 'Percentage' ? `${c.discount_value}%` : `₹${c.discount_value}`})
+                          </option>
+                        );
+                      })}
                   </select>
                 </div>
               ) : (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block font-medium mb-1">Offer Title *</label>
                       <input
@@ -1566,7 +1621,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-3 items-end">
+                  <div className="grid grid-cols-1 gap-3 items-end sm:grid-cols-2">
                     <div>
                       <label className="block font-medium mb-1">Max Cap (INR, Optional)</label>
                       <input
@@ -1590,7 +1645,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-medium mb-1">Target Course (Fee Snapshot)</label>
                   <select
@@ -1673,8 +1728,8 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
 
       {/* Confirm Revoke / Regenerate Application Link Modal */}
       {confirmInvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {confirmInvModal.action === 'revoke_link' ? 'Revoke Application Offer Link?' : 'Regenerate Application Link?'}
             </h2>

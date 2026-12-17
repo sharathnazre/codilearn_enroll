@@ -1344,7 +1344,7 @@ export const EnrolmentsPage: React.FC = () => {
 
       {/* Pagination */}
       {totalPages > 1 && (
-        <div className="mt-5 flex items-center justify-between text-xs text-slate-500">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>
             Page {page} of {totalPages}
           </span>
@@ -1371,8 +1371,8 @@ export const EnrolmentsPage: React.FC = () => {
 
       {/* New Enrolment / Convert Enquiry Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
+          <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <GraduationCap className="h-5 w-5 text-[var(--crm-primary)]" />
@@ -1389,7 +1389,7 @@ export const EnrolmentsPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="mt-4 flex items-center gap-1 rounded-lg bg-slate-100 p-1 w-fit dark:bg-slate-800">
+            <div className="mt-4 flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 w-full sm:w-fit dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setMode('convert')}
@@ -1826,15 +1826,28 @@ export const EnrolmentsPage: React.FC = () => {
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                         >
                           <option value="">-- Choose an active coupon --</option>
-                          {activeCoupons.map((cp) => (
-                            <option key={cp.id} value={cp.id}>
-                              {cp.coupon_code} · {cp.coupon_name} (
-                              {cp.discount_type === 'Percentage'
-                                ? `${cp.discount_value}%`
-                                : `₹${Number(cp.discount_value).toLocaleString('en-IN')}`}
-                              ) [{cp.category}]
-                            </option>
-                          ))}
+                          {[...activeCoupons]
+                            .sort((a, b) => {
+                              const refCode = referralOwnerSummary?.code?.toUpperCase() || '';
+                              const aMatch = refCode && (a.linked_referral_code || '').toUpperCase() === refCode ? 1 : 0;
+                              const bMatch = refCode && (b.linked_referral_code || '').toUpperCase() === refCode ? 1 : 0;
+                              return bMatch - aMatch;
+                            })
+                            .map((cp) => {
+                              const matchesRef =
+                                referralOwnerSummary?.code &&
+                                (cp.linked_referral_code || '').toUpperCase() === referralOwnerSummary.code.toUpperCase();
+                              return (
+                                <option key={cp.id} value={cp.id}>
+                                  {matchesRef ? `[Matches Referral: ${referralOwnerSummary.owner_name}] ` : ''}
+                                  {cp.coupon_code} · {cp.coupon_name} (
+                                  {cp.discount_type === 'Percentage'
+                                    ? `${cp.discount_value}%`
+                                    : `₹${Number(cp.discount_value).toLocaleString('en-IN')}`}
+                                  ) [{cp.category}]
+                                </option>
+                              );
+                            })}
                         </select>
                         {couponPreview && !couponPreview.eligible && (
                           <div className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">

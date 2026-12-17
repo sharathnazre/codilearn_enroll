@@ -1054,6 +1054,12 @@ export interface StudentPortalPublicSession {
   };
   assigned_offer?: StudentPortalOffer | null;
   fee_summary?: StudentPortalFeeSummary;
+  referral_attribution?: {
+    referral_profile_id?: number;
+    referral_code: string;
+    owner_name: string;
+    owner_type: string;
+  } | null;
   data?: {
     personal: StudentPersonalDetails;
     education: StudentEducationRecord[];
@@ -1077,7 +1083,7 @@ export type CouponAssignmentStatus =
   | 'Redeemed'
   | 'Expired'
   | 'Revoked';
-export type ReferralOwnerType = 'Trainer' | 'Counsellor' | 'Partner';
+export type ReferralOwnerType = 'Trainer' | 'Counsellor' | 'Employee' | 'Partner' | 'Other';
 export type ReferralStatus = 'Active' | 'Inactive' | 'Expired' | 'Disabled';
 
 export interface CouponRecord {
@@ -1101,6 +1107,7 @@ export interface CouponRecord {
   valid_from?: string | null;
   valid_until?: string | null;
   usage_limit?: number | null;
+  max_usage_per_student?: number | null;
   used_count: number;
   total_assigned_count?: number;
   pending_assigned_count?: number;
@@ -1153,6 +1160,10 @@ export interface CouponAssignment {
   student_name?: string;
   course_name?: string;
   enrolment_status?: string;
+  referral_profile_id?: number | null;
+  referral_code?: string | null;
+  referral_owner_name?: string | null;
+  referral_owner_type?: string | null;
 }
 
 export interface StudentPortalOffer {
@@ -1184,6 +1195,10 @@ export interface StudentPortalOffer {
   can_remove?: boolean;
   can_confirm?: boolean;
   can_respond: boolean;
+  referral_profile_id?: number | null;
+  referral_code?: string | null;
+  referral_owner_name?: string | null;
+  referral_owner_type?: string | null;
 }
 
 export type CouponInvitationStatus =
@@ -1249,6 +1264,10 @@ export interface CouponInvitation {
   whatsapp_message?: string;
   created_by_name?: string | null;
   created_at: string;
+  referral_profile_id?: number | null;
+  referral_code?: string | null;
+  referral_owner_name?: string | null;
+  referral_owner_type?: string | null;
 }
 
 export interface ReferralProfile {
@@ -1266,9 +1285,16 @@ export interface ReferralProfile {
   valid_until?: string | null;
   max_referrals?: number | null;
   successful_enrolments_count: number;
+  link_visits_count?: number;
   total_enquiries_count?: number;
+  coupons_assigned_count?: number;
+  coupons_applied_count?: number;
+  applications_accepted_count?: number;
   converted_enrolments_count?: number;
   confirmed_count?: number;
+  redeemed_coupons_count?: number;
+  total_discount_granted?: number;
+  linked_coupons?: CouponRecord[];
   referral_url?: string;
   notes?: string | null;
   created_at: string;
@@ -1291,6 +1317,9 @@ export interface ReferralAttribution {
   course_name?: string | null;
   enrolment_status?: string | null;
   status: 'Enquired' | 'Converted' | 'Enrolled' | 'Confirmed' | 'Cancelled';
+  coupon_code?: string | null;
+  coupon_status?: string | null;
+  redeemed_discount?: number | string | null;
   attributed_at: string;
   confirmed_at?: string | null;
 }

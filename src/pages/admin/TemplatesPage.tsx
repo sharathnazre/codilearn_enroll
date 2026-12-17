@@ -231,7 +231,7 @@ export const TemplatesPage: React.FC = () => {
       }
     >
       {migrationRequired && (
-        <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 flex items-center justify-between gap-3">
+        <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
           <span>Run additive migration v2026_12_15_0006 in Database Diagnostics to enable saved WhatsApp & Email Templates.</span>
           <button
             type="button"
@@ -244,7 +244,7 @@ export const TemplatesPage: React.FC = () => {
       )}
 
       {/* Sub-Tabs */}
-      <div className="mb-5 flex gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => setTab('templates')}
@@ -325,7 +325,7 @@ export const TemplatesPage: React.FC = () => {
                       <strong>Subject:</strong> {tpl.subject}
                     </div>
                   )}
-                  <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 font-sans text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  <pre className="mt-2 whitespace-pre-wrap break-words overflow-x-auto rounded-lg bg-slate-50 p-3 font-sans text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                     {tpl.body}
                   </pre>
                 </div>
@@ -416,7 +416,7 @@ export const TemplatesPage: React.FC = () => {
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-[11px] font-semibold mb-1">Meet (m)</label>
                 <input
@@ -567,10 +567,10 @@ export const TemplatesPage: React.FC = () => {
 
       {/* Template Create/Edit Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4">
           <form
             onSubmit={handleSaveTemplate}
-            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-3"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -580,7 +580,7 @@ export const TemplatesPage: React.FC = () => {
                 Cancel
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-semibold mb-1">Channel</label>
                 <select
@@ -608,7 +608,7 @@ export const TemplatesPage: React.FC = () => {
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-semibold mb-1">Template Name *</label>
                 <input

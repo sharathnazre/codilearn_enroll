@@ -134,7 +134,81 @@ export const FollowupsPage: React.FC = () => {
       )}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="divide-y divide-slate-100 dark:divide-slate-800 md:hidden">
+          {loading ? (
+            <div className="px-4 py-10 text-center text-sm text-slate-400">Loading follow-ups...</div>
+          ) : items.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-slate-400">
+              No follow-ups in this queue. Schedule follow-ups from any enquiry detail page.
+            </div>
+          ) : (
+            items.map((f) => (
+              <div key={f.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/admin/enquiries/${f.enquiry_id}`)}
+                      className="text-left font-semibold text-slate-900 hover:text-[var(--crm-primary)] dark:text-white"
+                    >
+                      {f.full_name}
+                    </button>
+                    <div className="font-mono-tabular text-xs text-slate-500">
+                      {f.enquiry_code} · {f.mobile_number}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {f.status}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                  <span className="font-mono-tabular">
+                    {formatDateOnly(f.scheduled_date)} · {f.scheduled_time || 'Anytime'}
+                  </span>
+                  <span>{f.followup_type}</span>
+                  <span>{f.counsellor_name || 'Unassigned'}</span>
+                </div>
+                {(f.notes || f.outcome) && (
+                  <div className="text-xs text-slate-600 dark:text-slate-400">
+                    {f.notes && <div>{f.notes}</div>}
+                    {f.outcome && (
+                      <div className="mt-0.5 text-emerald-700 dark:text-emerald-400">Outcome: {f.outcome}</div>
+                    )}
+                  </div>
+                )}
+                {f.status !== 'Completed' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setCompleteTarget(f)}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Complete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRescheduleTarget(f);
+                        setNewDate(f.scheduled_date);
+                        setNewTime(f.scheduled_time || '11:00');
+                        setNewNotes(f.notes || '');
+                      }}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      Reschedule
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/60">
@@ -225,8 +299,8 @@ export const FollowupsPage: React.FC = () => {
 
       {/* Complete Modal */}
       {completeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">Complete Follow-up</h2>
             <p className="mt-1 text-xs text-slate-500">
               {completeTarget.full_name} ({completeTarget.enquiry_code})
@@ -255,14 +329,14 @@ export const FollowupsPage: React.FC = () => {
 
       {/* Reschedule Modal */}
       {rescheduleTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
               <Calendar className="h-4 w-4 text-[var(--crm-primary)]" />
               Reschedule Follow-up
             </h2>
             <form onSubmit={handleReschedule} className="mt-4 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="date"
                   required

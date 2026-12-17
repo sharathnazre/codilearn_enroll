@@ -478,11 +478,11 @@ if (Auth::hasAnyPermission($user, ['referrals.reports', 'referrals.view']) && Sc
     $rWhere = $canSeeAllRefs ? ['1=1'] : ['rp.owner_admin_id = :ruid'];
     $rParams = $canSeeAllRefs ? [] : [':ruid' => (int)$user['id']];
     if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
-        $rWhere[] = 'DATE(ra.attributed_at) >= :rdf';
+        $rWhere[] = 'DATE(ra.created_at) >= :rdf';
         $rParams[':rdf'] = $dateFrom;
     }
     if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
-        $rWhere[] = 'DATE(ra.attributed_at) <= :rdt';
+        $rWhere[] = 'DATE(ra.created_at) <= :rdt';
         $rParams[':rdt'] = $dateTo;
     }
     $rSql = implode(' AND ', $rWhere);

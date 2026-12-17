@@ -578,9 +578,11 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
   const renderShell = (children: React.ReactNode) => (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <BrandMark branding={branding} variant="header" showTagline />
-          <div className="flex items-center gap-3 text-xs text-slate-600">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 sm:gap-4 px-4 py-3 sm:px-6">
+          <div className="min-w-0">
+            <BrandMark branding={branding} variant="header" showTagline />
+          </div>
+          <div className="flex shrink-0 items-center gap-3 text-xs text-slate-600">
             <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
               Secure Student Portal
@@ -806,45 +808,45 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           Admission &amp; Fee Details
         </div>
         <dl className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 sm:text-sm">
-          <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
             <dt className="text-slate-500">Program</dt>
-            <dd className="font-semibold text-slate-900 text-right">{enrolmentSummary?.course_name || '—'}</dd>
+            <dd className="font-semibold text-slate-900 sm:text-right">{enrolmentSummary?.course_name || '—'}</dd>
           </div>
-          <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
             <dt className="text-slate-500">Standard Course Fee</dt>
             <dd className="font-mono-tabular font-semibold text-slate-900">{formatInr(courseFeeVal)}</dd>
           </div>
           {regFee > 0 && (
-            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
               <dt className="text-slate-500">Registration Fee</dt>
               <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(regFee)}</dd>
             </div>
           )}
           {admFee > 0 && (
-            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
               <dt className="text-slate-500">Admission Fee</dt>
               <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(admFee)}</dd>
             </div>
           )}
           {addCharges > 0 && (
-            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
               <dt className="text-slate-500">Additional Charges</dt>
               <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(addCharges)}</dd>
             </div>
           )}
           {manualDisc > 0 && (
-            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
               <dt className="text-slate-500">Prior Adjustment</dt>
               <dd className="font-mono-tabular font-medium text-emerald-700">-{formatInr(manualDisc)}</dd>
             </div>
           )}
           {preCouponTaxAmt > 0 && (
-            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
               <dt className="text-slate-500">Tax {taxPct > 0 ? `(${formatPctLabel(taxPct)})` : ''}</dt>
               <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(preCouponTaxAmt)}</dd>
             </div>
           )}
-          <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
+          <div className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
             <dt className="font-semibold text-slate-700">Original Course / Payable Fee</dt>
             <dd className="font-mono-tabular font-bold text-slate-900">{formatInr(activeOriginalFee)}</dd>
           </div>
@@ -901,6 +903,16 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                   </>
                 )}
               </p>
+              {(offer.referral_owner_name || session?.referral_attribution?.owner_name) && (
+                <p className="mt-1 text-[11px] text-sky-800">
+                  Referred by{' '}
+                  <strong>{offer.referral_owner_name || session?.referral_attribution?.owner_name}</strong> (
+                  <span className="font-mono-tabular">
+                    {offer.referral_code || session?.referral_attribution?.referral_code}
+                  </span>
+                  )
+                </p>
+              )}
             </div>
           </div>
 
@@ -922,7 +934,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                 }}
                 disabled={applyingOffer || removingOffer || isOfferApplied}
                 placeholder="Enter assigned coupon code"
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono-tabular uppercase disabled:bg-slate-100 disabled:text-slate-600"
+                className="w-full sm:w-auto flex-1 sm:min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono-tabular uppercase disabled:bg-slate-100 disabled:text-slate-600"
               />
               {offer.can_apply && (
                 <button
@@ -1346,12 +1358,12 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                 <p className="text-sm text-slate-500">No documents attached.</p>
               ) : (
                 documents.map((doc) => (
-                  <div key={doc.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                    <div className="min-w-0">
+                  <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold text-slate-900">{doc.doc_category}</div>
                       <div className="truncate text-xs text-slate-500">{doc.original_name} ({formatFileSize(doc.file_size)})</div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <span
                         className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
                           doc.verification_status === 'Approved'
@@ -1414,7 +1426,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           )}
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-4">
+        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 md:grid-cols-4">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Admission Ref</div>
             <div className="mt-0.5 text-sm font-bold text-slate-900">{enrolmentSummary?.admission_number}</div>
@@ -2047,7 +2059,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="mb-1.5 block text-xs font-semibold text-slate-700">Total Experience</label>
                       <input
@@ -2307,8 +2319,8 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                                 doc.verification_status === 'Rejected');
                             return (
                               <div key={doc.id} className="rounded-lg border border-slate-200 bg-white p-2.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
                                     {isImg ? (
                                       <img
                                         src={api.buildStudentPortalDocUrl(doc.id, { token: token.trim(), inline: true })}
@@ -2432,13 +2444,13 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                   </button>
                 </div>
                 <dl className="mt-3 space-y-1.5 text-xs sm:text-sm">
-                  <div className="flex justify-between gap-2"><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 text-right">{personal.full_name || '—'}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-slate-500">Date of Birth</dt><dd className="font-medium text-slate-900">{personal.date_of_birth || '—'}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-2"><dt className="text-slate-500">Full Name</dt><dd className="font-semibold text-slate-900 sm:text-right">{personal.full_name || '—'}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-2"><dt className="text-slate-500">Date of Birth</dt><dd className="font-medium text-slate-900">{personal.date_of_birth || '—'}</dd></div>
                   {portalConfig?.show_gender_field !== false && (
-                    <div className="flex justify-between gap-2"><dt className="text-slate-500">Gender</dt><dd className="font-medium text-slate-900">{personal.gender || '—'}</dd></div>
+                    <div className="flex flex-wrap justify-between gap-2"><dt className="text-slate-500">Gender</dt><dd className="font-medium text-slate-900">{personal.gender || '—'}</dd></div>
                   )}
-                  <div className="flex justify-between gap-2"><dt className="text-slate-500">Mobile</dt><dd className="font-medium text-slate-900">{personal.primary_mobile || '—'}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-slate-500">Email</dt><dd className="font-medium text-slate-900 break-all text-right">{personal.email || '—'}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-2"><dt className="text-slate-500">Mobile</dt><dd className="font-medium text-slate-900">{personal.primary_mobile || '—'}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-2"><dt className="text-slate-500">Email</dt><dd className="font-medium text-slate-900 break-all sm:text-right">{personal.email || '—'}</dd></div>
                   <div className="pt-1 text-slate-700">
                     <span className="text-slate-500">Address: </span>
                     {[personal.current_address, personal.city, personal.state, personal.postal_code].filter(Boolean).join(', ') || '—'}
@@ -2562,7 +2574,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
 
         {/* Footer Actions Bar */}
         <div className="mt-8 flex flex-col gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             {step > 1 && (
               <button
                 type="button"

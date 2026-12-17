@@ -942,14 +942,14 @@ export const CalendarPage: React.FC = () => {
       {/* Inline View / Edit / Reschedule Event Modal */}
       {selectedEvent && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Edit calendar event"
         >
           <form
             onSubmit={handleSaveEventEdit}
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -1242,14 +1242,14 @@ export const CalendarPage: React.FC = () => {
       {/* Quick Schedule Meeting / Add Task / Add Follow-up Modal */}
       {quickMode && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Quick schedule event"
         >
           <form
             onSubmit={handleSaveQuick}
-            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-3"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1269,7 +1269,7 @@ export const CalendarPage: React.FC = () => {
             </div>
 
             {/* Quick Mode Switcher */}
-            <div className="inline-flex w-full rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+            <div className="flex flex-wrap w-full rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
               {canScheduleMeet && (
                 <button
                   type="button"
@@ -1334,7 +1334,7 @@ export const CalendarPage: React.FC = () => {
             </div>
 
             {quickMode === 'task' && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Type
@@ -1366,7 +1366,7 @@ export const CalendarPage: React.FC = () => {
             )}
 
             {quickMode === 'followup' ? (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Follow-up Channel
@@ -1414,7 +1414,7 @@ export const CalendarPage: React.FC = () => {
               </div>
             )}
 
-            <div className={`grid gap-2 ${quickMode === 'followup' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            <div className={`grid gap-2 ${quickMode === 'followup' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-3'}`}>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Date</label>
                 <input

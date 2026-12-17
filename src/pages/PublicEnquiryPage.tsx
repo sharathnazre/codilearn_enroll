@@ -156,7 +156,10 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
     }
     let active = true;
     api
-      .resolvePublicReferral(cleanCode)
+      .resolvePublicReferral(cleanCode, {
+        landing_url: typeof window !== 'undefined' ? window.location.href : undefined,
+        referrer_url: typeof document !== 'undefined' ? document.referrer : undefined,
+      })
       .then((res) => {
         if (active && res.data?.valid) {
           setReferralInfo(res.data);
@@ -166,7 +169,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
     return () => {
       active = false;
     };
-  }, [referralCode, previewMode, apiAvailable]);
+  }, [referralCode, previewMode, apiAvailable, applicationToken]);
 
   // Autosave / application branch guard
   const buildPayload = useCallback(
@@ -402,11 +405,11 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
             headerCfg.sticky_header !== false ? 'sticky top-0 z-30' : ''
           } border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95`}
         >
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-3.5">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 sm:gap-6 px-4 sm:px-6 py-3.5">
             {/* Zone 1: Single Brand Wordmark / Logo */}
             <a
               href="#top"
-              className="flex min-w-0 max-w-[260px] sm:max-w-[320px] items-center shrink-0"
+              className="flex min-w-0 max-w-[210px] sm:max-w-[320px] items-center shrink"
             >
               <BrandMark branding={branding} variant="header" showTagline={Boolean(branding.tagline)} />
             </a>
@@ -477,7 +480,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
           </div>
 
           {mobileMenuOpen && (
-            <div className="border-t border-slate-200 bg-white px-6 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
+            <div className="border-t border-slate-200 bg-white px-4 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-col gap-3">
                 {primaryMenuItems.map((item, idx) => (
                   <a
@@ -512,7 +515,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
       {/* Strict Environment Notice: Static Preview Mode ONLY in Preview; Genuine API/DB Error in Hostinger Production */}
       {previewMode && (
-        <div className="border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="border-b border-amber-200 bg-amber-50 px-4 sm:px-6 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
             <span>
               <strong>Static Preview Mode:</strong> The PHP 8.2+ REST API and Hostinger MariaDB database activate when deployed to{' '}
@@ -530,7 +533,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
       )}
 
       {!previewMode && !authLoading && (!apiAvailable || !dbConnected) && (
-        <div className="border-b border-red-200 bg-red-50 px-6 py-2.5 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+        <div className="border-b border-red-200 bg-red-50 px-4 sm:px-6 py-2.5 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
             <span>
               <strong>Hostinger Production API / Database Error:</strong>{' '}
@@ -558,7 +561,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
       {/* Main Hero + Step-Based Enquiry Form */}
       <main className="flex-1">
-        <section id="enquiry-form" className="mx-auto max-w-6xl px-6 py-12 lg:py-16">
+        <section id="enquiry-form" className="mx-auto max-w-6xl px-4 sm:px-6 py-10 sm:py-12 lg:py-16">
           <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 items-start">
             {/* Left Editorial Intro Column */}
             <div className="lg:col-span-5 space-y-6">
@@ -623,7 +626,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
             {/* Right Interactive Multi-Step Enquiry Card */}
             <div className="lg:col-span-7">
-              <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
                 {submittedResult ? (
                   <div className="py-6 text-center space-y-5">
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
@@ -640,7 +643,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
                     </div>
 
                     <div className="mx-auto max-w-md rounded-lg border border-slate-200 bg-slate-50 p-4 text-left dark:border-slate-800 dark:bg-slate-800/50">
-                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span>Enquiry Reference ID</span>
                         <span className="font-mono-tabular text-sm font-semibold text-slate-900 dark:text-white">
                           {submittedResult.enquiry_code}
@@ -675,7 +678,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
                   <form onSubmit={handleSubmit} noValidate>
                     {/* Step Progress Header */}
                     <div className="mb-6">
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span className="font-medium text-slate-900 dark:text-slate-100">
                           Step {step} of 5 · {stepsMeta[step - 1].label}
                         </span>
@@ -1176,32 +1179,32 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
                         </div>
 
                         <dl className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50/70 text-sm dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/50">
-                          <div className="grid grid-cols-3 gap-2 px-4 py-3">
+                          <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2 px-4 py-3">
                             <dt className="text-slate-500 dark:text-slate-400">Profile</dt>
-                            <dd className="col-span-2 font-medium text-slate-900 dark:text-white">
+                            <dd className="sm:col-span-2 font-medium text-slate-900 dark:text-white">
                               {form.profile_type} · {form.profile_subtype}
                             </dd>
                           </div>
-                          <div className="grid grid-cols-3 gap-2 px-4 py-3">
+                          <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2 px-4 py-3">
                             <dt className="text-slate-500 dark:text-slate-400">Full Name</dt>
-                            <dd className="col-span-2 font-medium text-slate-900 dark:text-white">{form.full_name}</dd>
+                            <dd className="sm:col-span-2 font-medium text-slate-900 dark:text-white break-words">{form.full_name}</dd>
                           </div>
-                          <div className="grid grid-cols-3 gap-2 px-4 py-3">
+                          <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2 px-4 py-3">
                             <dt className="text-slate-500 dark:text-slate-400">Mobile / Email</dt>
-                            <dd className="col-span-2 font-mono-tabular text-slate-900 dark:text-white">
+                            <dd className="sm:col-span-2 font-mono-tabular text-slate-900 dark:text-white break-all">
                               +91 {normalizeIndianMobile(form.mobile_number)}
                               {form.email ? ` · ${form.email}` : ''}
                             </dd>
                           </div>
-                          <div className="grid grid-cols-3 gap-2 px-4 py-3">
+                          <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2 px-4 py-3">
                             <dt className="text-slate-500 dark:text-slate-400">Courses</dt>
-                            <dd className="col-span-2 font-medium text-slate-900 dark:text-white">
+                            <dd className="sm:col-span-2 font-medium text-slate-900 dark:text-white break-words">
                               {form.interests.join(', ')}
                             </dd>
                           </div>
-                          <div className="grid grid-cols-3 gap-2 px-4 py-3">
+                          <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2 px-4 py-3">
                             <dt className="text-slate-500 dark:text-slate-400">Mode / Location</dt>
-                            <dd className="col-span-2 text-slate-900 dark:text-white">
+                            <dd className="sm:col-span-2 text-slate-900 dark:text-white break-words">
                               {form.preferred_training_mode}
                               {form.preferred_location ? ` · ${form.preferred_location}` : ''}
                             </dd>
@@ -1255,7 +1258,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
         {/* Courses Overview Section */}
         <section id="courses" className="border-t border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto max-w-6xl px-6">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-2xl">
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
                 Explore Training Programs
@@ -1264,7 +1267,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
                 All course categories are managed dynamically through the admissions CRM. Click any track to pre-select it in the enquiry form.
               </p>
             </div>
-            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {(publicBundle.categories || []).slice(0, 16).map((cat) => (
                 <button
                   key={cat.id}
@@ -1289,7 +1292,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
         {/* About & Contact Section */}
         <section id="about" className="border-t border-slate-200 py-16 dark:border-slate-800">
-          <div id="contact" className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-6 md:grid-cols-2">
+          <div id="contact" className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-4 sm:px-6 md:grid-cols-2">
             <div>
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
                 About {general.institute_name || branding.crmName}
@@ -1332,7 +1335,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
           color: footerCfg.footer_text_color || '#e2e8f0',
         }}
       >
-        <div className="mx-auto max-w-6xl px-6 py-12">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-12">
           <div className="grid grid-cols-1 gap-8 md:grid-cols-4">
             <div className="md:col-span-2 space-y-3">
               {footerLogo?.url ? (
@@ -1415,7 +1418,7 @@ export const PublicEnquiryPage: React.FC<PublicEnquiryPageProps> = ({ referralCo
 
           <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6 text-xs opacity-75">
             <span>{footerCfg.footer_copyright || `© 2026 ${branding.crmName}. All rights reserved.`}</span>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4">
               {footerCfg.privacy_policy_url && (
                 <a href={resolveInternalUrl(footerCfg.privacy_policy_url)} className="hover:underline">
                   Privacy Policy

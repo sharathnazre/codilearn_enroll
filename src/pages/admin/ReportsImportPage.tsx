@@ -47,8 +47,24 @@ const TARGET_FIELDS = [
 ];
 
 export const ReportsImportPage: React.FC = () => {
-  const { hasPermission, toast } = useApp();
-  const [activeTab, setActiveTab] = useState<'analytics' | 'exports' | 'import'>('analytics');
+  const { hasPermission, navigate, routeSearch, toast } = useApp();
+  const canViewExports = hasPermission('reports.export') || hasPermission('reports.view');
+  const canViewImport = hasPermission('reports.import');
+  const resolveReportTab = useCallback(
+    (searchStr: string): 'analytics' | 'exports' | 'import' => {
+      const requested = new URLSearchParams(searchStr).get('tab');
+      if (requested === 'exports' && canViewExports) return 'exports';
+      if (requested === 'import' && canViewImport) return 'import';
+      return 'analytics';
+    },
+    [canViewExports, canViewImport]
+  );
+
+  const [activeTab, setActiveTab] = useState<'analytics' | 'exports' | 'import'>(() => resolveReportTab(routeSearch));
+
+  useEffect(() => {
+    setActiveTab(resolveReportTab(routeSearch));
+  }, [resolveReportTab, routeSearch]);
 
   // Shared Date Range & Export Filters
   const [dateFrom, setDateFrom] = useState('');
@@ -243,34 +259,39 @@ export const ReportsImportPage: React.FC = () => {
   return (
     <AdminLayout title="Analytics, Reports & Excel/CSV Import" breadcrumb="Reports">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit dark:bg-slate-800">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-full sm:w-fit max-w-full dark:bg-slate-800">
           {([
-            { id: 'analytics', label: 'Live Analytics' },
-            { id: 'exports', label: 'Multi-Entity Exports' },
-            { id: 'import', label: 'Excel / CSV Import' },
-          ] as const).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === t.id
-                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+            { id: 'analytics', label: 'Live Analytics', show: true },
+            { id: 'exports', label: 'Multi-Entity Exports', show: canViewExports },
+            { id: 'import', label: 'Excel / CSV Import', show: canViewImport },
+          ] as const)
+            .filter((t) => t.show)
+            .map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(t.id);
+                  navigate(`/reports/?tab=${t.id}`, { replace: true });
+                }}
+                className={`rounded-md px-3.5 py-2 sm:py-1.5 text-xs font-medium transition-colors ${
+                  activeTab === t.id
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 text-xs">
           <input
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
             aria-label="From Date"
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+            className="flex-1 sm:flex-initial min-w-[130px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
           />
           <span className="text-slate-400">to</span>
           <input
@@ -278,7 +299,7 @@ export const ReportsImportPage: React.FC = () => {
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
             aria-label="To Date"
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
+            className="flex-1 sm:flex-initial min-w-[130px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
           />
           <button
             type="button"
@@ -499,11 +520,11 @@ export const ReportsImportPage: React.FC = () => {
 
               {/* Charts Row */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
+                <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
                   <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white mb-4">
                     <BarChart3 className="h-4 w-4 text-[var(--crm-primary)]" /> Pipeline Stage Distribution
                   </h3>
-                  <div className="h-64">
+                  <div className="h-64 min-w-0 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={analytics.pipeline}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -516,7 +537,7 @@ export const ReportsImportPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">Lost Reasons Analysis</h3>
                   {analytics.lost_reasons.length === 0 ? (
                     <p className="py-12 text-center text-xs text-slate-400">No lost leads recorded in this period.</p>

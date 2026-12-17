@@ -13,6 +13,7 @@ use App\Validator;
 Security::requireMethod('POST');
 
 $pdo = crm_db();
+\App\CouponHelper::ensureManualWorkflowSchema($pdo);
 $body = Security::getJsonBody();
 
 $fullName = Validator::cleanString($body['full_name'] ?? '', 150);
@@ -112,6 +113,17 @@ try {
 
         if (isset($body['interests']) && is_array($body['interests'])) {
             EnquiryHelper::syncInterests($pdo, (int)$existing['id'], $body['interests']);
+        }
+        if (!empty($body['referral_code']) && empty($existing['referral_code'])) {
+            \App\CouponHelper::recordReferralAttribution(
+                $pdo,
+                (string)$body['referral_code'],
+                (int)$existing['id'],
+                null,
+                isset($body['landing_page']) ? (string)$body['landing_page'] : null,
+                isset($body['referring_url']) ? (string)$body['referring_url'] : null,
+                'Enquired'
+            );
         }
 
         $pdo->commit();

@@ -1123,6 +1123,64 @@ final class Migrations
             }
         );
 
+        // Step 15: Referral Visits Tracking, Extended Referral Owner Types & Per-Student Coupon Limit (v2026_12_17_0015)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_17_0015_referral_workflow_enhancements',
+            'Add crm_referral_visits table, Employee/Other referral owner types, and max_usage_per_student coupon limit',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_17_referral_workflow_enhancements.sql';
+                if (is_file($migrationPath)) {
+                    $sql = (string)file_get_contents($migrationPath);
+                    $lines = preg_split('/\R/', $sql) ?: [];
+                    $buffer = '';
+                    foreach ($lines as $line) {
+                        $trimmed = trim($line);
+                        if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                            continue;
+                        }
+                        $buffer .= $line . "\n";
+                        if (str_ends_with($trimmed, ';')) {
+                            $stmtSql = trim($buffer);
+                            $buffer = '';
+                            if ($stmtSql !== '') {
+                                $db->exec($stmtSql);
+                            }
+                        }
+                    }
+                    if (trim($buffer) !== '') {
+                        $db->exec(trim($buffer));
+                    }
+                }
+
+                $colInfoStmt = $db->prepare(
+                    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                     LIMIT 1"
+                );
+                $getColType = static function (string $table, string $col) use ($colInfoStmt): ?string {
+                    $colInfoStmt->execute([':t' => $table, ':c' => $col]);
+                    $val = $colInfoStmt->fetchColumn();
+                    return $val === false ? null : (string)$val;
+                };
+
+                $ownerType = $getColType('crm_referral_profiles', 'owner_type');
+                if ($ownerType !== null && (stripos($ownerType, "'Employee'") === false || stripos($ownerType, "'Other'") === false)) {
+                    $db->exec(
+                        "ALTER TABLE `crm_referral_profiles`
+                         MODIFY COLUMN `owner_type` ENUM('Trainer','Counsellor','Employee','Partner','Other') NOT NULL DEFAULT 'Trainer'"
+                    );
+                }
+
+                if ($getColType('crm_coupons', 'id') !== null && $getColType('crm_coupons', 'max_usage_per_student') === null) {
+                    $db->exec(
+                        "ALTER TABLE `crm_coupons`
+                         ADD COLUMN `max_usage_per_student` INT UNSIGNED NULL DEFAULT NULL AFTER `usage_limit`"
+                    );
+                }
+            }
+        );
+
         return $report;
     }
 

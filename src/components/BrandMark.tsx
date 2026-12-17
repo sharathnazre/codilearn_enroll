@@ -7,6 +7,7 @@ interface BrandMarkProps {
   variant: 'sidebar' | 'header' | 'login' | 'footer';
   showTagline?: boolean;
   darkSurface?: boolean;
+  collapsed?: boolean;
   className?: string;
 }
 
@@ -15,6 +16,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
   variant,
   showTagline = false,
   darkSurface = false,
+  collapsed = false,
   className = '',
 }) => {
   const logoUrl =
@@ -28,6 +30,32 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
 
   const isSidebar = variant === 'sidebar';
   const isLogin = variant === 'login';
+
+  if (isSidebar && collapsed) {
+    const initials = (branding.crmName || 'CL')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('') || 'CL';
+
+    return (
+      <div className={`flex items-center justify-center ${className}`} title={branding.crmName}>
+        {logoUrl ? (
+          <img
+            src={logoUrl}
+            alt={branding.crmName}
+            referrerPolicy="no-referrer"
+            className="h-8 w-8 rounded-md object-contain"
+          />
+        ) : (
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--crm-primary)] text-xs font-bold text-white shadow-xs">
+            {initials}
+          </span>
+        )}
+      </div>
+    );
+  }
 
   // Constrain logo cleanly inside container bounds while respecting configured width/height/max bounds
   const boundMaxW = isSidebar ? Math.min(branding.logoMaxWidth, 120) : branding.logoMaxWidth;
