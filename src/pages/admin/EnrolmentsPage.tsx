@@ -206,6 +206,8 @@ export const EnrolmentsPage: React.FC = () => {
     error?: string | null;
     discount_amount: number;
   } | null>(null);
+  const [couponPreviewLoading, setCouponPreviewLoading] = useState(false);
+  const [assignCouponOnly, setAssignCouponOnly] = useState(false);
   const [couponTerms, setCouponTerms] = useState('');
   const [sendOfferEmail, setSendOfferEmail] = useState(true);
   const [inlineName, setInlineName] = useState('');
@@ -402,8 +404,11 @@ export const EnrolmentsPage: React.FC = () => {
   useEffect(() => {
     if (!modalOpen || !canAssignCoupons || offerMode !== 'existing' || !selectedCouponId) {
       setCouponPreview(null);
+      setCouponPreviewLoading(false);
       return;
     }
+    let cancelled = false;
+    setCouponPreviewLoading(true);
     const gross =
       Math.max(0, Number(courseFee || 0)) +
       Math.max(0, Number(registrationFee || 0)) +
@@ -421,18 +426,27 @@ export const EnrolmentsPage: React.FC = () => {
           email: email.trim() || undefined,
         })
         .then((res) => {
+          if (cancelled) return;
           setCouponPreview({
             eligible: Boolean(res.data?.eligible),
             error: res.data?.error || null,
             discount_amount: Number(res.data?.discount_amount || 0),
           });
-          if (res.data?.coupon?.terms_conditions && !couponTerms) {
-            setCouponTerms(res.data.coupon.terms_conditions);
+          if (res.data?.coupon?.terms_conditions) {
+            setCouponTerms((prev) => prev || res.data?.coupon?.terms_conditions || '');
           }
         })
-        .catch(() => setCouponPreview(null));
-    }, 250);
-    return () => window.clearTimeout(timer);
+        .catch(() => {
+          if (!cancelled) setCouponPreview(null);
+        })
+        .finally(() => {
+          if (!cancelled) setCouponPreviewLoading(false);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
     modalOpen,
     canAssignCoupons,
@@ -447,7 +461,6 @@ export const EnrolmentsPage: React.FC = () => {
     selectedEnquiryId,
     mobileNumber,
     email,
-    couponTerms,
   ]);
 
   const inlineCouponPreview = useMemo(() => {
@@ -468,18 +481,18 @@ export const EnrolmentsPage: React.FC = () => {
         discount_amount: 0,
       };
     }
-    const base = Math.max(0, gross - manual);
+    const remainingHeadroom = Math.max(0, Number((gross - manual).toFixed(2)));
     let calc = 0;
-    if (val > 0 && base > 0) {
+    if (val > 0 && gross > 0) {
       if (inlineType === 'Percentage') {
-        calc = Number(((base * Math.min(100, val)) / 100).toFixed(2));
+        calc = Number(((gross * Math.min(100, val)) / 100).toFixed(2));
         const cap = Number(inlineMaxCap || 0);
         if (cap > 0 && calc > cap) calc = cap;
       } else {
         calc = Number(val.toFixed(2));
       }
     }
-    calc = Math.min(base, calc);
+    calc = Math.min(remainingHeadroom, calc);
     return { eligible: true, error: null as string | null, discount_amount: calc };
   }, [
     canAssignCoupons,
@@ -501,18 +514,18 @@ export const EnrolmentsPage: React.FC = () => {
     const rf = Math.max(0, Number(registrationFee || 0));
     const af = Math.max(0, Number(admissionFee || 0));
     const ac = Math.max(0, Number(additionalCharges || 0));
-    const gross = cf + rf + af + ac;
-    const manualDisc = Math.min(gross, Math.max(0, Number(discountAmount || 0)));
+    const gross = Number((cf + rf + af + ac).toFixed(2));
+    const manualDisc = Math.min(gross, Math.max(0, Number(Number(discountAmount || 0).toFixed(2))));
     const eligibleCouponBenefit =
       offerMode === 'existing' && couponPreview?.eligible
-        ? couponPreview.discount_amount
+        ? Math.max(0, Number(Number(couponPreview.discount_amount || 0).toFixed(2)))
         : offerMode === 'inline' && inlineCouponPreview.eligible
-        ? inlineCouponPreview.discount_amount
+        ? Math.max(0, Number(Number(inlineCouponPreview.discount_amount || 0).toFixed(2)))
         : 0;
-    // Assigning a coupon only grants eligibility; discount applies after student manually applies the code and enrolment confirms
-    const couponDisc = 0;
-    const disc = manualDisc;
-    const net = Math.max(0, gross - disc);
+    const remainingHeadroom = Math.max(0, Number((gross - manualDisc).toFixed(2)));
+    const couponDisc = assignCouponOnly ? 0 : Math.min(remainingHeadroom, eligibleCouponBenefit);
+    const disc = Math.min(gross, Number((manualDisc + couponDisc).toFixed(2)));
+    const net = Math.max(0, Number((gross - disc).toFixed(2)));
     const tp = Math.min(100, Math.max(0, Number(taxPercent || 0)));
     const tax = Number(((net * tp) / 100).toFixed(2));
     const finalPayable = Number((net + tax).toFixed(2));
@@ -553,6 +566,7 @@ export const EnrolmentsPage: React.FC = () => {
     advanceGatewayVerified,
     advanceTxRef,
     offerMode,
+    assignCouponOnly,
     couponPreview,
     inlineCouponPreview,
   ]);
@@ -691,6 +705,8 @@ export const EnrolmentsPage: React.FC = () => {
     setOfferMode('none');
     setSelectedCouponId('');
     setCouponPreview(null);
+    setCouponPreviewLoading(false);
+    setAssignCouponOnly(false);
     setCouponTerms('');
     setSendOfferEmail(true);
     setInlineName('');
@@ -831,12 +847,18 @@ export const EnrolmentsPage: React.FC = () => {
         payload.referral_code = referralCodeAttr.trim().toUpperCase();
       }
       if (canAssignCoupons && offerMode === 'existing' && selectedCouponId) {
-        if (couponPreview && !couponPreview.eligible) {
+        if (couponPreviewLoading || !couponPreview) {
+          setSubmitting(false);
+          toast('info', 'Validating Coupon', 'Validating coupon discount and recalculating installments. Please try again.');
+          return;
+        }
+        if (!couponPreview.eligible) {
           setSubmitting(false);
           toast('warning', 'Coupon Not Eligible', couponPreview.error || 'Selected coupon cannot be applied to this enrolment.');
           return;
         }
         payload.coupon_id = Number(selectedCouponId);
+        payload.assign_coupon_only = assignCouponOnly;
         if (couponTerms.trim()) payload.coupon_terms = couponTerms.trim();
         payload.send_offer_email = sendOfferEmail;
       } else if (canAssignCoupons && canCreateCoupons && offerMode === 'inline') {
@@ -860,6 +882,7 @@ export const EnrolmentsPage: React.FC = () => {
           combinable_with_other_discounts: inlineCombinable,
           terms_conditions: inlineTerms.trim() || undefined,
         };
+        payload.assign_coupon_only = assignCouponOnly;
         payload.send_offer_email = sendOfferEmail;
       }
 
@@ -1725,22 +1748,28 @@ export const EnrolmentsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Staff-Assigned Coupon / Scholarship Offer */}
+                {/* Staff-Applied / Assigned Coupon / Scholarship Offer */}
                 {canAssignCoupons && (
                   <div className="rounded-lg border border-emerald-200 bg-white p-3.5 space-y-3 dark:border-emerald-900/50 dark:bg-slate-900">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
                         <Tag className="h-3.5 w-3.5 text-emerald-600" />
-                        Coupon / Scholarship Offer (Assign Only — Student Must Apply)
+                        Coupon / Scholarship Offer
                       </div>
-                      {feePreview.eligibleCouponBenefit > 0 && (
+                      {couponPreviewLoading && offerMode === 'existing' ? (
+                        <span className="text-[11px] font-medium text-slate-500">Validating coupon...</span>
+                      ) : feePreview.eligibleCouponBenefit > 0 && (
                         <span className="font-mono-tabular text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                          Eligible Benefit (After Apply): ₹{feePreview.eligibleCouponBenefit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          {assignCouponOnly
+                            ? `Eligible Benefit (Portal Only): ₹${feePreview.eligibleCouponBenefit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                            : `Coupon Discount Applied: -₹${feePreview.couponDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      Assigning a coupon only unlocks it on the student&apos;s portal. No fee discount is deducted until the student manually applies the code and enrolment is confirmed.
+                      {assignCouponOnly
+                        ? 'Assign-only mode: coupon unlocks on the student portal and does not deduct from Final Payable or Installments until the student manually applies the code.'
+                        : 'Validated coupon discounts are deducted from the original fee before calculating Final Payable, Remaining Balance, and Installments.'}
                     </p>
 
                     <div className="flex flex-wrap gap-1.5">
@@ -1750,6 +1779,7 @@ export const EnrolmentsPage: React.FC = () => {
                           setOfferMode('none');
                           setSelectedCouponId('');
                           setCouponPreview(null);
+                          setCouponPreviewLoading(false);
                         }}
                         className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
                           offerMode === 'none'
@@ -1896,14 +1926,26 @@ export const EnrolmentsPage: React.FC = () => {
                     )}
 
                     {offerMode !== 'none' && (
-                      <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={sendOfferEmail}
-                          onChange={(e) => setSendOfferEmail(e.target.checked)}
-                        />
-                        Send assigned coupon code instructions to student email upon enrolment
-                      </label>
+                      <div className="space-y-1.5 pt-1">
+                        <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={assignCouponOnly}
+                            onChange={(e) => setAssignCouponOnly(e.target.checked)}
+                          />
+                          Assign only without discounting now (student must enter coupon code manually on portal)
+                        </label>
+                        <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sendOfferEmail}
+                            onChange={(e) => setSendOfferEmail(e.target.checked)}
+                          />
+                          {assignCouponOnly
+                            ? 'Send assigned coupon code instructions to student email upon enrolment'
+                            : 'Send applied coupon summary to student email upon enrolment'}
+                        </label>
+                      </div>
                     )}
                   </div>
                 )}
@@ -2062,6 +2104,12 @@ export const EnrolmentsPage: React.FC = () => {
                     <div className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
                       ₹{feePreview.finalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </div>
+                    {feePreview.disc > 0 && (
+                      <div className="mt-0.5 text-[10px] text-emerald-700 dark:text-emerald-400 font-mono-tabular">
+                        ₹{feePreview.gross.toLocaleString('en-IN', { minimumFractionDigits: 2 })} − ₹{feePreview.disc.toLocaleString('en-IN', { minimumFractionDigits: 2 })} discount
+                        {feePreview.tax > 0 ? ` + ₹${feePreview.tax.toLocaleString('en-IN', { minimumFractionDigits: 2 })} tax` : ''}
+                      </div>
+                    )}
                   </div>
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900/50 dark:bg-emerald-950/30">
                     <div className="text-[10px] uppercase tracking-wide text-emerald-700 dark:text-emerald-300">

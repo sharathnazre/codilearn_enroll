@@ -567,22 +567,61 @@ final class FeeHelper
             ':enid' => $enrolmentId,
         ]);
 
-        // Optional approved adjustment audit entry if initial discount > 0
+        // Approved adjustment audit entries for manual admission discount and/or coupon discount
         if ($calc['discount_amount'] > 0 && SchemaCompat::hasTable($pdo, 'crm_fee_adjustments')) {
-            $adj = $pdo->prepare(
-                "INSERT INTO crm_fee_adjustments (
-                    student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
-                    reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
-                 ) VALUES (:sfid, :enid, 'Fixed Discount', :iv, :ca, 'Admission discount applied at enrolment', 'Approved', :req, :app, NOW())"
-            );
-            $adj->execute([
-                ':sfid' => $studentFeeId,
-                ':enid' => $enrolmentId,
-                ':iv' => $calc['discount_amount'],
-                ':ca' => $calc['discount_amount'],
-                ':req' => $actorId > 0 ? $actorId : null,
-                ':app' => $actorId > 0 ? $actorId : null,
-            ]);
+            $couponAdj = isset($input['coupon_adjustment']) && is_array($input['coupon_adjustment'])
+                ? $input['coupon_adjustment']
+                : null;
+            $couponAdjAmt = $couponAdj !== null
+                ? min($calc['discount_amount'], max(0.0, self::roundMoney((float)($couponAdj['discount_amount'] ?? 0.0))))
+                : 0.0;
+            $manualOnlyAmt = max(0.0, self::roundMoney($calc['discount_amount'] - $couponAdjAmt));
+
+            if ($manualOnlyAmt > 0.009) {
+                $adj = $pdo->prepare(
+                    "INSERT INTO crm_fee_adjustments (
+                        student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
+                        reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
+                     ) VALUES (:sfid, :enid, 'Fixed Discount', :iv, :ca, 'Admission discount applied at enrolment', 'Approved', :req, :app, NOW())"
+                );
+                $adj->execute([
+                    ':sfid' => $studentFeeId,
+                    ':enid' => $enrolmentId,
+                    ':iv' => $manualOnlyAmt,
+                    ':ca' => $manualOnlyAmt,
+                    ':req' => $actorId > 0 ? $actorId : null,
+                    ':app' => $actorId > 0 ? $actorId : null,
+                ]);
+            }
+
+            if ($couponAdjAmt > 0.009 && $couponAdj !== null) {
+                $cType = (($couponAdj['discount_type'] ?? 'Fixed Amount') === 'Percentage')
+                    ? 'Percentage Discount'
+                    : 'Fixed Discount';
+                $cInputVal = isset($couponAdj['discount_value']) && is_numeric($couponAdj['discount_value'])
+                    ? self::roundMoney((float)$couponAdj['discount_value'])
+                    : $couponAdjAmt;
+                $cCode = Validator::cleanString((string)($couponAdj['coupon_code'] ?? ''), 40);
+                $cName = Validator::cleanString((string)($couponAdj['coupon_name'] ?? ''), 120);
+                $cReason = trim(sprintf('[Coupon Applied: %s] %s', $cCode !== '' ? $cCode : 'OFFER', $cName));
+
+                $cAdj = $pdo->prepare(
+                    "INSERT INTO crm_fee_adjustments (
+                        student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
+                        reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
+                     ) VALUES (:sfid, :enid, :atype, :iv, :ca, :rsn, 'Approved', :req, :app, NOW())"
+                );
+                $cAdj->execute([
+                    ':sfid' => $studentFeeId,
+                    ':enid' => $enrolmentId,
+                    ':atype' => $cType,
+                    ':iv' => $cInputVal,
+                    ':ca' => $couponAdjAmt,
+                    ':rsn' => substr($cReason, 0, 500),
+                    ':req' => $actorId > 0 ? $actorId : null,
+                    ':app' => $actorId > 0 ? $actorId : null,
+                ]);
+            }
         }
 
         // Record Advance Payment if > 0

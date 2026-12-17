@@ -279,29 +279,40 @@ if ($action === 'create' || $action === 'convert') {
     $selectedCouponId = isset($body['coupon_id']) && is_numeric($body['coupon_id']) && (int)$body['coupon_id'] > 0
         ? (int)$body['coupon_id']
         : null;
+    $requestedCouponCode = $selectedCouponId === null && !empty($body['coupon_code'])
+        ? CouponHelper::normalizeCode((string)$body['coupon_code'])
+        : '';
     $inlineIndividual = isset($body['inline_individual_coupon']) && is_array($body['inline_individual_coupon'])
         ? $body['inline_individual_coupon']
         : null;
+    $assignCouponOnly = !empty($body['assign_coupon_only']) || !empty($body['assign_only']);
     $couponDiscount = 0.0;
     $selectedCouponRow = null;
     $validatedInlineCoupon = null;
+    $appliedCouponMeta = null;
     $couponTermsOverride = Validator::cleanString((string)($body['coupon_terms'] ?? ''), 1500);
     $sendOfferEmail = !empty($body['send_offer_email']);
 
-    if ($selectedCouponId !== null || $inlineIndividual !== null) {
+    if ($selectedCouponId !== null || $requestedCouponCode !== '' || $inlineIndividual !== null) {
         if (!Auth::hasPermission($user, 'coupons.assign')) {
-            Response::error('You do not have permission (coupons.assign) to assign coupons or scholarship offers.', 403);
+            Response::error('You do not have permission (coupons.assign) to apply or assign coupons or scholarship offers.', 403);
         }
         if (!CouponHelper::tablesReady($pdo)) {
             Response::error('Coupon & Referral tables are not initialized yet. Run Database Diagnostics migrations first.', 503);
         }
-        if ($selectedCouponId !== null) {
-            $cpStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1");
-            $cpStmt->execute([':id' => $selectedCouponId]);
+        if ($selectedCouponId !== null || $requestedCouponCode !== '') {
+            if ($selectedCouponId !== null) {
+                $cpStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1");
+                $cpStmt->execute([':id' => $selectedCouponId]);
+            } else {
+                $cpStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE coupon_code = :cc LIMIT 1");
+                $cpStmt->execute([':cc' => $requestedCouponCode]);
+            }
             $selectedCouponRow = $cpStmt->fetch() ?: null;
             if (!$selectedCouponRow) {
                 Response::error('Selected coupon or offer was not found.', 404);
             }
+            $selectedCouponId = (int)$selectedCouponRow['id'];
             $cpCheck = CouponHelper::validateCouponForEnrolment($pdo, $selectedCouponRow, [
                 'course_id' => $courseId,
                 'mobile_number' => $mobile,
@@ -313,7 +324,15 @@ if ($action === 'create' || $action === 'convert') {
             if (empty($cpCheck['ok'])) {
                 Response::error((string)($cpCheck['error'] ?? 'Selected coupon is not eligible for this enrolment.'), 422);
             }
-            $couponDiscount = (float)$cpCheck['discount_amount'];
+            $remainingHeadroom = max(0.0, FeeHelper::roundMoney($grossFeeEst - $manualDiscount));
+            $couponDiscount = min($remainingHeadroom, FeeHelper::roundMoney((float)$cpCheck['discount_amount']));
+            $appliedCouponMeta = [
+                'coupon_code' => (string)$selectedCouponRow['coupon_code'],
+                'coupon_name' => (string)$selectedCouponRow['coupon_name'],
+                'discount_type' => (string)$selectedCouponRow['discount_type'],
+                'discount_value' => (float)$selectedCouponRow['discount_value'],
+                'discount_amount' => $couponDiscount,
+            ];
         } else {
             if (!Auth::hasPermission($user, 'coupons.create')) {
                 Response::error('You do not have permission (coupons.create) to create custom individual student coupons.', 403);
@@ -358,7 +377,8 @@ if ($action === 'create' || $action === 'convert') {
             if (empty($inCalc['ok'])) {
                 Response::error((string)($inCalc['error'] ?? 'Unable to compute individual coupon discount.'), 422);
             }
-            $couponDiscount = (float)$inCalc['discount_amount'];
+            $remainingHeadroom = max(0.0, FeeHelper::roundMoney($grossFeeEst - $manualDiscount));
+            $couponDiscount = min($remainingHeadroom, FeeHelper::roundMoney((float)$inCalc['discount_amount']));
             $validatedInlineCoupon = [
                 'coupon_code' => $inCode,
                 'coupon_name' => $inName !== '' ? $inName : 'Individual Admission Offer',
@@ -369,11 +389,20 @@ if ($action === 'create' || $action === 'convert') {
                 'combinable_with_other_discounts' => $inCombinable,
                 'terms_conditions' => $inTerms,
             ];
+            $appliedCouponMeta = [
+                'coupon_code' => $inCode !== '' ? $inCode : 'INDIVIDUAL',
+                'coupon_name' => $validatedInlineCoupon['coupon_name'],
+                'discount_type' => $inType,
+                'discount_value' => $inVal,
+                'discount_amount' => $couponDiscount,
+            ];
         }
     }
 
-    // Coupon assignment grants permission only — NEVER auto-subtracts discount from initial fee ledger
-    $effDiscount = min($grossFeeEst, $manualDiscount);
+    // Apply coupon discount during enrolment creation unless caller explicitly requested assign_coupon_only
+    $applyCouponInEnrolment = !$assignCouponOnly && $couponDiscount > 0.009;
+    $appliedCouponDiscount = $applyCouponInEnrolment ? $couponDiscount : 0.0;
+    $effDiscount = min($grossFeeEst, FeeHelper::roundMoney($manualDiscount + $appliedCouponDiscount));
     $estBreakdown = FeeHelper::computeBreakdown($effCourseFee, $effRegFee, $effAdmFee, $effAddFee, $effDiscount, $effTaxPct);
     $estBreakdown['manual_discount'] = $manualDiscount;
     if ($advAmount > $estBreakdown['final_payable'] + 0.01) {
@@ -483,6 +512,7 @@ if ($action === 'create' || $action === 'convert') {
             'admission_fee' => $canConfigureFees ? ($body['admission_fee'] ?? null) : null,
             'additional_charges' => $canConfigureFees ? ($body['additional_charges'] ?? null) : null,
             'discount_amount' => $effDiscount,
+            'coupon_adjustment' => $applyCouponInEnrolment ? $appliedCouponMeta : null,
             'tax_percent' => $canConfigureFees ? ($body['tax_percent'] ?? null) : null,
             'installment_plan' => $requestedPlan,
             'installments' => $canCustomizeSchedule ? $requestedInstallments : [],
@@ -507,7 +537,7 @@ if ($action === 'create' || $action === 'convert') {
         $statusChkStmt->execute([':id' => $enrolmentId]);
         $finalEnrolStatus = (string)($statusChkStmt->fetchColumn() ?: $enrolStatus);
 
-        // Persist inline individual student coupon if requested, then assign coupon snapshot
+        // Persist inline individual student coupon if requested, then assign/apply coupon snapshot
         if ($validatedInlineCoupon !== null) {
             $genCode = $validatedInlineCoupon['coupon_code'] !== ''
                 ? $validatedInlineCoupon['coupon_code']
@@ -543,6 +573,16 @@ if ($action === 'create' || $action === 'convert') {
                 ':by_id' => (int)$user['id'],
             ]);
             $selectedCouponId = (int)$pdo->lastInsertId();
+            if ($applyCouponInEnrolment && SchemaCompat::hasTable($pdo, 'crm_fee_adjustments')) {
+                $pdo->prepare(
+                    "UPDATE crm_fee_adjustments
+                     SET reason = :rsn
+                     WHERE student_fee_id = :sfid AND reason LIKE '[Coupon Applied: INDIVIDUAL]%'"
+                )->execute([
+                    ':rsn' => substr(sprintf('[Coupon Applied: %s] %s', $genCode, $validatedInlineCoupon['coupon_name']), 0, 500),
+                    ':sfid' => $studentFeeId,
+                ]);
+            }
             CouponHelper::logAudit(
                 $pdo,
                 $selectedCouponId,
@@ -566,7 +606,7 @@ if ($action === 'create' || $action === 'convert') {
                 $estBreakdown,
                 $couponDiscount,
                 (int)$user['id'],
-                false,
+                $applyCouponInEnrolment,
                 $couponTermsOverride !== '' ? $couponTermsOverride : null
             );
         }
@@ -805,7 +845,7 @@ if ($action === 'update') {
                          revoked_by_admin_id = :aid,
                          revoked_at = NOW(),
                          revoke_reason = :rsn
-                     WHERE enrolment_id = :enid AND status IN ('Assigned','Viewed','Accepted')"
+                     WHERE enrolment_id = :enid AND status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment')"
                 )->execute([
                     ':aid' => (int)$user['id'],
                     ':rsn' => "Auto-revoked on enrolment status change to {$newStatus}",

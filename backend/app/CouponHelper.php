@@ -538,10 +538,14 @@ final class CouponHelper
     }
 
     /**
-     * Grants coupon eligibility to an enrolment inside an active transaction.
-     * STRICT RULE: Assigning a coupon NEVER auto-applies the discount or marks it Redeemed.
-     * Discount is stored as 0.00 and fee_adjustment_applied = 0 until the student manually
-     * enters & applies the coupon code and confirms/enrols.
+     * Grants coupon eligibility (or applies coupon discount during enrolment creation) inside an active transaction.
+     * - When $immediatelyApplied === false (e.g. coupons/assign.php or assign-only):
+     *   Assigning a coupon NEVER auto-applies the discount or marks it Redeemed; discount stays 0.00 and
+     *   fee_adjustment_applied = 0 until the student manually enters & applies the code.
+     * - When $immediatelyApplied === true (applied directly inside Enrolment creation where FeeHelper::createStudentFeeAccount
+     *   already deducted $potentialDiscountAmount): stores status = 'Applied' (upgraded to 'Redeemed' by onEnrolmentConfirmedInTx
+     *   without double-deducting), discount_amount = applied coupon discount, final_payable_snapshot = discounted final payable,
+     *   and fee_adjustment_applied = 1.
      */
     public static function assignCouponInTx(
         PDO $pdo,
@@ -552,7 +556,7 @@ final class CouponHelper
         array $feeBreakdown,
         float $potentialDiscountAmount,
         int $actorAdminId,
-        bool $immediatelyRedeem = false,
+        bool $immediatelyApplied = false,
         ?string $customTerms = null
     ): array {
         $cStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1 FOR UPDATE");
@@ -576,49 +580,63 @@ final class CouponHelper
             );
         }
 
-        $status = 'Assigned';
-        $originalTotalFee = FeeHelper::roundMoney((float)($feeBreakdown['gross_fee'] ?? 0.0));
+        $grossFee = FeeHelper::roundMoney((float)($feeBreakdown['gross_fee'] ?? 0.0));
         $manualDiscount = max(0.0, FeeHelper::roundMoney((float)($feeBreakdown['manual_discount'] ?? 0.0)));
-        $unappliedFinalPayable = max(0.0, FeeHelper::roundMoney($originalTotalFee - $manualDiscount));
+        $taxAmount = max(0.0, FeeHelper::roundMoney((float)($feeBreakdown['tax_amount'] ?? 0.0)));
+        $potentialRounded = max(0.0, FeeHelper::roundMoney($potentialDiscountAmount));
+
+        if ($immediatelyApplied) {
+            $status = 'Applied';
+            $storedDiscount = min(max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount)), $potentialRounded);
+            $originalTotalFee = FeeHelper::roundMoney($grossFee + $taxAmount);
+            $storedFinalPayable = isset($feeBreakdown['final_payable']) && is_numeric($feeBreakdown['final_payable'])
+                ? max(0.0, FeeHelper::roundMoney((float)$feeBreakdown['final_payable']))
+                : max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount - $storedDiscount + $taxAmount));
+            $feeAdjustmentApplied = 1;
+            $acceptedFinalFeeVal = 1;
+        } else {
+            $status = 'Assigned';
+            $storedDiscount = 0.00;
+            $originalTotalFee = $grossFee;
+            $storedFinalPayable = max(0.0, FeeHelper::roundMoney($originalTotalFee - $manualDiscount));
+            $feeAdjustmentApplied = 0;
+            $acceptedFinalFeeVal = 0;
+        }
+
         $terms = ($customTerms !== null && trim($customTerms) !== '')
             ? trim($customTerms)
             : (string)($coupon['terms_conditions'] ?? '');
 
         $hasAcceptedFinalCol = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
-        $insSql = $hasAcceptedFinalCol
-            ? "INSERT INTO crm_coupon_assignments (
-                coupon_id, enrolment_id, student_fee_id, enquiry_id,
-                coupon_code_snapshot, coupon_name_snapshot, category_snapshot,
-                original_course_fee, original_total_fee,
-                discount_type_snapshot, discount_value_snapshot, discount_amount, final_payable_snapshot,
-                offer_terms_snapshot, status, valid_from, expires_at,
-                assigned_by_admin_id, assigned_at, redeemed_at, fee_adjustment_applied, accepted_final_fee
-             ) VALUES (
-                :cid, :enid, :sfid, :eid,
-                :ccode, :cname, :ccat,
-                :ocf, :otf,
-                :dtype, :dval, 0.00, :fp,
-                :terms, :st, :vf, :exp,
-                :by_id, NOW(), NULL, 0, 0
-             )"
-            : "INSERT INTO crm_coupon_assignments (
-                coupon_id, enrolment_id, student_fee_id, enquiry_id,
-                coupon_code_snapshot, coupon_name_snapshot, category_snapshot,
-                original_course_fee, original_total_fee,
-                discount_type_snapshot, discount_value_snapshot, discount_amount, final_payable_snapshot,
-                offer_terms_snapshot, status, valid_from, expires_at,
-                assigned_by_admin_id, assigned_at, redeemed_at, fee_adjustment_applied
-             ) VALUES (
-                :cid, :enid, :sfid, :eid,
-                :ccode, :cname, :ccat,
-                :ocf, :otf,
-                :dtype, :dval, 0.00, :fp,
-                :terms, :st, :vf, :exp,
-                :by_id, NOW(), NULL, 0
-             )";
+        $hasAppliedAtCol = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'applied_at');
 
-        $ins = $pdo->prepare($insSql);
-        $ins->execute([
+        $cols = [
+            'coupon_id', 'enrolment_id', 'student_fee_id', 'enquiry_id',
+            'coupon_code_snapshot', 'coupon_name_snapshot', 'category_snapshot',
+            'original_course_fee', 'original_total_fee',
+            'discount_type_snapshot', 'discount_value_snapshot', 'discount_amount', 'final_payable_snapshot',
+            'offer_terms_snapshot', 'status', 'valid_from', 'expires_at',
+            'assigned_by_admin_id', 'assigned_at', 'redeemed_at', 'fee_adjustment_applied',
+        ];
+        $vals = [
+            ':cid', ':enid', ':sfid', ':eid',
+            ':ccode', ':cname', ':ccat',
+            ':ocf', ':otf',
+            ':dtype', ':dval', ':damt', ':fp',
+            ':terms', ':st', ':vf', ':exp',
+            ':by_id', 'NOW()', 'NULL', ':faa',
+        ];
+        if ($hasAcceptedFinalCol) {
+            $cols[] = 'accepted_final_fee';
+            $vals[] = ':aff';
+        }
+        if ($hasAppliedAtCol && $immediatelyApplied) {
+            $cols[] = 'applied_at';
+            $vals[] = 'NOW()';
+        }
+
+        $insSql = "INSERT INTO crm_coupon_assignments (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ")";
+        $params = [
             ':cid' => $couponId,
             ':enid' => $enrolmentId,
             ':sfid' => $studentFeeId,
@@ -630,13 +648,21 @@ final class CouponHelper
             ':otf' => $originalTotalFee,
             ':dtype' => (string)$coupon['discount_type'],
             ':dval' => FeeHelper::roundMoney((float)$coupon['discount_value']),
-            ':fp' => $unappliedFinalPayable,
+            ':damt' => $storedDiscount,
+            ':fp' => $storedFinalPayable,
             ':terms' => $terms !== '' ? $terms : null,
             ':st' => $status,
             ':vf' => !empty($coupon['valid_from']) ? (string)$coupon['valid_from'] : null,
             ':exp' => !empty($coupon['valid_until']) ? (string)$coupon['valid_until'] : null,
             ':by_id' => $actorAdminId > 0 ? $actorAdminId : null,
-        ]);
+            ':faa' => $feeAdjustmentApplied,
+        ];
+        if ($hasAcceptedFinalCol) {
+            $params[':aff'] = $acceptedFinalFeeVal;
+        }
+
+        $ins = $pdo->prepare($insSql);
+        $ins->execute($params);
         $assignmentId = (int)$pdo->lastInsertId();
 
         self::logAudit(
@@ -647,30 +673,40 @@ final class CouponHelper
             $enrolmentId,
             'admin',
             $actorAdminId > 0 ? $actorAdminId : null,
-            'assigned',
-            sprintf(
-                'Coupon %s assigned to enrolment #%d (eligible up to ₹%.2f, manual application required, status: %s)',
-                $coupon['coupon_code'],
-                $enrolmentId,
-                $potentialDiscountAmount,
-                $status
-            ),
+            $immediatelyApplied ? 'applied_at_enrolment' : 'assigned',
+            $immediatelyApplied
+                ? sprintf(
+                    'Coupon %s applied at enrolment #%d (-₹%.2f, final payable ₹%.2f)',
+                    $coupon['coupon_code'],
+                    $enrolmentId,
+                    $storedDiscount,
+                    $storedFinalPayable
+                )
+                : sprintf(
+                    'Coupon %s assigned to enrolment #%d (eligible up to ₹%.2f, manual application required, status: %s)',
+                    $coupon['coupon_code'],
+                    $enrolmentId,
+                    $potentialRounded,
+                    $status
+                ),
             null,
             [
                 'assignment_id' => $assignmentId,
                 'coupon_code' => $coupon['coupon_code'],
-                'potential_discount_amount' => FeeHelper::roundMoney($potentialDiscountAmount),
-                'applied_discount_amount' => 0.00,
-                'final_payable' => $unappliedFinalPayable,
+                'potential_discount_amount' => $potentialRounded,
+                'applied_discount_amount' => $storedDiscount,
+                'final_payable' => $storedFinalPayable,
+                'fee_adjustment_applied' => $feeAdjustmentApplied,
                 'status' => $status,
             ]
         );
 
-        Auth::auditLog($pdo, $actorAdminId > 0 ? $actorAdminId : null, 'coupons', 'coupon_assigned', $assignmentId, null, [
+        Auth::auditLog($pdo, $actorAdminId > 0 ? $actorAdminId : null, 'coupons', $immediatelyApplied ? 'coupon_applied_enrolment' : 'coupon_assigned', $assignmentId, null, [
             'coupon_id' => $couponId,
             'coupon_code' => $coupon['coupon_code'],
             'enrolment_id' => $enrolmentId,
-            'potential_discount_amount' => FeeHelper::roundMoney($potentialDiscountAmount),
+            'potential_discount_amount' => $potentialRounded,
+            'applied_discount_amount' => $storedDiscount,
             'status' => $status,
         ]);
 
@@ -679,9 +715,9 @@ final class CouponHelper
             'coupon_id' => $couponId,
             'coupon_code' => (string)$coupon['coupon_code'],
             'coupon_name' => (string)$coupon['coupon_name'],
-            'discount_amount' => 0.00,
-            'potential_discount_amount' => FeeHelper::roundMoney($potentialDiscountAmount),
-            'final_payable' => $unappliedFinalPayable,
+            'discount_amount' => $storedDiscount,
+            'potential_discount_amount' => $potentialRounded,
+            'final_payable' => $storedFinalPayable,
             'status' => $status,
         ];
     }
@@ -721,7 +757,7 @@ final class CouponHelper
                 $appliedCA = $pdo->prepare(
                     "SELECT COALESCE(SUM(discount_amount), 0)
                      FROM crm_coupon_assignments
-                     WHERE enrolment_id = :enid AND fee_adjustment_applied = 1 AND status = 'Redeemed'"
+                     WHERE enrolment_id = :enid AND fee_adjustment_applied = 1 AND status IN ('Applied','Accepted','Pending Enrolment','Redeemed')"
                 );
                 $appliedCA->execute([':enid' => $enrolmentId]);
                 $alreadyAppliedCouponDisc = FeeHelper::roundMoney((float)$appliedCA->fetchColumn());
