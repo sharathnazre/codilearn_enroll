@@ -29,7 +29,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $pdo->query(
             "UPDATE crm_coupon_invitations
              SET status = 'Expired'
-             WHERE status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved')
+             WHERE status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Removed','Accepted','Pending Enrolment','Reserved')
                AND expires_at < NOW()"
         );
     } catch (\Throwable $ignored) {
@@ -78,6 +78,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
             $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
             $ir['otp_verified'] = !empty($ir['otp_verified_at']);
+            $isAppliedHist = in_array((string)$ir['status'], CouponHelper::APPLIED_STATUSES, true) || !empty($ir['discount_applied']);
+            $ir['coupon_applied'] = $isAppliedHist;
+            if (!$isAppliedHist) {
+                $ir['discount_amount_snapshot'] = 0.0;
+                $ir['final_payable_snapshot'] = (float)$ir['original_fee_snapshot'];
+            }
             unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
             $histInvs[] = $ir;
         }
@@ -154,6 +160,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $row['application_url'] = $appUrl;
         $row['otp_verified'] = !empty($row['otp_verified_at']);
         $row['require_otp'] = !empty($row['require_otp']);
+        $isAppliedRow = in_array((string)$row['status'], CouponHelper::APPLIED_STATUSES, true) || !empty($row['discount_applied']);
+        $row['coupon_applied'] = $isAppliedRow;
+        if (!$isAppliedRow) {
+            $row['discount_amount_snapshot'] = 0.0;
+            $row['final_payable_snapshot'] = (float)$row['original_fee_snapshot'];
+        }
         $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $row, $rawTok);
         $row['whatsapp_message'] = $waTpl['body'];
         unset($row['token_hash'], $row['token_ciphertext'], $row['otp_hash']);
@@ -246,12 +258,12 @@ if ($action === 'assign_enquiry') {
 
     $pdo->beginTransaction();
     try {
-        // Prevent duplicate live invitation on same enquiry unless revoked/expired/rejected
+        // Prevent duplicate live invitation on same enquiry unless revoked/expired/rejected/removed
         $dupInvStmt = $pdo->prepare(
             "SELECT id, coupon_code_snapshot, status
              FROM crm_coupon_invitations
              WHERE enquiry_id = :eid
-               AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved')
+               AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Pending Enrolment','Reserved')
                AND expires_at >= NOW()
              LIMIT 1 FOR UPDATE"
         );
@@ -367,28 +379,45 @@ if ($action === 'assign_enquiry') {
             }
         }
 
-        $finalPayable = max(0.0, FeeHelper::roundMoney($grossFee - $discountAmount));
         $rawToken = bin2hex(random_bytes(32));
         $tokenHash = CouponHelper::hashInvitationToken($rawToken);
         $tokenCipher = CouponHelper::encryptInvitationToken($rawToken);
         $terms = $customTerms !== '' ? $customTerms : (string)($coupon['terms_conditions'] ?? '');
 
+        // Initial assignment NEVER auto-applies discount; stores 0.00 applied discount and original grossFee
+        $hasDiscAppliedCol = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
         $insInv = $pdo->prepare(
-            "INSERT INTO crm_coupon_invitations (
-                token_hash, token_ciphertext, coupon_id, enquiry_id, course_id,
-                student_name, mobile_number, email,
-                coupon_code_snapshot, coupon_name_snapshot, category_snapshot,
-                original_fee_snapshot, discount_type_snapshot, discount_value_snapshot,
-                discount_amount_snapshot, final_payable_snapshot, terms_snapshot,
-                require_otp, status, expires_at, created_by_admin_id
-             ) VALUES (
-                :th, :tc, :cid, :eid, :crsid,
-                :sname, :mob, :em,
-                :ccode, :cname, :ccat,
-                :ofee, :dtype, :dval,
-                :damt, :fpay, :terms,
-                :rotp, 'Link Generated', :exp, :by_id
-             )"
+            $hasDiscAppliedCol
+                ? "INSERT INTO crm_coupon_invitations (
+                    token_hash, token_ciphertext, coupon_id, enquiry_id, course_id,
+                    student_name, mobile_number, email,
+                    coupon_code_snapshot, coupon_name_snapshot, category_snapshot,
+                    original_fee_snapshot, discount_type_snapshot, discount_value_snapshot,
+                    discount_amount_snapshot, final_payable_snapshot, discount_applied, terms_snapshot,
+                    require_otp, status, expires_at, created_by_admin_id
+                 ) VALUES (
+                    :th, :tc, :cid, :eid, :crsid,
+                    :sname, :mob, :em,
+                    :ccode, :cname, :ccat,
+                    :ofee, :dtype, :dval,
+                    0.00, :fpay, 0, :terms,
+                    :rotp, 'Link Generated', :exp, :by_id
+                 )"
+                : "INSERT INTO crm_coupon_invitations (
+                    token_hash, token_ciphertext, coupon_id, enquiry_id, course_id,
+                    student_name, mobile_number, email,
+                    coupon_code_snapshot, coupon_name_snapshot, category_snapshot,
+                    original_fee_snapshot, discount_type_snapshot, discount_value_snapshot,
+                    discount_amount_snapshot, final_payable_snapshot, terms_snapshot,
+                    require_otp, status, expires_at, created_by_admin_id
+                 ) VALUES (
+                    :th, :tc, :cid, :eid, :crsid,
+                    :sname, :mob, :em,
+                    :ccode, :cname, :ccat,
+                    :ofee, :dtype, :dval,
+                    0.00, :fpay, :terms,
+                    :rotp, 'Link Generated', :exp, :by_id
+                 )"
         );
         $insInv->execute([
             ':th' => $tokenHash,
@@ -405,8 +434,7 @@ if ($action === 'assign_enquiry') {
             ':ofee' => $grossFee,
             ':dtype' => (string)$coupon['discount_type'],
             ':dval' => (float)$coupon['discount_value'],
-            ':damt' => $discountAmount,
-            ':fpay' => $finalPayable,
+            ':fpay' => $grossFee,
             ':terms' => $terms !== '' ? $terms : null,
             ':rotp' => $requireOtp ? 1 : 0,
             ':exp' => $expiresAt,

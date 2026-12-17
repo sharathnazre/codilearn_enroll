@@ -49,7 +49,7 @@ if ($action === 'notify_email') {
 
     $aStmt = $pdo->prepare(
         "SELECT * FROM crm_coupon_assignments
-         WHERE enrolment_id = :enid" . ($assignmentId > 0 ? " AND id = :aid" : " AND status IN ('Assigned','Viewed','Accepted','Redeemed')") . "
+         WHERE enrolment_id = :enid" . ($assignmentId > 0 ? " AND id = :aid" : " AND status IN ('Assigned','Viewed','Applied','Removed','Accepted','Pending Enrolment','Redeemed')") . "
          ORDER BY id DESC LIMIT 1"
     );
     $aParams = [':enid' => $enrolmentId];
@@ -88,7 +88,7 @@ if ($action === 'log_whatsapp') {
     $assignmentId = isset($body['assignment_id']) && is_numeric($body['assignment_id']) ? (int)$body['assignment_id'] : 0;
     $aStmt = $pdo->prepare(
         "SELECT * FROM crm_coupon_assignments
-         WHERE enrolment_id = :enid" . ($assignmentId > 0 ? " AND id = :aid" : " AND status IN ('Assigned','Viewed','Accepted','Redeemed')") . "
+         WHERE enrolment_id = :enid" . ($assignmentId > 0 ? " AND id = :aid" : " AND status IN ('Assigned','Viewed','Applied','Removed','Accepted','Pending Enrolment','Redeemed')") . "
          ORDER BY id DESC LIMIT 1"
     );
     $aParams = [':enid' => $enrolmentId];
@@ -101,6 +101,10 @@ if ($action === 'log_whatsapp') {
         Response::error('No active assigned offer found.', 404);
     }
 
+    $benefitDesc = ($assignment['discount_type_snapshot'] ?? 'Fixed Amount') === 'Percentage'
+        ? number_format((float)$assignment['discount_value_snapshot'], 0) . '% off'
+        : '₹' . number_format((float)$assignment['discount_value_snapshot'], 2) . ' off';
+
     if (!empty($enrolment['enquiry_id']) && SchemaCompat::hasTable($pdo, 'crm_communication_logs')) {
         $pdo->prepare(
             "INSERT INTO crm_communication_logs (enquiry_id, admin_id, channel, recipient, subject, message_preview, action_status)
@@ -110,7 +114,7 @@ if ($action === 'log_whatsapp') {
             ':aid' => (int)$user['id'],
             ':rec' => (string)$enrolment['mobile_number'],
             ':sub' => "Admission Offer {$assignment['coupon_code_snapshot']}",
-            ':msg' => "Shared special admission offer {$assignment['coupon_code_snapshot']} (₹" . number_format((float)$assignment['discount_amount'], 2) . " off) via WhatsApp.",
+            ':msg' => "Shared coupon code {$assignment['coupon_code_snapshot']} ({$benefitDesc}) via WhatsApp for manual portal application.",
         ]);
     }
     CouponHelper::logAudit(
@@ -384,44 +388,22 @@ try {
         $couponId = (int)$pdo->lastInsertId();
     }
 
-    $couponDiscount = min(max(0.0, $grossFee - $existingManualDiscount), $couponDiscount);
-    if ($couponDiscount <= 0) {
+    $potentialCouponDiscount = min(max(0.0, $grossFee - $existingManualDiscount), $couponDiscount);
+    if ($potentialCouponDiscount <= 0) {
         $pdo->rollBack();
         Response::error('Calculated coupon discount is zero or fee is already fully discounted.', 422);
     }
 
-    $newTotalDiscount = min($grossFee, FeeHelper::roundMoney($existingManualDiscount + $couponDiscount));
-    $calc = FeeHelper::computeBreakdown(
+    // Keep existing fee ledger untouched on assignment; discount applies ONLY after manual student entry & confirmation
+    $currentCalc = FeeHelper::computeBreakdown(
         (float)$sf['course_fee'],
         (float)$sf['registration_fee'],
         (float)$sf['admission_fee'],
         (float)$sf['additional_charges'],
-        $newTotalDiscount,
+        $existingManualDiscount,
         (float)$sf['tax_percent']
     );
 
-    if ((float)$sf['total_paid'] - (float)$sf['total_refunded'] > $calc['final_payable'] + 0.01) {
-        $pdo->rollBack();
-        Response::error(
-            sprintf(
-                'Cannot apply ₹%.2f discount because student has already paid ₹%.2f, which exceeds the discounted final fee (₹%.2f).',
-                $couponDiscount,
-                (float)$sf['total_paid'] - (float)$sf['total_refunded'],
-                $calc['final_payable']
-            ),
-            422
-        );
-    }
-
-    $pdo->prepare("UPDATE crm_student_fees SET discount_amount = :d, tax_amount = :ta, final_payable = :fp WHERE id = :id")
-        ->execute([
-            ':d' => $calc['discount_amount'],
-            ':ta' => $calc['tax_amount'],
-            ':fp' => $calc['final_payable'],
-            ':id' => (int)$sf['id'],
-        ]);
-
-    $immediatelyRedeem = in_array((string)$enrolment['enrolment_status'], CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true);
     $assignedResult = CouponHelper::assignCouponInTx(
         $pdo,
         $couponId,
@@ -430,33 +412,16 @@ try {
         !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null,
         [
             'course_fee' => (float)$sf['course_fee'],
-            'gross_fee' => $grossFee,
-            'final_payable' => $calc['final_payable'],
+            'gross_fee' => FeeHelper::roundMoney($grossFee + (float)$sf['tax_amount']),
+            'manual_discount' => $existingManualDiscount,
+            'final_payable' => $currentCalc['final_payable'],
         ],
-        $couponDiscount,
+        $potentialCouponDiscount,
         (int)$user['id'],
-        $immediatelyRedeem,
+        false,
         $customTerms !== '' ? $customTerms : null
     );
 
-    if (SchemaCompat::hasTable($pdo, 'crm_fee_adjustments')) {
-        $pdo->prepare(
-            "INSERT INTO crm_fee_adjustments (
-                student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
-                reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
-             ) VALUES (:sfid, :enid, 'Fixed Discount', :iv, :ca, :rsn, 'Approved', :req, :app, NOW())"
-        )->execute([
-            ':sfid' => (int)$sf['id'],
-            ':enid' => $enrolmentId,
-            ':iv' => $couponDiscount,
-            ':ca' => $couponDiscount,
-            ':rsn' => "[Coupon: {$assignedResult['coupon_code']}] {$assignedResult['coupon_name']}",
-            ':req' => (int)$user['id'],
-            ':app' => (int)$user['id'],
-        ]);
-    }
-
-    CouponHelper::syncInstallmentsAfterDiscountChangeInTx($pdo, (int)$sf['id']);
     $summary = FeeHelper::recalculateStudentFee($pdo, (int)$sf['id']);
 
     if (!empty($enrolment['enquiry_id'])) {
@@ -465,7 +430,12 @@ try {
             (int)$enrolment['enquiry_id'],
             (int)$user['id'],
             'coupon_offer_assigned',
-            sprintf('Assigned coupon %s (-₹%.2f) to %s', $assignedResult['coupon_code'], $couponDiscount, $enrolment['admission_number'])
+            sprintf(
+                'Assigned coupon %s (eligible up to ₹%.2f, manual application required) to %s',
+                $assignedResult['coupon_code'],
+                $potentialCouponDiscount,
+                $enrolment['admission_number']
+            )
         );
     }
 
@@ -495,4 +465,4 @@ Response::ok([
     'assignment' => $assignedResult,
     'fee_summary' => $summary,
     'offer_bundle' => CouponHelper::getEnrolmentOfferBundle($pdo, $enrolmentId, !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null),
-], "Coupon {$assignedResult['coupon_code']} assigned and fee ledger updated.");
+], "Coupon {$assignedResult['coupon_code']} assigned to student. Share the code so the student can manually enter and apply it.");

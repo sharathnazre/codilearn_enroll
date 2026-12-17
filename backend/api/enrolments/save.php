@@ -372,8 +372,10 @@ if ($action === 'create' || $action === 'convert') {
         }
     }
 
-    $effDiscount = min($grossFeeEst, FeeHelper::roundMoney($manualDiscount + $couponDiscount));
+    // Coupon assignment grants permission only — NEVER auto-subtracts discount from initial fee ledger
+    $effDiscount = min($grossFeeEst, $manualDiscount);
     $estBreakdown = FeeHelper::computeBreakdown($effCourseFee, $effRegFee, $effAdmFee, $effAddFee, $effDiscount, $effTaxPct);
+    $estBreakdown['manual_discount'] = $manualDiscount;
     if ($advAmount > $estBreakdown['final_payable'] + 0.01) {
         Response::error(
             sprintf('Advance payment (%.2f) cannot exceed Final Payable fee (%.2f).', $advAmount, $estBreakdown['final_payable']),
@@ -555,7 +557,6 @@ if ($action === 'create' || $action === 'convert') {
         }
 
         if ($selectedCouponId !== null && $couponDiscount > 0) {
-            $immediatelyRedeem = in_array($finalEnrolStatus, CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true);
             $assignedCouponResult = CouponHelper::assignCouponInTx(
                 $pdo,
                 $selectedCouponId,
@@ -565,7 +566,7 @@ if ($action === 'create' || $action === 'convert') {
                 $estBreakdown,
                 $couponDiscount,
                 (int)$user['id'],
-                $immediatelyRedeem,
+                false,
                 $couponTermsOverride !== '' ? $couponTermsOverride : null
             );
         }
@@ -577,7 +578,7 @@ if ($action === 'create' || $action === 'convert') {
                 "UPDATE crm_coupon_invitations
                  SET enrolment_id = COALESCE(enrolment_id, :enid),
                      assignment_id = COALESCE(assignment_id, :aid)
-                 WHERE enquiry_id = :eid AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved')"
+                 WHERE enquiry_id = :eid AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Removed','Accepted','Pending Enrolment','Reserved')"
             )->execute([
                 ':enid' => $enrolmentId,
                 ':aid' => $assignedCouponResult ? (int)$assignedCouponResult['assignment_id'] : null,

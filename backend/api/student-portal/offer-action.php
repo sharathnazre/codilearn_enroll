@@ -5,7 +5,6 @@ require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
 use App\CouponHelper;
-use App\FeeHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -20,11 +19,13 @@ StudentPortalHelper::enforcePublicRateLimit($pdo, 'offer_action', 60, 10);
 
 $body = Security::getJsonBody();
 $rawToken = (string)($body['token'] ?? '');
-$decision = strtolower(Validator::cleanString((string)($body['decision'] ?? ''), 20));
+$action = strtolower(Validator::cleanString((string)($body['action'] ?? $body['decision'] ?? ''), 20));
+$couponCodeInput = Validator::cleanString((string)($body['coupon_code'] ?? ''), 64);
 $reason = Validator::cleanString((string)($body['reason'] ?? ''), 500);
+$consentAccepted = array_key_exists('consent_accepted', $body) ? !empty($body['consent_accepted']) : true;
 
-if (!in_array($decision, ['accept', 'reject'], true)) {
-    Response::error('Invalid offer response action.', 422);
+if (!in_array($action, ['apply', 'remove', 'accept', 'reject'], true)) {
+    Response::error('Invalid coupon action.', 422);
 }
 
 try {
@@ -41,20 +42,83 @@ try {
 
     $tokenRow = $resolved['token'];
     $enrolmentId = (int)$tokenRow['enrolment_id'];
+    $ip = Security::clientIp();
+    $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
 
+    if ($action === 'apply') {
+        $pdo->beginTransaction();
+        try {
+            $appliedRes = CouponHelper::applyEnrolmentCouponInTx($pdo, $enrolmentId, $couponCodeInput, $ip, $ua);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            if ($e instanceof \RuntimeException) {
+                Response::error($e->getMessage(), 422);
+            }
+            throw $e;
+        }
+
+        Response::ok([
+            'action' => 'apply',
+            'applied' => $appliedRes,
+            'assigned_offer' => CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false),
+        ], 'Coupon applied successfully. Your final payable amount is ₹' . number_format((float)$appliedRes['final_payable'], 2) . '.');
+    }
+
+    if ($action === 'remove') {
+        $pdo->beginTransaction();
+        try {
+            $removedRes = CouponHelper::removeEnrolmentCouponInTx($pdo, $enrolmentId, $ip, $ua);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            if ($e instanceof \RuntimeException) {
+                Response::error($e->getMessage(), 422);
+            }
+            throw $e;
+        }
+
+        Response::ok([
+            'action' => 'remove',
+            'removed' => $removedRes,
+            'assigned_offer' => CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false),
+        ], 'Coupon removed. Original payable fee (₹' . number_format((float)$removedRes['original_fee'], 2) . ') restored.');
+    }
+
+    $assignment = null;
     $pdo->beginTransaction();
     try {
+        $allowedForAction = $action === 'accept'
+            ? ['Applied']
+            : ['Assigned', 'Viewed', 'Applied', 'Removed'];
+        $placeholders = [];
+        $params = [':enid' => $enrolmentId];
+        foreach ($allowedForAction as $idx => $st) {
+            $key = ':st' . $idx;
+            $placeholders[] = $key;
+            $params[$key] = $st;
+        }
+
         $aStmt = $pdo->prepare(
             "SELECT * FROM crm_coupon_assignments
-             WHERE enrolment_id = :enid AND status IN ('Assigned','Viewed')
+             WHERE enrolment_id = :enid AND status IN (" . implode(',', $placeholders) . ")
              ORDER BY id DESC
              LIMIT 1 FOR UPDATE"
         );
-        $aStmt->execute([':enid' => $enrolmentId]);
+        $aStmt->execute($params);
         $assignment = $aStmt->fetch();
         if (!$assignment) {
             $pdo->rollBack();
-            Response::error('No pending offer is available to respond to for this registration.', 404);
+            Response::error(
+                $action === 'accept'
+                    ? 'Please enter your coupon code and click Apply Coupon before confirming the final discounted payable amount.'
+                    : 'No active offer is available for your registration.',
+                422
+            );
         }
 
         $today = date('Y-m-d');
@@ -65,24 +129,32 @@ try {
             Response::error('This admission offer expired on ' . $assignment['expires_at'] . '.', 422);
         }
 
-        $ip = Security::clientIp();
-        $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+        if ($action === 'accept') {
+            if (!$consentAccepted) {
+                $pdo->rollBack();
+                Response::error('Please check the consent box confirming your final payable fee and offer terms.', 422);
+            }
 
-        if ($decision === 'accept') {
-            // IMPORTANT: Student acceptance marks 'Accepted' (NOT 'Redeemed').
-            // Final 'Redeemed' status and usage_count increment occur ONLY upon confirmed enrolment.
-            $pdo->prepare(
-                "UPDATE crm_coupon_assignments
-                 SET status = 'Accepted',
-                     accepted_at = COALESCE(accepted_at, NOW()),
-                     student_consent_ip = :ip,
-                     student_user_agent = :ua
-                 WHERE id = :id"
-            )->execute([
-                ':ip' => $ip,
-                ':ua' => $ua,
-                ':id' => (int)$assignment['id'],
-            ]);
+            $isAlreadyConfirmedEnrol = in_array((string)$tokenRow['enrolment_status'], CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true);
+            $nextStatus = $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment';
+            $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'pending_enrolment_at');
+            $hasAccFinal = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
+
+            $setSql = "status = :st, accepted_at = COALESCE(accepted_at, NOW()), student_consent_ip = :ip, student_user_agent = :ua";
+            if ($hasPendingAt && !$isAlreadyConfirmedEnrol) {
+                $setSql .= ", pending_enrolment_at = COALESCE(pending_enrolment_at, NOW())";
+            }
+            if ($hasAccFinal) {
+                $setSql .= ", accepted_final_fee = 1";
+            }
+
+            $pdo->prepare("UPDATE crm_coupon_assignments SET {$setSql} WHERE id = :id")
+                ->execute([
+                    ':st' => $nextStatus,
+                    ':ip' => $ip,
+                    ':ua' => $ua,
+                    ':id' => (int)$assignment['id'],
+                ]);
 
             CouponHelper::logAudit(
                 $pdo,
@@ -93,9 +165,14 @@ try {
                 'student',
                 null,
                 'offer_accepted',
-                "Student accepted assigned offer {$assignment['coupon_code_snapshot']} (₹" . number_format((float)$assignment['discount_amount'], 2) . " off) via Student Portal.",
+                sprintf(
+                    'Student confirmed final discounted fee (₹%.2f with coupon %s) via Student Portal (%s).',
+                    (float)$assignment['final_payable_snapshot'],
+                    $assignment['coupon_code_snapshot'],
+                    $nextStatus
+                ),
                 ['status' => $assignment['status']],
-                ['status' => 'Accepted']
+                ['status' => $nextStatus]
             );
             StudentPortalHelper::logAudit(
                 $pdo,
@@ -103,55 +180,28 @@ try {
                 'student',
                 null,
                 'offer_accepted',
-                "Accepted special admission offer {$assignment['coupon_code_snapshot']}"
+                "Confirmed final fee with coupon {$assignment['coupon_code_snapshot']}"
             );
-        } else {
-            $feeReverted = false;
-            if (!empty($assignment['fee_adjustment_applied']) && !empty($assignment['student_fee_id']) && SchemaCompat::hasTable($pdo, 'crm_student_fees')) {
-                $sfStmt = $pdo->prepare("SELECT * FROM crm_student_fees WHERE id = :sfid LIMIT 1 FOR UPDATE");
-                $sfStmt->execute([':sfid' => (int)$assignment['student_fee_id']]);
-                $sf = $sfStmt->fetch();
-                $isUnconfirmedAndUnpaid = $sf
-                    && ((float)$sf['total_paid'] <= 0.009)
-                    && !in_array((string)$tokenRow['enrolment_status'], CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true);
 
-                if ($isUnconfirmedAndUnpaid) {
-                    $newDiscount = max(0.0, FeeHelper::roundMoney((float)$sf['discount_amount'] - (float)$assignment['discount_amount']));
-                    $calc = FeeHelper::computeBreakdown(
-                        (float)$sf['course_fee'],
-                        (float)$sf['registration_fee'],
-                        (float)$sf['admission_fee'],
-                        (float)$sf['additional_charges'],
-                        $newDiscount,
-                        (float)$sf['tax_percent']
-                    );
-                    $pdo->prepare("UPDATE crm_student_fees SET discount_amount = :d, tax_amount = :ta, final_payable = :fp WHERE id = :id")
-                        ->execute([
-                            ':d' => $calc['discount_amount'],
-                            ':ta' => $calc['tax_amount'],
-                            ':fp' => $calc['final_payable'],
-                            ':id' => (int)$sf['id'],
-                        ]);
-                    CouponHelper::syncInstallmentsAfterDiscountChangeInTx($pdo, (int)$sf['id']);
-                    FeeHelper::recalculateStudentFee($pdo, (int)$sf['id']);
-                    $feeReverted = true;
-                }
+            // If the enrolment itself is already confirmed, finalize redemption atomically now
+            if ($isAlreadyConfirmedEnrol) {
+                CouponHelper::onEnrolmentConfirmedInTx($pdo, $enrolmentId, null);
             }
-
+        } else {
             $pdo->prepare(
                 "UPDATE crm_coupon_assignments
                  SET status = 'Rejected',
+                     discount_amount = 0.00,
+                     final_payable_snapshot = original_total_fee,
                      rejected_at = NOW(),
                      rejection_reason = :rsn,
                      student_consent_ip = :ip,
-                     student_user_agent = :ua,
-                     fee_adjustment_applied = :faa
+                     student_user_agent = :ua
                  WHERE id = :id"
             )->execute([
                 ':rsn' => $reason !== '' ? $reason : null,
                 ':ip' => $ip,
                 ':ua' => $ua,
-                ':faa' => $feeReverted ? 0 : (int)$assignment['fee_adjustment_applied'],
                 ':id' => (int)$assignment['id'],
             ]);
 
@@ -166,7 +216,7 @@ try {
                 'offer_rejected',
                 "Student declined offer {$assignment['coupon_code_snapshot']} via Student Portal." . ($reason !== '' ? " Reason: {$reason}" : ''),
                 ['status' => $assignment['status']],
-                ['status' => 'Rejected', 'fee_reverted' => $feeReverted]
+                ['status' => 'Rejected']
             );
             StudentPortalHelper::logAudit(
                 $pdo,
@@ -183,10 +233,10 @@ try {
                 $pdo,
                 (int)$tokenRow['enquiry_id'],
                 null,
-                $decision === 'accept' ? 'student_offer_accepted' : 'student_offer_rejected',
+                $action === 'accept' ? 'student_offer_accepted' : 'student_offer_rejected',
                 sprintf(
-                    'Student %s special offer %s via Student Portal',
-                    $decision === 'accept' ? 'accepted' : 'declined',
+                    'Student %s coupon offer %s via Student Portal',
+                    $action === 'accept' ? 'confirmed final fee with' : 'declined',
                     $assignment['coupon_code_snapshot']
                 )
             );
@@ -196,6 +246,9 @@ try {
     } catch (\Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
+        }
+        if ($e instanceof \RuntimeException) {
+            Response::error($e->getMessage(), 422);
         }
         throw $e;
     }
@@ -208,15 +261,16 @@ try {
     $asStmt->execute([':id' => (int)$assignment['id']]);
     $asRow = $asStmt->fetch();
     if ($enRow && $asRow) {
-        CouponHelper::notifyAdminOfferDecision($pdo, $enRow, $asRow, $decision);
+        CouponHelper::notifyAdminOfferDecision($pdo, $enRow, $asRow, $action);
     }
 
     Response::ok([
-        'decision' => $decision,
+        'action' => $action,
+        'decision' => $action,
         'assigned_offer' => CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false),
-    ], $decision === 'accept'
-        ? 'Thank you! Your admission offer has been accepted and locked.'
-        : 'Your response has been recorded. Admissions staff has been notified.');
+    ], $action === 'accept'
+        ? 'Your final discounted payable fee has been confirmed cleanly.'
+        : 'Your offer response has been recorded.');
 } catch (\PDOException $e) {
     Response::logException($e, 'STUDENT_PORTAL_OFFER_DB');
     Response::error('Unable to process your offer response right now. Please retry.', 500);

@@ -65,13 +65,19 @@ function getAssignmentStatusClass(status: string): string {
     case 'Redeemed':
       return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900';
     case 'Accepted':
+    case 'Pending Enrolment':
+    case 'Applied':
+    case 'Reserved':
       return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900';
     case 'Viewed':
+    case 'Pending Application':
       return 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-900';
     case 'Assigned':
+    case 'Removed':
       return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900';
     case 'Rejected':
     case 'Revoked':
+    case 'Expired':
       return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900';
     default:
       return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300';
@@ -130,6 +136,14 @@ export const CouponsReferralsPage: React.FC = () => {
   const [loadingCoupons, setLoadingCoupons] = useState(false);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
   const [couponKpis, setCouponKpis] = useState({
+    coupons_created: 0,
+    coupons_assigned: 0,
+    coupons_applied: 0,
+    offers_accepted: 0,
+    enrolments_confirmed: 0,
+    coupons_redeemed: 0,
+    coupons_expired: 0,
+    expired_offers: 0,
     total_coupons: 0,
     active_coupons: 0,
     expired_coupons: 0,
@@ -816,40 +830,59 @@ export const CouponsReferralsPage: React.FC = () => {
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Total Coupons</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{couponKpis.total_coupons}</div>
+              <div className="text-[11px] text-slate-500">Coupons Created</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
+                {couponKpis.coupons_created || couponKpis.total_coupons}
+              </div>
+              <div className="text-[10px] text-slate-400">Active: {couponKpis.active_coupons}</div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Active Offers</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{couponKpis.active_coupons}</div>
+              <div className="text-[11px] text-slate-500">Coupons Assigned</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
+                {couponKpis.coupons_assigned ?? couponKpis.assigned_count ?? 0}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Expired Coupons</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-500">{couponKpis.expired_coupons ?? 0}</div>
+              <div className="text-[11px] text-slate-500">Coupons Applied</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-sky-600">
+                {couponKpis.coupons_applied ?? 0}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Total Assigned</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">{couponKpis.assigned_count ?? 0}</div>
+              <div className="text-[11px] text-slate-500">Offers Accepted</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-indigo-600">
+                {couponKpis.offers_accepted ?? couponKpis.applied_accepted_count ?? 0}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Enrolments Confirmed</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-700">
+                {couponKpis.enrolments_confirmed ?? couponKpis.redeemed_count}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Coupons Redeemed</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">
+                {couponKpis.coupons_redeemed ?? couponKpis.redeemed_count}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] text-slate-500">Coupons Expired</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-rose-600">
+                {couponKpis.coupons_expired ?? couponKpis.expired_coupons ?? 0}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
               <div className="text-[11px] text-slate-500">Pending Applications</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-amber-600">{couponKpis.pending_applications ?? couponKpis.pending_offers}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Applied / Accepted</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-indigo-600">{couponKpis.applied_accepted_count ?? 0}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Reserved Holds</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-sky-600">{couponKpis.reserved_count ?? 0}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="text-[11px] text-slate-500">Confirmed Redemptions</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{couponKpis.redeemed_count}</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-amber-600">
+                {couponKpis.pending_applications ?? couponKpis.pending_offers}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
               <div className="text-[11px] text-slate-500">Unused Remaining</div>
-              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-700 dark:text-slate-200">{couponKpis.unused_remaining ?? 0}</div>
+              <div className="mt-1 font-mono-tabular text-lg font-bold text-slate-700 dark:text-slate-200">
+                {couponKpis.unused_remaining ?? 0}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
               <div className="text-[11px] text-slate-500">Discount Redeemed</div>
@@ -1164,9 +1197,10 @@ export const CouponsReferralsPage: React.FC = () => {
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                       <th className="py-2 font-medium">Student / Enquiry</th>
-                      <th className="py-2 font-medium">Coupon &amp; Course</th>
-                      <th className="py-2 text-right font-medium">Offer Snapshot</th>
-                      <th className="py-2 font-medium">Verification &amp; Lifecycle</th>
+                      <th className="py-2 font-medium">Assigned Coupon</th>
+                      <th className="py-2 font-medium">Applied</th>
+                      <th className="py-2 text-right font-medium">Fee Breakdown</th>
+                      <th className="py-2 font-medium">Application &amp; Redemption Status</th>
                       <th className="py-2 font-medium">Expires</th>
                       <th className="py-2 text-right font-medium">Link Actions</th>
                     </tr>
@@ -1175,6 +1209,14 @@ export const CouponsReferralsPage: React.FC = () => {
                     {recentInvitations.slice(0, 30).map((inv) => {
                       const isTerminal = inv.status === 'Redeemed' || inv.status === 'Revoked' || inv.status === 'Expired';
                       const canShare = !isTerminal && Boolean(inv.application_url);
+                      const isApplied = Boolean(
+                        inv.coupon_applied ??
+                          ['Applied', 'Pending Enrolment', 'Accepted', 'Reserved', 'Redeemed'].includes(inv.status)
+                      );
+                      const displayedDiscount = isApplied ? Number(inv.discount_amount_snapshot || 0) : 0;
+                      const displayedFinal = isApplied
+                        ? Number(inv.final_payable_snapshot || inv.original_fee_snapshot || 0)
+                        : Number(inv.original_fee_snapshot || 0);
                       return (
                         <tr key={inv.id}>
                           <td className="py-2.5 pr-3">
@@ -1196,21 +1238,35 @@ export const CouponsReferralsPage: React.FC = () => {
                           <td className="py-2.5 pr-3">
                             <div className="font-mono-tabular font-bold">{inv.coupon_code_snapshot}</div>
                             <div className="text-[11px] text-slate-500">
-                              {inv.course_name || 'Applicant selects course'}
+                              {inv.coupon_name_snapshot} · {inv.course_name || 'Applicant selects course'}
                             </div>
                           </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                isApplied
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {isApplied ? 'Yes' : 'No'}
+                            </span>
+                          </td>
                           <td className="py-2.5 pr-3 text-right font-mono-tabular">
-                            <div className="text-emerald-700 font-semibold">
-                              -₹{Number(inv.discount_amount_snapshot || 0).toLocaleString('en-IN')}
+                            <div className={isApplied ? 'text-emerald-700 font-semibold' : 'text-slate-500'}>
+                              {isApplied ? `-₹${displayedDiscount.toLocaleString('en-IN')}` : '₹0'}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              Final ₹{Number(inv.final_payable_snapshot || 0).toLocaleString('en-IN')}
+                              Final ₹{displayedFinal.toLocaleString('en-IN')}
                             </div>
                           </td>
                           <td className="py-2.5 pr-3">
                             <div className="flex flex-wrap items-center gap-1">
                               <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(inv.status)}`}>
-                                {inv.status}
+                                {inv.application_status || inv.status}
+                              </span>
+                              <span className="inline-block rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                                {inv.redemption_status || (inv.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}
                               </span>
                               {inv.require_otp && (
                                 <span
@@ -1337,44 +1393,71 @@ export const CouponsReferralsPage: React.FC = () => {
                     <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                       <th className="py-2 font-medium">Student / Admission #</th>
                       <th className="py-2 font-medium">Course</th>
-                      <th className="py-2 font-medium">Offer Snapshot</th>
+                      <th className="py-2 font-medium">Assigned Coupon</th>
+                      <th className="py-2 font-medium">Applied</th>
                       <th className="py-2 text-right font-medium">Discount</th>
-                      <th className="py-2 text-right font-medium">Final Payable</th>
-                      <th className="py-2 font-medium">Offer Lifecycle</th>
+                      <th className="py-2 text-right font-medium">Final Payable Fee</th>
+                      <th className="py-2 font-medium">Application Status</th>
+                      <th className="py-2 font-medium">Redemption Status</th>
                       <th className="py-2 font-medium">Assigned</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {recentAssignments.slice(0, 20).map((a) => (
-                      <tr key={a.id}>
-                        <td className="py-2.5">
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/enrolments/${a.enrolment_id}`)}
-                            className="font-semibold text-[var(--crm-primary)] hover:underline text-left"
-                          >
-                            {a.student_name || 'Student'} ({a.admission_number})
-                          </button>
-                          <div className="text-[11px] text-slate-500">Enrolment: {a.enrolment_status}</div>
-                        </td>
-                        <td className="py-2.5">{a.course_name}</td>
-                        <td className="py-2.5">
-                          <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}
-                        </td>
-                        <td className="py-2.5 text-right font-mono-tabular text-emerald-700 font-semibold">
-                          -₹{Number(a.discount_amount).toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-2.5 text-right font-mono-tabular font-semibold">
-                          ₹{Number(a.final_payable_snapshot).toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-2.5">
-                          <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(a.status)}`}>
-                            {a.status}
-                          </span>
-                        </td>
-                        <td className="py-2.5 text-slate-500">{formatDateTime(a.assigned_at)}</td>
-                      </tr>
-                    ))}
+                    {recentAssignments.slice(0, 20).map((a) => {
+                      const isApplied = Boolean(
+                        a.coupon_applied ?? ['Applied', 'Pending Enrolment', 'Accepted', 'Redeemed'].includes(a.status)
+                      );
+                      const displayedDiscount = isApplied ? Number(a.discount_amount || 0) : 0;
+                      const displayedFinal = isApplied
+                        ? Number(a.accepted_final_fee ?? a.final_payable_snapshot ?? a.original_total_fee ?? 0)
+                        : Number(a.original_total_fee || 0);
+                      return (
+                        <tr key={a.id}>
+                          <td className="py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/enrolments/${a.enrolment_id}`)}
+                              className="font-semibold text-[var(--crm-primary)] hover:underline text-left"
+                            >
+                              {a.student_name || 'Student'} ({a.admission_number})
+                            </button>
+                            <div className="text-[11px] text-slate-500">Enrolment: {a.enrolment_status}</div>
+                          </td>
+                          <td className="py-2.5">{a.course_name}</td>
+                          <td className="py-2.5">
+                            <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}
+                          </td>
+                          <td className="py-2.5">
+                            <span
+                              className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                isApplied
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {isApplied ? 'Yes' : 'No'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-right font-mono-tabular font-semibold">
+                            <span className={isApplied ? 'text-emerald-700' : 'text-slate-500'}>
+                              {isApplied ? `-₹${displayedDiscount.toLocaleString('en-IN')}` : '₹0'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-right font-mono-tabular font-semibold">
+                            ₹{displayedFinal.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5">
+                            <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(a.status)}`}>
+                              {a.application_status || a.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-slate-600 dark:text-slate-300">
+                            {a.redemption_status || (a.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}
+                          </td>
+                          <td className="py-2.5 text-slate-500">{formatDateTime(a.assigned_at)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1676,8 +1759,11 @@ export const CouponsReferralsPage: React.FC = () => {
                   <option value="">All Statuses</option>
                   <option value="Assigned">Assigned</option>
                   <option value="Viewed">Viewed</option>
+                  <option value="Applied">Applied</option>
+                  <option value="Pending Enrolment">Pending Enrolment</option>
                   <option value="Accepted">Accepted</option>
                   <option value="Redeemed">Redeemed</option>
+                  <option value="Removed">Removed</option>
                   <option value="Rejected">Rejected</option>
                   <option value="Revoked">Revoked</option>
                 </select>
@@ -1707,17 +1793,21 @@ export const CouponsReferralsPage: React.FC = () => {
           </div>
 
           {reportData?.kpis && (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-7">
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="text-xs text-slate-500">Offers Assigned</div>
+                <div className="text-xs text-slate-500">Coupons Assigned</div>
                 <div className="mt-1 font-mono-tabular text-lg font-bold">{reportData.kpis.total_assigned ?? 0}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="text-xs text-slate-500">Student Accepted</div>
+                <div className="text-xs text-slate-500">Coupons Applied</div>
+                <div className="mt-1 font-mono-tabular text-lg font-bold text-indigo-600">{reportData.kpis.applied_count ?? 0}</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="text-xs text-slate-500">Offers Accepted</div>
                 <div className="mt-1 font-mono-tabular text-lg font-bold text-sky-600">{reportData.kpis.accepted_count ?? 0}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="text-xs text-slate-500">Redeemed</div>
+                <div className="text-xs text-slate-500">Coupons Redeemed</div>
                 <div className="mt-1 font-mono-tabular text-lg font-bold text-emerald-600">{reportData.kpis.redeemed_count ?? 0}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">

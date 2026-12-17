@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
   KeyRound,
   Lock,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -14,7 +15,7 @@ import { api, ApiError } from '../services/api';
 import { useApp } from '../contexts/AppContext';
 import { resolveBranding } from '../utils/branding';
 import { BrandMark } from './BrandMark';
-import { formatDateTime } from '../utils/validation';
+import { formatDateOnly, formatDateTime } from '../utils/validation';
 
 interface CouponApplicationFlowProps {
   token: string;
@@ -35,11 +36,14 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
 
-  // Manual Coupon Apply state
+  // Manual Coupon Apply / Remove state
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [couponCodeInput, setCouponCodeInput] = useState('');
   const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [removingCoupon, setRemovingCoupon] = useState(false);
   const [offerPreview, setOfferPreview] = useState<any>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
 
   // Application Submission state
   const [fullName, setFullName] = useState('');
@@ -47,7 +51,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
   const [city, setCity] = useState('');
   const [trainingMode, setTrainingMode] = useState('Online');
   const [remarks, setRemarks] = useState('');
-  const [offerDecision, setOfferDecision] = useState<'accept' | 'reject'>('accept');
+  const [offerDecision, setOfferDecision] = useState<'accept' | 'none' | 'reject'>('none');
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -72,18 +76,32 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
         setCity(s.city || '');
         setTrainingMode(s.preferred_training_mode || 'Online');
         if (s.course_id) setSelectedCourseId(String(s.course_id));
-        if (s.offer_preview) {
+
+        // Only hydrate discount preview if the student actually applied the coupon previously
+        if (s.coupon_applied && s.offer_preview) {
           setOfferPreview(s.offer_preview);
           setCouponCodeInput(s.offer_preview.coupon_code || '');
+          setOfferDecision('accept');
+          setAppliedBanner(
+            `Coupon applied successfully. Your final payable amount is ₹${Number(
+              s.offer_preview.final_payable || 0
+            ).toLocaleString('en-IN')}.`
+          );
+        } else {
+          setOfferPreview(null);
+          setCouponCodeInput('');
+          setOfferDecision('none');
+          setAppliedBanner(null);
         }
-        if (s.status === 'Reserved' || s.status === 'Redeemed') {
+
+        if (s.status === 'Pending Enrolment' || s.status === 'Reserved' || s.status === 'Redeemed') {
           setSubmittedState({
             status: s.status,
             decision: 'accept',
             message:
               s.status === 'Redeemed'
                 ? 'Your enrolment has been confirmed and this coupon offer has been redeemed.'
-                : 'Your application and offer acceptance are reserved pending final enrolment confirmation.',
+                : 'Your application and discounted fee offer have been submitted and are pending enrolment confirmation.',
           });
         }
       }
@@ -102,6 +120,21 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
     publicBundle,
     brandingRaw ? { branding: brandingRaw } : undefined
   );
+
+  const selectedCourse = useMemo(
+    () => courses.find((c) => String(c.id) === String(selectedCourseId)) || null,
+    [courses, selectedCourseId]
+  );
+
+  const activeOriginalFee = useMemo(() => {
+    if (offerPreview && offerPreview.original_fee !== undefined && offerPreview.original_fee !== null) {
+      return Number(offerPreview.original_fee);
+    }
+    if (selectedCourse) {
+      return Number(selectedCourse.gross_fee ?? selectedCourse.fee_amount ?? session?.original_fee ?? 0);
+    }
+    return Number(session?.original_fee ?? 0);
+  }, [offerPreview, selectedCourse, session?.original_fee]);
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,7 +163,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
         token,
         otp_code: otpCode.trim(),
       });
-      setSession((prev: any) => (prev ? { ...prev, otp_verified: true } : prev));
+      await loadSession();
       toast('success', 'Mobile Verified', res.message || 'OTP verified successfully.');
     } catch (err) {
       toast('error', 'Invalid OTP', err instanceof ApiError ? err.message : 'Verification failed.');
@@ -139,26 +172,147 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
     }
   };
 
+  const handleCourseChange = async (nextCourseId: string) => {
+    setSelectedCourseId(nextCourseId);
+    setCouponError(null);
+
+    // If a coupon is currently applied, automatically revalidate it for the newly chosen course & fee
+    if (offerPreview?.coupon_code) {
+      setApplyingCoupon(true);
+      try {
+        const res = await api.applyApplicationCoupon(
+          token,
+          offerPreview.coupon_code,
+          nextCourseId ? Number(nextCourseId) : undefined
+        );
+        const nextPreview = res.data?.offer_preview || null;
+        setOfferPreview(nextPreview);
+        setOfferDecision(nextPreview ? 'accept' : 'none');
+        setAppliedBanner(
+          nextPreview
+            ? res.message ||
+                `Coupon applied successfully. Your final payable amount is ₹${Number(
+                  nextPreview.final_payable || 0
+                ).toLocaleString('en-IN')}.`
+            : null
+        );
+        setSession((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                course_id: nextCourseId ? Number(nextCourseId) : null,
+                coupon_applied: Boolean(nextPreview),
+                status: res.data?.status || 'Applied',
+                original_fee: res.data?.original_fee ?? prev.original_fee,
+              }
+            : prev
+        );
+      } catch (err) {
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : 'This coupon is not valid for the selected course. Standard fee has been restored.';
+        setOfferPreview(null);
+        setAppliedBanner(null);
+        setConsentAccepted(false);
+        setOfferDecision('none');
+        setCouponError(msg);
+        setSession((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                course_id: nextCourseId ? Number(nextCourseId) : null,
+                coupon_applied: false,
+                status: 'Removed',
+                original_fee:
+                  err instanceof ApiError && (err.errors as any)?.original_fee !== undefined
+                    ? Number((err.errors as any).original_fee)
+                    : prev.original_fee,
+              }
+            : prev
+        );
+        toast('warning', 'Coupon Cleared for Selected Course', msg);
+      } finally {
+        setApplyingCoupon(false);
+      }
+    }
+  };
+
   const handleApplyCoupon = async () => {
+    setCouponError(null);
     if (!couponCodeInput.trim()) {
-      toast('warning', 'Coupon Code Required', 'Enter your coupon code before clicking Apply Coupon.');
+      const msg = 'Enter your coupon code before clicking Apply Coupon.';
+      setCouponError(msg);
+      toast('warning', 'Coupon Code Required', msg);
       return;
     }
     setApplyingCoupon(true);
     try {
-      const res = await api.applicationAction({
-        action: 'apply_coupon',
+      const res = await api.applyApplicationCoupon(
         token,
-        coupon_code: couponCodeInput.trim().toUpperCase(),
-        course_id: selectedCourseId ? Number(selectedCourseId) : undefined,
-      });
-      setOfferPreview(res.data?.offer_preview || null);
-      setSession((prev: any) => (prev ? { ...prev, status: res.data?.status || 'Applied' } : prev));
-      toast('success', 'Coupon Applied', res.message || 'Discount calculated successfully.');
+        couponCodeInput.trim().toUpperCase(),
+        selectedCourseId ? Number(selectedCourseId) : undefined
+      );
+      const nextPreview = res.data?.offer_preview || null;
+      setOfferPreview(nextPreview);
+      setOfferDecision('accept');
+      const finalAmt = Number(nextPreview?.final_payable ?? res.data?.final_payable ?? activeOriginalFee);
+      const bannerMsg =
+        res.message || `Coupon applied successfully. Your final payable amount is ₹${finalAmt.toLocaleString('en-IN')}.`;
+      setAppliedBanner(bannerMsg);
+      setSession((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              coupon_applied: true,
+              status: res.data?.status || 'Applied',
+              original_fee: res.data?.original_fee ?? prev.original_fee,
+            }
+          : prev
+      );
+      toast('success', 'Coupon Applied', bannerMsg);
     } catch (err) {
-      toast('error', 'Unable to Apply Coupon', err instanceof ApiError ? err.message : 'Coupon validation failed.');
+      const msg = err instanceof ApiError ? err.message : 'Coupon validation failed.';
+      setCouponError(msg);
+      if (err instanceof ApiError && (err.errors as any)?.coupon_cleared) {
+        setOfferPreview(null);
+        setAppliedBanner(null);
+        setConsentAccepted(false);
+        setOfferDecision('none');
+      }
+      toast('error', 'Unable to Apply Coupon', msg);
     } finally {
       setApplyingCoupon(false);
+    }
+  };
+
+  const handleRemoveCoupon = async () => {
+    setRemovingCoupon(true);
+    setCouponError(null);
+    try {
+      const res = await api.removeApplicationCoupon(
+        token,
+        selectedCourseId ? Number(selectedCourseId) : undefined
+      );
+      setOfferPreview(null);
+      setAppliedBanner(null);
+      setConsentAccepted(false);
+      setOfferDecision('none');
+      setSession((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              coupon_applied: false,
+              status: res.data?.status || 'Removed',
+              original_fee: res.data?.original_fee ?? prev.original_fee,
+            }
+          : prev
+      );
+      toast('info', 'Coupon Removed', res.message || 'Standard original course fee has been restored.');
+    } catch (err) {
+      toast('error', 'Unable to Remove Coupon', err instanceof ApiError ? err.message : 'Request failed.');
+    } finally {
+      setRemovingCoupon(false);
     }
   };
 
@@ -169,7 +323,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
       return;
     }
     if (offerDecision === 'accept' && !consentAccepted) {
-      toast('warning', 'Consent Required', 'Please check "I accept this offer and its terms" to proceed.');
+      toast('warning', 'Consent Required', 'Please confirm the final payable fee and accept the coupon terms.');
       return;
     }
     setSubmitting(true);
@@ -178,8 +332,8 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
         action: 'submit_application',
         token,
         offer_decision: offerDecision,
-        consent_accepted: consentAccepted,
-        rejection_reason: rejectionReason.trim(),
+        consent_accepted: offerDecision === 'accept' ? consentAccepted : false,
+        rejection_reason: offerDecision === 'reject' ? rejectionReason.trim() : '',
         full_name: fullName.trim(),
         email: email.trim(),
         city: city.trim(),
@@ -187,8 +341,15 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
         course_id: selectedCourseId ? Number(selectedCourseId) : undefined,
         remarks: remarks.trim(),
       });
+      const resultingStatus =
+        res.data?.status ||
+        (offerDecision === 'accept'
+          ? 'Pending Enrolment'
+          : offerDecision === 'reject'
+          ? 'Rejected'
+          : 'Pending Application');
       setSubmittedState({
-        status: res.data?.status || (offerDecision === 'accept' ? 'Reserved' : 'Rejected'),
+        status: resultingStatus,
         decision: offerDecision,
         message: res.message || 'Application recorded successfully.',
       });
@@ -201,6 +362,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
   };
 
   const isOtpVerified = Boolean(session && (!session.require_otp || session.otp_verified));
+  const hasAssignedCoupon = Boolean(session?.has_assigned_coupon);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -227,20 +389,22 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
         ) : submittedState ? (
           <div className="rounded-2xl border border-emerald-200 bg-white p-8 shadow-xs space-y-5">
             <div className="flex items-start gap-3">
-              {submittedState.decision === 'accept' ? (
-                <CheckCircle2 className="h-8 w-8 shrink-0 text-emerald-600" />
-              ) : (
+              {submittedState.decision === 'reject' ? (
                 <XCircle className="h-8 w-8 shrink-0 text-amber-600" />
+              ) : (
+                <CheckCircle2 className="h-8 w-8 shrink-0 text-emerald-600" />
               )}
               <div>
                 <h1 className="text-xl font-bold text-slate-900">
-                  {submittedState.decision === 'accept' ? 'Application & Offer Reserved' : 'Application Recorded'}
+                  {submittedState.decision === 'accept'
+                    ? 'Application Submitted — Discounted Offer Confirmed'
+                    : 'Application Recorded'}
                 </h1>
                 <p className="mt-1 text-sm text-slate-600">{submittedState.message}</p>
               </div>
             </div>
 
-            {offerPreview && submittedState.decision === 'accept' && (
+            {offerPreview && submittedState.decision === 'accept' ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm space-y-2">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Applied Coupon</span>
@@ -252,7 +416,9 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                 </div>
                 <div className="flex justify-between text-emerald-700">
                   <span>Discount Amount</span>
-                  <span className="font-mono-tabular font-semibold">-₹{Number(offerPreview.discount_amount).toLocaleString('en-IN')}</span>
+                  <span className="font-mono-tabular font-semibold">
+                    -₹{Number(offerPreview.discount_amount).toLocaleString('en-IN')}
+                  </span>
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-base">
                   <span>Final Payable Fee</span>
@@ -262,6 +428,22 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                 </div>
                 <div className="text-xs text-slate-500 pt-1">
                   Status: <strong>{submittedState.status}</strong> · Offer discount will be officially redeemed when admissions confirms your enrolment.
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Fee Basis</span>
+                  <span className="font-semibold">Standard Course Fee (No Coupon Applied)</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Payable Fee</span>
+                  <span className="font-mono-tabular font-bold">
+                    ₹{Number(activeOriginalFee || 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500 pt-1">
+                  Status: <strong>{submittedState.status}</strong>
                 </div>
               </div>
             )}
@@ -296,7 +478,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                   Step 1: Verify Your Mobile Number via OTP
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  To protect your personal fee offer, confirm the mobile number associated with this invitation ({session.mobile_masked}) and verify the 6-digit OTP before entering your coupon code.
+                  To protect your personal admission application, confirm the mobile number associated with this invitation ({session.mobile_masked}) and verify the 6-digit OTP to continue.
                 </p>
 
                 <form onSubmit={handleSendOtp} className="flex flex-wrap gap-2">
@@ -346,97 +528,173 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
               </div>
             ) : (
               <form onSubmit={handleSubmitApplication} className="space-y-6">
-                {/* Step 2: Explicit Manual Coupon Entry & Apply Button */}
+                {/* Step 2: Course & Fee Summary + Conditional Manual Coupon Application */}
                 <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-base font-bold text-slate-900">
                       <Tag className="h-5 w-5 text-[var(--crm-primary)]" />
-                      Step 2: Apply Your Assigned Coupon Code
+                      Step 2: Course Selection &amp; Fee Summary
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
                       <CheckCircle2 className="h-3.5 w-3.5" /> Mobile Verified
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">Course Selection</label>
                       <select
                         value={selectedCourseId}
-                        onChange={(e) => {
-                          setSelectedCourseId(e.target.value);
-                          setOfferPreview(null);
-                        }}
+                        onChange={(e) => handleCourseChange(e.target.value)}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                       >
                         <option value="">-- Select Course --</option>
                         {courses.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.name}
+                            {c.name} {Number(c.gross_fee ?? c.fee_amount ?? 0) > 0 ? `(₹${Number(c.gross_fee ?? c.fee_amount).toLocaleString('en-IN')})` : ''}
                           </option>
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Coupon Code</label>
-                      <div className="flex gap-2">
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 flex items-center justify-between">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Original Course Fee</div>
+                        <div className="font-mono-tabular text-base font-bold text-slate-900">
+                          ₹{Number(activeOriginalFee || 0).toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      {!offerPreview && (
+                        <span className="text-[11px] font-medium text-slate-500">Standard Fee</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Render coupon box ONLY if this student actually has an assigned coupon */}
+                  {hasAssignedCoupon && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-bold text-slate-900">Have a coupon code?</div>
+                          <p className="text-xs text-slate-600">
+                            Enter your assigned coupon code manually and click <strong>Apply Coupon</strong> to calculate your discounted payable fee.
+                          </p>
+                        </div>
+                        {session.assigned_coupon_code_hint && !offerPreview && (
+                          <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-600">
+                            Assigned code:{' '}
+                            <strong className="font-mono-tabular text-slate-900">
+                              {session.assigned_coupon_code_hint}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
                         <input
                           value={couponCodeInput}
-                          onChange={(e) => setCouponCodeInput(e.target.value.toUpperCase())}
+                          onChange={(e) => {
+                            setCouponCodeInput(e.target.value.toUpperCase());
+                            if (couponError) setCouponError(null);
+                          }}
+                          disabled={applyingCoupon || removingCoupon}
                           placeholder="Enter coupon code"
-                          className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-tabular uppercase"
+                          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono-tabular uppercase"
                         />
                         <button
                           type="button"
                           onClick={handleApplyCoupon}
-                          disabled={applyingCoupon}
+                          disabled={applyingCoupon || removingCoupon}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--crm-primary-hover)] disabled:opacity-50"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
                           {applyingCoupon ? 'Validating...' : 'Apply Coupon'}
                         </button>
+                        {offerPreview && (
+                          <button
+                            type="button"
+                            onClick={handleRemoveCoupon}
+                            disabled={removingCoupon || applyingCoupon}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            {removingCoupon ? 'Removing...' : 'Remove Coupon'}
+                          </button>
+                        )}
                       </div>
-                    </div>
-                  </div>
 
-                  {offerPreview && (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2 text-sm">
-                      <div className="flex items-center justify-between font-bold text-emerald-950">
-                        <span>{offerPreview.coupon_name}</span>
-                        <span className="font-mono-tabular rounded border border-emerald-300 bg-white px-2 py-0.5 text-xs">
-                          {offerPreview.coupon_code}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
-                        <div>
-                          <div className="text-slate-500">Original Fee</div>
-                          <div className="font-mono-tabular font-semibold text-slate-900">
-                            ₹{Number(offerPreview.original_fee).toLocaleString('en-IN')}
-                          </div>
+                      {couponError && (
+                        <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{couponError}</span>
                         </div>
-                        <div>
-                          <div className="text-slate-500">Discount</div>
-                          <div className="font-mono-tabular font-bold text-emerald-700">
-                            -₹{Number(offerPreview.discount_amount).toLocaleString('en-IN')}
-                          </div>
+                      )}
+
+                      {offerPreview && appliedBanner && (
+                        <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-100/70 px-3 py-2 text-xs font-semibold text-emerald-900">
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+                          <span>{appliedBanner}</span>
                         </div>
-                        <div>
-                          <div className="text-slate-500">Final Payable</div>
-                          <div className="font-mono-tabular font-bold text-[var(--crm-primary)] text-sm">
-                            ₹{Number(offerPreview.final_payable).toLocaleString('en-IN')}
+                      )}
+
+                      {offerPreview ? (
+                        <div className="rounded-xl border border-emerald-200 bg-white p-4 space-y-3 text-sm">
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-emerald-950">
+                            <span>{offerPreview.coupon_name}</span>
+                            <span className="font-mono-tabular rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800">
+                              {offerPreview.coupon_code}
+                            </span>
                           </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs">
+                            <div>
+                              <div className="text-slate-500">Original Fee</div>
+                              <div className="font-mono-tabular font-semibold text-slate-900">
+                                ₹{Number(offerPreview.original_fee).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">Discount Amount</div>
+                              <div className="font-mono-tabular font-bold text-emerald-700">
+                                -₹{Number(offerPreview.discount_amount).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">Final Payable Fee</div>
+                              <div className="font-mono-tabular font-bold text-[var(--crm-primary)] text-sm">
+                                ₹{Number(offerPreview.final_payable).toLocaleString('en-IN')}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">Coupon Expiry</div>
+                              <div className="font-semibold text-slate-800">
+                                {offerPreview.valid_until || session.expires_at
+                                  ? formatDateOnly(offerPreview.valid_until || session.expires_at)
+                                  : '—'}
+                              </div>
+                            </div>
+                          </div>
+                          {offerPreview.offer_terms && (
+                            <div className="border-t border-slate-100 pt-2 text-xs text-slate-700">
+                              <strong>Offer Terms:</strong> {offerPreview.offer_terms}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                      {offerPreview.offer_terms && (
-                        <div className="border-t border-emerald-200/80 pt-2 text-xs text-slate-700">
-                          <strong>Offer Terms:</strong> {offerPreview.offer_terms}
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-600">
+                          <span>Discount Applied: <strong className="font-mono-tabular text-slate-900">₹0.00</strong></span>
+                          <span>
+                            Payable Fee:{' '}
+                            <strong className="font-mono-tabular text-slate-900">
+                              ₹{Number(activeOriginalFee || 0).toLocaleString('en-IN')}
+                            </strong>
+                          </span>
                         </div>
                       )}
                     </div>
                   )}
                 </div>
 
-                {/* Step 3: Student Application & Consent */}
+                {/* Step 3: Student Application & Explicit Consent */}
                 <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
                   <h2 className="text-base font-bold text-slate-900">Step 3: Applicant Details &amp; Confirmation</h2>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
@@ -491,28 +749,54 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                   </div>
 
                   <div className="border-t border-slate-200 pt-4 space-y-3">
-                    <div className="flex flex-wrap gap-3 text-xs">
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="radio"
-                          name="offerDecision"
-                          checked={offerDecision === 'accept'}
-                          onChange={() => setOfferDecision('accept')}
-                        />
-                        Accept Applied Offer &amp; Submit Application
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-600">
-                        <input
-                          type="radio"
-                          name="offerDecision"
-                          checked={offerDecision === 'reject'}
-                          onChange={() => setOfferDecision('reject')}
-                        />
-                        Decline Offer (Proceed with Standard Enquiry)
-                      </label>
-                    </div>
+                    {offerPreview ? (
+                      <div className="flex flex-wrap gap-3 text-xs">
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="radio"
+                            name="offerDecision"
+                            checked={offerDecision === 'accept'}
+                            onChange={() => setOfferDecision('accept')}
+                          />
+                          Confirm Applied Coupon &amp; Submit Application (₹
+                          {Number(offerPreview.final_payable).toLocaleString('en-IN')})
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-600">
+                          <input
+                            type="radio"
+                            name="offerDecision"
+                            checked={offerDecision === 'none'}
+                            onChange={() => setOfferDecision('none')}
+                          />
+                          Submit at Standard Fee Without Coupon (₹
+                          {Number(offerPreview.original_fee).toLocaleString('en-IN')})
+                        </label>
+                      </div>
+                    ) : hasAssignedCoupon ? (
+                      <div className="flex flex-wrap gap-3 text-xs">
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                          <input
+                            type="radio"
+                            name="offerDecision"
+                            checked={offerDecision === 'none'}
+                            onChange={() => setOfferDecision('none')}
+                          />
+                          Submit Application at Standard Original Fee (₹
+                          {Number(activeOriginalFee || 0).toLocaleString('en-IN')})
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-600">
+                          <input
+                            type="radio"
+                            name="offerDecision"
+                            checked={offerDecision === 'reject'}
+                            onChange={() => setOfferDecision('reject')}
+                          />
+                          Decline Assigned Coupon Offer
+                        </label>
+                      </div>
+                    ) : null}
 
-                    {offerDecision === 'accept' ? (
+                    {offerDecision === 'accept' && offerPreview ? (
                       <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs cursor-pointer">
                         <input
                           type="checkbox"
@@ -521,10 +805,14 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                           className="mt-0.5"
                         />
                         <span>
-                          <strong>I accept this offer and its terms.</strong> I understand this offer discount is reserved for my application and becomes officially redeemed only when my enrolment is confirmed by the institute.
+                          <strong>
+                            I confirm the final discounted payable fee of ₹
+                            {Number(offerPreview.final_payable).toLocaleString('en-IN')} and accept the coupon terms.
+                          </strong>{' '}
+                          I understand this coupon discount becomes officially redeemed only when my enrolment is confirmed by the institute.
                         </span>
                       </label>
-                    ) : (
+                    ) : offerDecision === 'reject' ? (
                       <div>
                         <label className="block text-xs font-medium mb-1">Reason for Declining Offer (Optional)</label>
                         <input
@@ -534,7 +822,7 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                         />
                       </div>
-                    )}
+                    ) : null}
 
                     <div className="flex justify-end pt-2">
                       <button
@@ -544,9 +832,9 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                       >
                         {submitting
                           ? 'Submitting...'
-                          : offerDecision === 'accept'
-                          ? 'Accept Offer & Submit Application'
-                          : 'Submit Without Offer'}
+                          : offerDecision === 'accept' && offerPreview
+                          ? 'Confirm Coupon & Submit Application'
+                          : 'Submit Application'}
                       </button>
                     </div>
                   </div>
@@ -559,3 +847,4 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
     </div>
   );
 };
+

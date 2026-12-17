@@ -20,8 +20,10 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   Tag,
   Trash2,
   Upload,
@@ -183,6 +185,12 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [draftSavedLabel, setDraftSavedLabel] = useState<string | null>(null);
   const [respondingOffer, setRespondingOffer] = useState(false);
+  const [applyingOffer, setApplyingOffer] = useState(false);
+  const [removingOffer, setRemovingOffer] = useState(false);
+  const [portalCouponCode, setPortalCouponCode] = useState('');
+  const [portalConsentAccepted, setPortalConsentAccepted] = useState(false);
+  const [portalCouponError, setPortalCouponError] = useState<string | null>(null);
+  const [portalSuccessMessage, setPortalSuccessMessage] = useState<string | null>(null);
   const [declinePromptOpen, setDeclinePromptOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
 
@@ -220,6 +228,19 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     setStep(Math.max(1, Math.min(7, Number(res.submission?.current_step || 1))));
     if (res.submission?.draft_saved_at) {
       setDraftSavedLabel(formatDateTime(res.submission.draft_saved_at));
+    }
+    setPortalCouponError(null);
+    setPortalConsentAccepted(false);
+    if (res.assigned_offer?.coupon_applied) {
+      setPortalCouponCode(res.assigned_offer.coupon_code || '');
+      setPortalSuccessMessage(
+        `Coupon applied successfully. Your final payable amount is ₹${Number(
+          res.assigned_offer.final_payable ?? res.assigned_offer.original_total_fee ?? 0
+        ).toLocaleString('en-IN')}.`
+      );
+    } else {
+      setPortalCouponCode('');
+      setPortalSuccessMessage(null);
     }
   }, []);
 
@@ -594,13 +615,94 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     </div>
   );
 
-  const handleRespondAssignedOffer = async (decision: 'accept' | 'reject') => {
-    if (!session?.assigned_offer || respondingOffer) return;
-    setRespondingOffer(true);
+  const handleApplyPortalCoupon = async () => {
+    if (!session?.assigned_offer || applyingOffer) return;
+    const code = portalCouponCode.trim().toUpperCase();
+    if (!code) {
+      const msg = 'Enter your assigned coupon code before clicking Apply Coupon.';
+      setPortalCouponError(msg);
+      toast('warning', 'Coupon Code Required', msg);
+      return;
+    }
+    setApplyingOffer(true);
+    setPortalCouponError(null);
     try {
       const res = await api.respondStudentPortalOffer({
         token: token.trim(),
+        action: 'apply',
+        coupon_code: code,
+      });
+      const updatedOffer = res.data?.assigned_offer ?? session.assigned_offer;
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              assigned_offer: updatedOffer,
+            }
+          : prev
+      );
+      const finalAmt = Number(updatedOffer?.final_payable ?? updatedOffer?.original_total_fee ?? 0);
+      const msg =
+        res.message || `Coupon applied successfully. Your final payable amount is ₹${finalAmt.toLocaleString('en-IN')}.`;
+      setPortalSuccessMessage(msg);
+      setPortalConsentAccepted(false);
+      setDeclinePromptOpen(false);
+      toast('success', 'Coupon Applied', msg);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Unable to apply coupon code.';
+      setPortalCouponError(msg);
+      toast('error', 'Invalid Coupon Code', msg);
+    } finally {
+      setApplyingOffer(false);
+    }
+  };
+
+  const handleRemovePortalCoupon = async () => {
+    if (!session?.assigned_offer || removingOffer) return;
+    setRemovingOffer(true);
+    setPortalCouponError(null);
+    try {
+      const res = await api.respondStudentPortalOffer({
+        token: token.trim(),
+        action: 'remove',
+      });
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              assigned_offer: res.data?.assigned_offer ?? prev.assigned_offer,
+            }
+          : prev
+      );
+      setPortalCouponCode('');
+      setPortalConsentAccepted(false);
+      setPortalSuccessMessage(null);
+      toast('info', 'Coupon Removed', res.message || 'Standard course fee has been restored.');
+    } catch (err) {
+      toast(
+        'error',
+        'Could Not Remove Coupon',
+        err instanceof ApiError ? err.message : 'Unable to remove coupon right now.'
+      );
+    } finally {
+      setRemovingOffer(false);
+    }
+  };
+
+  const handleRespondAssignedOffer = async (decision: 'accept' | 'reject') => {
+    if (!session?.assigned_offer || respondingOffer) return;
+    if (decision === 'accept' && (!session.assigned_offer.coupon_applied || !portalConsentAccepted)) {
+      toast('warning', 'Confirmation Required', 'Please accept the coupon terms before confirming your discounted fee.');
+      return;
+    }
+    setRespondingOffer(true);
+    setPortalCouponError(null);
+    try {
+      const res = await api.respondStudentPortalOffer({
+        token: token.trim(),
+        action: decision,
         decision,
+        consent_accepted: decision === 'accept' ? true : undefined,
         reason: decision === 'reject' ? declineReason.trim() : undefined,
       });
       setSession((prev) =>
@@ -615,10 +717,11 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
       setDeclineReason('');
       toast(
         'success',
-        decision === 'accept' ? 'Admission Offer Accepted' : 'Offer Declined',
-        decision === 'accept'
-          ? 'Your special admission discount has been locked in for your enrolment.'
-          : 'Your decision has been recorded with the admissions team.'
+        decision === 'accept' ? 'Discounted Fee Confirmed' : 'Offer Declined',
+        res.message ||
+          (decision === 'accept'
+            ? 'Your discounted fee offer is locked pending final enrolment confirmation.'
+            : 'Your decision has been recorded with the admissions team.')
       );
     } catch (err) {
       toast(
@@ -631,20 +734,28 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     }
   };
 
-  // Strictly shown ONLY when staff explicitly assigned an offer to this student's enrolment
+  // Strictly shown ONLY when staff explicitly assigned an active coupon offer to this student's enrolment
   const renderAssignedOfferCard = () => {
     const offer = session?.assigned_offer;
-    if (!offer) return null;
+    if (!offer || offer.has_assigned_coupon === false) return null;
 
+    const isApplied = Boolean(offer.coupon_applied);
     const statusBadge =
-      offer.status === 'Redeemed' || offer.status === 'Accepted'
+      offer.status === 'Redeemed' || offer.status === 'Accepted' || offer.status === 'Pending Enrolment'
         ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+        : offer.status === 'Applied'
+        ? 'border-sky-200 bg-sky-50 text-sky-700'
         : offer.status === 'Rejected' || offer.status === 'Revoked' || offer.status === 'Expired'
         ? 'border-rose-200 bg-rose-50 text-rose-700'
         : 'border-amber-200 bg-amber-50 text-amber-800';
 
+    const displayedDiscount = isApplied ? Number(offer.discount_amount || 0) : 0;
+    const displayedFinalPayable = isApplied
+      ? Number(offer.final_payable ?? offer.original_total_fee ?? 0)
+      : Number(offer.original_total_fee || 0);
+
     return (
-      <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-xs sm:p-6">
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
@@ -652,16 +763,30 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">Your Special Admission Offer</h2>
+                <h2 className="text-base font-bold text-slate-900">
+                  {isApplied ? 'Applied Coupon & Fee Summary' : 'Have a coupon code?'}
+                </h2>
                 <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusBadge}`}>
                   {offer.status}
                 </span>
               </div>
-              <p className="mt-0.5 text-sm font-semibold text-slate-800">
-                {offer.coupon_name}{' '}
-                <span className="ml-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono-tabular text-xs text-slate-700">
-                  {offer.coupon_code}
-                </span>
+              <p className="mt-0.5 text-xs text-slate-600">
+                {isApplied ? (
+                  <>
+                    <strong className="text-slate-800">{offer.coupon_name}</strong>{' '}
+                    <span className="ml-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono-tabular text-[11px] text-slate-800">
+                      {offer.coupon_code}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    An offer has been assigned for your admission. Enter code{' '}
+                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono-tabular font-semibold text-slate-800">
+                      {offer.coupon_code}
+                    </span>{' '}
+                    and click <strong>Apply Coupon</strong> to calculate your discount.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -673,54 +798,141 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           )}
         </div>
 
+        {/* Manual Coupon Entry Form (Shown when coupon can be applied or changed) */}
+        {offer.can_apply && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={portalCouponCode}
+                onChange={(e) => {
+                  setPortalCouponCode(e.target.value.toUpperCase());
+                  if (portalCouponError) setPortalCouponError(null);
+                }}
+                disabled={applyingOffer || removingOffer}
+                placeholder="Enter assigned coupon code"
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono-tabular uppercase"
+              />
+              <button
+                type="button"
+                disabled={applyingOffer || removingOffer}
+                onClick={handleApplyPortalCoupon}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {applyingOffer ? 'Applying...' : 'Apply Coupon'}
+              </button>
+            </div>
+            {portalCouponError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{portalCouponError}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Success confirmation banner when coupon is applied */}
+        {isApplied && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+            <span>
+              {portalSuccessMessage ||
+                `Coupon applied successfully. Your final payable amount is ₹${displayedFinalPayable.toLocaleString('en-IN')}.`}
+            </span>
+          </div>
+        )}
+
+        {/* Fee Breakdown */}
         <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Standard Fee</div>
-            <div className="mt-0.5 font-mono-tabular text-sm font-semibold text-slate-700">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Original Fee</div>
+            <div className="mt-0.5 font-mono-tabular text-sm font-semibold text-slate-800">
               ₹{Number(offer.original_total_fee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
             </div>
           </div>
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Special Discount</div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Applied Discount</div>
             <div className="mt-0.5 font-mono-tabular text-sm font-bold text-emerald-700">
-              -₹{Number(offer.discount_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              {isApplied
+                ? `-₹${displayedDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                : '₹0.00'}
             </div>
+            {!isApplied && <div className="text-[11px] text-slate-500">No coupon applied yet</div>}
           </div>
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Final Payable Fee</div>
             <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900">
-              ₹{Number(offer.final_payable || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              ₹{displayedFinalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
             </div>
           </div>
         </div>
 
-        {offer.offer_terms && (
-          <p className="mt-3 text-xs leading-relaxed text-slate-600">{offer.offer_terms}</p>
+        {isApplied && offer.offer_terms && (
+          <p className="mt-3 text-xs leading-relaxed text-slate-600">
+            <strong>Offer Terms:</strong> {offer.offer_terms}
+          </p>
         )}
 
-        {offer.can_respond && (
-          <div className="mt-4 border-t border-slate-100 pt-4">
-            {!declinePromptOpen ? (
-              <div className="flex flex-wrap items-center gap-2.5">
+        {/* Actions after Apply (Explicit Consent Confirmation + Remove Coupon) */}
+        {isApplied && (offer.can_confirm || offer.can_remove) && (
+          <div className="mt-4 border-t border-slate-100 pt-4 space-y-3">
+            {offer.can_confirm && (
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={portalConsentAccepted}
+                  onChange={(e) => setPortalConsentAccepted(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong>
+                    I confirm the final discounted payable fee of ₹
+                    {displayedFinalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })} and accept the coupon terms.
+                  </strong>{' '}
+                  The discount will be officially redeemed when your enrolment is confirmed.
+                </span>
+              </label>
+            )}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {offer.can_confirm && (
                 <button
                   type="button"
-                  disabled={respondingOffer}
+                  disabled={respondingOffer || !portalConsentAccepted}
                   onClick={() => handleRespondAssignedOffer('accept')}
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  {respondingOffer ? 'Updating...' : 'Accept Offer'}
+                  {respondingOffer ? 'Confirming...' : 'Confirm Final Price'}
                 </button>
+              )}
+              {offer.can_remove && (
                 <button
                   type="button"
-                  disabled={respondingOffer}
-                  onClick={() => setDeclinePromptOpen(true)}
+                  disabled={removingOffer || respondingOffer}
+                  onClick={handleRemovePortalCoupon}
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
-                  <XCircle className="h-4 w-4 text-slate-500" />
-                  Decline Offer
+                  <RotateCcw className="h-4 w-4 text-slate-500" />
+                  {removingOffer ? 'Removing...' : 'Remove Coupon'}
                 </button>
-              </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Optional Decline action only when unapplied and offer is still open */}
+        {!isApplied && offer.can_respond && offer.status !== 'Rejected' && offer.status !== 'Revoked' && offer.status !== 'Expired' && (
+          <div className="mt-4 border-t border-slate-100 pt-3">
+            {!declinePromptOpen ? (
+              <button
+                type="button"
+                disabled={respondingOffer}
+                onClick={() => setDeclinePromptOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                Decline assigned offer (proceed with standard fee)
+              </button>
             ) : (
               <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <label className="block text-xs font-semibold text-slate-700">

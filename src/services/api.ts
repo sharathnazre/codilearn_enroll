@@ -839,9 +839,16 @@ export const api = {
   }) => request<any>('enrolments/info-review.php', { method: 'POST', body: payload }),
   respondStudentPortalOffer: (payload: {
     token: string;
-    decision: 'accept' | 'reject';
+    action?: 'apply' | 'remove' | 'accept' | 'reject';
+    decision?: 'accept' | 'reject';
+    coupon_code?: string;
     reason?: string;
-  }) => request<{ decision: string; assigned_offer: any }>('student-portal/offer-action.php', { method: 'POST', body: payload }),
+    consent_accepted?: boolean;
+  }) =>
+    request<{ action?: string; decision: string; assigned_offer: any }>('student-portal/offer-action.php', {
+      method: 'POST',
+      body: payload,
+    }),
 
   // Coupons, Scholarship Offers & Referral Management
   listCoupons: (query: Record<string, any> = {}) =>
@@ -849,6 +856,14 @@ export const api = {
       migration_required?: boolean;
       coupons: any[];
       kpis: {
+        coupons_created?: number;
+        coupons_assigned?: number;
+        coupons_applied?: number;
+        offers_accepted?: number;
+        enrolments_confirmed?: number;
+        coupons_redeemed?: number;
+        coupons_expired?: number;
+        expired_offers?: number;
         total_coupons: number;
         active_coupons: number;
         expired_coupons?: number;
@@ -878,6 +893,25 @@ export const api = {
     ),
   applicationAction: (payload: Record<string, any>) =>
     request<any>('coupons/application.php', { method: 'POST', body: payload }),
+  applyApplicationCoupon: (token: string, coupon_code: string, course_id?: number | null) =>
+    request<any>('coupons/application.php', {
+      method: 'POST',
+      body: {
+        action: 'apply_coupon',
+        token,
+        coupon_code,
+        course_id: course_id ?? undefined,
+      },
+    }),
+  removeApplicationCoupon: (token: string, course_id?: number | null) =>
+    request<any>('coupons/application.php', {
+      method: 'POST',
+      body: {
+        action: 'remove_coupon',
+        token,
+        course_id: course_id ?? undefined,
+      },
+    }),
   saveCoupon: (payload: Record<string, any>) =>
     request<any>('coupons/save.php', { method: 'POST', body: payload }),
   previewCouponDiscount: (payload: {

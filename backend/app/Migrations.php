@@ -1035,6 +1035,94 @@ final class Migrations
             }
         );
 
+        // Step 14: Manual Coupon Application Workflow, Remove/Pending Enrolment Statuses & Audit Timestamps (v2026_12_17_0014)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_17_0014_coupon_manual_application_workflow',
+            'Extend coupon assignment and invitation lifecycle statuses (Applied, Removed, Pending Enrolment) and manual application columns',
+            static function (PDO $db): void {
+                $colInfoStmt = $db->prepare(
+                    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                     LIMIT 1"
+                );
+                $getColType = static function (string $table, string $col) use ($colInfoStmt): ?string {
+                    $colInfoStmt->execute([':t' => $table, ':c' => $col]);
+                    $val = $colInfoStmt->fetchColumn();
+                    return $val === false ? null : (string)$val;
+                };
+
+                // 1. Extend crm_coupon_assignments.status ENUM & add manual application timestamps
+                $caStatusType = $getColType('crm_coupon_assignments', 'status');
+                if (
+                    $caStatusType !== null
+                    && (
+                        stripos($caStatusType, "'Applied'") === false
+                        || stripos($caStatusType, "'Removed'") === false
+                        || stripos($caStatusType, "'Pending Enrolment'") === false
+                    )
+                ) {
+                    $db->exec(
+                        "ALTER TABLE `crm_coupon_assignments`
+                         MODIFY COLUMN `status` ENUM('Assigned','Viewed','Applied','Removed','Accepted','Pending Enrolment','Rejected','Redeemed','Expired','Revoked') NOT NULL DEFAULT 'Assigned'"
+                    );
+                }
+
+                if ($getColType('crm_coupon_assignments', 'id') !== null) {
+                    if ($getColType('crm_coupon_assignments', 'applied_at') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `applied_at` DATETIME NULL AFTER `viewed_at`");
+                    }
+                    if ($getColType('crm_coupon_assignments', 'removed_at') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `removed_at` DATETIME NULL AFTER `applied_at`");
+                    }
+                    if ($getColType('crm_coupon_assignments', 'pending_enrolment_at') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`");
+                    }
+                    if ($getColType('crm_coupon_assignments', 'accepted_final_fee') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `accepted_final_fee` TINYINT(1) NOT NULL DEFAULT 0 AFTER `fee_adjustment_applied`");
+                    }
+                }
+
+                // 2. Extend crm_coupon_invitations.status ENUM & add manual application / submission tracking columns
+                $ciStatusType = $getColType('crm_coupon_invitations', 'status');
+                if (
+                    $ciStatusType !== null
+                    && (
+                        stripos($ciStatusType, "'Removed'") === false
+                        || stripos($ciStatusType, "'Pending Enrolment'") === false
+                    )
+                ) {
+                    $db->exec(
+                        "ALTER TABLE `crm_coupon_invitations`
+                         MODIFY COLUMN `status` ENUM('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Removed','Accepted','Pending Enrolment','Rejected','Reserved','Redeemed','Expired','Revoked') NOT NULL DEFAULT 'Link Generated'"
+                    );
+                }
+
+                if ($getColType('crm_coupon_invitations', 'id') !== null) {
+                    if ($getColType('crm_coupon_invitations', 'discount_applied') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `discount_applied` TINYINT(1) NOT NULL DEFAULT 0 AFTER `final_payable_snapshot`");
+                    }
+                    if ($getColType('crm_coupon_invitations', 'removed_at') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `removed_at` DATETIME NULL AFTER `applied_at`");
+                    }
+                    if ($getColType('crm_coupon_invitations', 'pending_enrolment_at') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`");
+                    }
+                    if ($getColType('crm_coupon_invitations', 'application_submitted_at') === null) {
+                        $db->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `application_submitted_at` DATETIME NULL AFTER `pending_enrolment_at`");
+                    }
+
+                    // Preserve discount_applied = 1 strictly for records already applied / accepted / reserved / redeemed
+                    $db->exec(
+                        "UPDATE `crm_coupon_invitations`
+                         SET `discount_applied` = 1
+                         WHERE `status` IN ('Applied','Accepted','Pending Enrolment','Reserved','Redeemed')
+                           AND `discount_applied` = 0"
+                    );
+                }
+            }
+        );
+
         return $report;
     }
 

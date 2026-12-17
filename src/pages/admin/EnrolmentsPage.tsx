@@ -503,13 +503,15 @@ export const EnrolmentsPage: React.FC = () => {
     const ac = Math.max(0, Number(additionalCharges || 0));
     const gross = cf + rf + af + ac;
     const manualDisc = Math.min(gross, Math.max(0, Number(discountAmount || 0)));
-    const couponDisc =
+    const eligibleCouponBenefit =
       offerMode === 'existing' && couponPreview?.eligible
         ? couponPreview.discount_amount
         : offerMode === 'inline' && inlineCouponPreview.eligible
         ? inlineCouponPreview.discount_amount
         : 0;
-    const disc = Math.min(gross, Number((manualDisc + couponDisc).toFixed(2)));
+    // Assigning a coupon only grants eligibility; discount applies after student manually applies the code and enrolment confirms
+    const couponDisc = 0;
+    const disc = manualDisc;
     const net = Math.max(0, gross - disc);
     const tp = Math.min(100, Math.max(0, Number(taxPercent || 0)));
     const tax = Number(((net * tp) / 100).toFixed(2));
@@ -527,6 +529,7 @@ export const EnrolmentsPage: React.FC = () => {
       gross,
       manualDisc,
       couponDisc,
+      eligibleCouponBenefit,
       disc,
       net,
       tax,
@@ -1728,14 +1731,17 @@ export const EnrolmentsPage: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
                         <Tag className="h-3.5 w-3.5 text-emerald-600" />
-                        Coupon / Scholarship Offer (Optional)
+                        Coupon / Scholarship Offer (Assign Only — Student Must Apply)
                       </div>
-                      {feePreview.couponDisc > 0 && (
+                      {feePreview.eligibleCouponBenefit > 0 && (
                         <span className="font-mono-tabular text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                          Offer Discount: -₹{feePreview.couponDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          Eligible Benefit (After Apply): ₹{feePreview.eligibleCouponBenefit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </span>
                       )}
                     </div>
+                    <p className="text-[11px] text-slate-500">
+                      Assigning a coupon only unlocks it on the student&apos;s portal. No fee discount is deducted until the student manually applies the code and enrolment is confirmed.
+                    </p>
 
                     <div className="flex flex-wrap gap-1.5">
                       <button
@@ -1896,7 +1902,7 @@ export const EnrolmentsPage: React.FC = () => {
                           checked={sendOfferEmail}
                           onChange={(e) => setSendOfferEmail(e.target.checked)}
                         />
-                        Send special offer details to student email upon enrolment
+                        Send assigned coupon code instructions to student email upon enrolment
                       </label>
                     )}
                   </div>

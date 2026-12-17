@@ -182,27 +182,32 @@ if ($format === 'csv') {
     );
     $stmt->execute($aParams);
     $rows = $stmt->fetchAll();
-    $csvRows = array_map(static fn (array $r): array => [
-        $r['coupon_code_snapshot'],
-        $r['coupon_name_snapshot'],
-        $r['category_snapshot'],
-        $r['admission_number'],
-        $r['student_name'],
-        $r['course_name'],
-        $r['enrolment_status'],
-        $r['original_total_fee'],
-        $r['discount_amount'],
-        $r['final_payable_snapshot'],
-        $r['status'],
-        $r['assigned_at'],
-        $r['viewed_at'] ?? '',
-        $r['accepted_at'] ?? '',
-        $r['redeemed_at'] ?? '',
-        $r['assigned_by_name'] ?? '',
-    ], $rows);
+    $csvRows = array_map(static function (array $r): array {
+        $isApp = in_array((string)$r['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
+        return [
+            $r['coupon_code_snapshot'],
+            $r['coupon_name_snapshot'],
+            $r['category_snapshot'],
+            $r['admission_number'],
+            $r['student_name'],
+            $r['course_name'],
+            $r['enrolment_status'],
+            $isApp ? 'Yes' : 'No',
+            $r['original_total_fee'],
+            $isApp ? $r['discount_amount'] : '0.00',
+            $isApp ? $r['final_payable_snapshot'] : $r['original_total_fee'],
+            $r['status'],
+            $r['status'] === 'Redeemed' ? 'Redeemed' : 'Not Redeemed',
+            $r['assigned_at'],
+            $r['viewed_at'] ?? '',
+            $r['accepted_at'] ?? '',
+            $r['redeemed_at'] ?? '',
+            $r['assigned_by_name'] ?? '',
+        ];
+    }, $rows);
     $sendCsv(
         'coupon_assignments_' . date('Ymd_His') . '.csv',
-        ['Coupon Code', 'Offer Name', 'Category', 'Admission #', 'Student Name', 'Course', 'Enrolment Status', 'Original Fee (INR)', 'Discount (INR)', 'Final Payable (INR)', 'Offer Status', 'Assigned At', 'Viewed At', 'Accepted At', 'Redeemed At', 'Assigned By'],
+        ['Coupon Code', 'Offer Name', 'Category', 'Admission #', 'Student Name', 'Course', 'Enrolment Status', 'Applied', 'Original Fee (INR)', 'Discount (INR)', 'Final Payable (INR)', 'Application Status', 'Redemption Status', 'Assigned At', 'Viewed At', 'Accepted At', 'Redeemed At', 'Assigned By'],
         $csvRows
     );
 }
@@ -213,9 +218,11 @@ $byCampaignStmt = $pdo->prepare(
             ca.coupon_name_snapshot AS coupon_name,
             ca.category_snapshot AS category,
             COUNT(*) AS assigned_count,
-            SUM(CASE WHEN ca.status IN ('Accepted','Redeemed') THEN 1 ELSE 0 END) AS accepted_count,
+            SUM(CASE WHEN ca.status IN ('Applied','Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS applied_count,
+            SUM(CASE WHEN ca.status IN ('Accepted','Pending Enrolment','Redeemed') OR ca.accepted_at IS NOT NULL THEN 1 ELSE 0 END) AS accepted_count,
             SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
             SUM(CASE WHEN ca.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+            SUM(CASE WHEN ca.status = 'Removed' THEN 1 ELSE 0 END) AS removed_count,
             COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS total_discount,
             COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.final_payable_snapshot ELSE 0 END), 0) AS total_revenue
      FROM crm_coupon_assignments ca
@@ -230,6 +237,7 @@ $byCampaign = $byCampaignStmt->fetchAll();
 $byCourseStmt = $pdo->prepare(
     "SELECT en.course_name AS course_name,
             COUNT(*) AS offers_count,
+            SUM(CASE WHEN ca.status IN ('Applied','Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS applied_count,
             SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
             COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS total_discount,
             COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.final_payable_snapshot ELSE 0 END), 0) AS net_revenue
@@ -278,19 +286,37 @@ $assignStmt = $pdo->prepare(
      LIMIT 100"
 );
 $assignStmt->execute($aParams);
-$assignments = $assignStmt->fetchAll();
+$assignments = [];
+foreach ($assignStmt->fetchAll() as $ar) {
+    $st = (string)$ar['status'];
+    $isApp = in_array($st, ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
+    $ar['coupon_applied'] = $isApp;
+    if (!$isApp) {
+        $ar['discount_amount'] = 0.0;
+        $ar['final_payable_snapshot'] = (float)$ar['original_total_fee'];
+    }
+    $ar['application_status'] = $st;
+    $ar['redemption_status'] = $st === 'Redeemed'
+        ? 'Redeemed'
+        : (in_array($st, ['Revoked', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+    $assignments[] = $ar;
+}
 
 $totAssigned = 0;
+$totApplied = 0;
 $totRedeemed = 0;
 $totAccepted = 0;
 $totRejected = 0;
+$totRemoved = 0;
 $totDisc = 0.0;
 $totRev = 0.0;
 foreach ($byCampaign as $c) {
     $totAssigned += (int)$c['assigned_count'];
+    $totApplied += (int)($c['applied_count'] ?? 0);
     $totRedeemed += (int)$c['redeemed_count'];
     $totAccepted += (int)$c['accepted_count'];
     $totRejected += (int)$c['rejected_count'];
+    $totRemoved += (int)($c['removed_count'] ?? 0);
     $totDisc += (float)$c['total_discount'];
     $totRev += (float)$c['total_revenue'];
 }
@@ -299,9 +325,11 @@ Response::ok([
     'migration_required' => false,
     'kpis' => [
         'total_assigned' => $totAssigned,
+        'applied_count' => $totApplied,
         'accepted_count' => $totAccepted,
         'redeemed_count' => $totRedeemed,
         'rejected_count' => $totRejected,
+        'removed_count' => $totRemoved,
         'total_discount_given' => round($totDisc, 2),
         'total_revenue_with_coupons' => round($totRev, 2),
     ],

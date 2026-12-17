@@ -349,7 +349,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
           portal_link: portalLink,
         });
       }
-      toast('success', 'Special Offer Assigned', 'Fee snapshot updated and offer linked to student portal.');
+      toast('success', 'Coupon Assigned', 'Coupon unlocked on the student portal for manual application (no automatic deduction).');
       setAssignOfferOpen(false);
       loadProfile();
     } catch (err) {
@@ -370,7 +370,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
         assignment_id: revokeTarget.id,
         reason: revokeReason.trim(),
       });
-      toast('success', 'Offer Revoked', 'Coupon assignment revoked and fee balance updated.');
+      toast('success', 'Offer Revoked', 'Coupon assignment revoked and any unredeemed adjustment cleared.');
       setRevokeTarget(null);
       setRevokeReason('');
       loadProfile();
@@ -1115,8 +1115,15 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
                   {bundle.offer_bundle?.active_assignment ? (() => {
                     const offer = bundle.offer_bundle.active_assignment;
+                    const isApplied = Boolean(
+                      offer.coupon_applied ?? ['Applied', 'Pending Enrolment', 'Accepted', 'Redeemed'].includes(offer.status)
+                    );
+                    const displayedDiscount = isApplied ? Number(offer.discount_amount || 0) : 0;
+                    const displayedFinal = isApplied
+                      ? Number(offer.accepted_final_fee ?? offer.final_payable_snapshot ?? offer.original_total_fee ?? 0)
+                      : Number(offer.original_total_fee || 0);
                     const portalLink = bundle.student_info?.active_token?.portal_url || '';
-                    const waText = `Hello ${en.full_name}, we have assigned a Special Admission Offer (${offer.coupon_code_snapshot} - ${offer.coupon_name_snapshot}) giving you a fee discount of Rs. ${Number(offer.discount_amount).toLocaleString('en-IN')}. Revised payable fee: Rs. ${Number(offer.final_payable_snapshot).toLocaleString('en-IN')}.${portalLink ? ` Review & respond on your portal: ${portalLink}` : ''}`;
+                    const waText = `Hello ${en.full_name}, we have assigned coupon code ${offer.coupon_code_snapshot} (${offer.coupon_name_snapshot}) to your admission account. Enter this code on your student portal and click Apply Coupon to calculate your discounted payable fee.${portalLink ? ` Open your portal: ${portalLink}` : ''}`;
                     const waUrl = en.mobile_number ? buildWhatsAppUrl(en.mobile_number, waText) : '#';
                     return (
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
@@ -1130,9 +1137,25 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                               <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                                 {offer.status}
                               </span>
+                              <span
+                                className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                                  isApplied
+                                    ? 'border-emerald-200 bg-emerald-100 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    : 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                Applied: {isApplied ? 'Yes' : 'No'}
+                              </span>
+                              <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                                Redemption: {offer.redemption_status || (offer.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}
+                              </span>
                             </div>
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                              Category: {offer.category_snapshot} · Assigned by {offer.assigned_by_name || 'Staff'} on {formatDateTime(offer.assigned_at)}
+                              Category: {offer.category_snapshot} · Benefit:{' '}
+                              {offer.discount_type_snapshot === 'Percentage'
+                                ? `${Number(offer.discount_value_snapshot)}%`
+                                : `₹${Number(offer.discount_value_snapshot).toLocaleString('en-IN')}`}{' '}
+                              · Assigned by {offer.assigned_by_name || 'Staff'} on {formatDateTime(offer.assigned_at)}
                               {offer.expires_at ? ` · Valid until ${formatDateOnly(offer.expires_at)}` : ''}
                             </div>
                           </div>
@@ -1187,12 +1210,19 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                             <div className="font-mono-tabular font-semibold">₹{Number(offer.original_total_fee).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
                           </div>
                           <div>
-                            <div className="text-emerald-700">Special Discount Snapshot</div>
-                            <div className="font-mono-tabular font-bold text-emerald-700">-₹{Number(offer.discount_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                            <div className="text-emerald-700">Applied Discount</div>
+                            <div className="font-mono-tabular font-bold text-emerald-700">
+                              {isApplied
+                                ? `-₹${displayedDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                                : '₹0.00'}
+                            </div>
+                            {!isApplied && <div className="text-[11px] text-slate-500">Awaiting student manual apply</div>}
                           </div>
                           <div>
-                            <div className="text-slate-500">Final Payable Snapshot</div>
-                            <div className="font-mono-tabular font-bold text-slate-900 dark:text-white">₹{Number(offer.final_payable_snapshot).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                            <div className="text-slate-500">Final Payable Fee</div>
+                            <div className="font-mono-tabular font-bold text-slate-900 dark:text-white">
+                              ₹{displayedFinal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </div>
                           </div>
                         </div>
 
@@ -1213,19 +1243,33 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                         Offer Assignment History
                       </div>
                       <div className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
-                        {(bundle.offer_bundle?.assignments || []).map((a) => (
-                          <div key={a.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}{' '}
-                              <span className="text-emerald-700 font-semibold">(-₹{Number(a.discount_amount).toLocaleString('en-IN')})</span>
-                              {a.rejection_reason && <span className="ml-2 text-rose-600">Reason: {a.rejection_reason}</span>}
-                              {a.revoke_reason && <span className="ml-2 text-rose-600">Revoked: {a.revoke_reason}</span>}
+                        {(bundle.offer_bundle?.assignments || []).map((a) => {
+                          const rowApplied = Boolean(
+                            a.coupon_applied ?? ['Applied', 'Pending Enrolment', 'Accepted', 'Redeemed'].includes(a.status)
+                          );
+                          return (
+                            <div key={a.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}{' '}
+                                <span className="text-slate-500">
+                                  · Applied: <strong>{rowApplied ? 'Yes' : 'No'}</strong>
+                                </span>
+                                {rowApplied && (
+                                  <span className="ml-1.5 text-emerald-700 font-semibold">
+                                    (-₹{Number(a.discount_amount).toLocaleString('en-IN')})
+                                  </span>
+                                )}
+                                {a.rejection_reason && <span className="ml-2 text-rose-600">Reason: {a.rejection_reason}</span>}
+                                {a.revoke_reason && <span className="ml-2 text-rose-600">Revoked: {a.revoke_reason}</span>}
+                              </div>
+                              <div className="text-slate-500">
+                                <span className="font-semibold">{a.application_status || a.status}</span> ·{' '}
+                                <span>{a.redemption_status || (a.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}</span> ·{' '}
+                                {formatDateTime(a.assigned_at)}
+                              </div>
                             </div>
-                            <div className="text-slate-500">
-                              <span className="font-semibold">{a.status}</span> · {formatDateTime(a.assigned_at)}
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -2707,7 +2751,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                       }`}
                     >
                       {assignPreview.eligible
-                        ? `Eligible · Calculated Discount: ₹${assignPreview.discount_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                        ? `Eligible · Benefit (Applies Only After Student Enters Code): ₹${assignPreview.discount_amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
                         : assignPreview.error}
                     </div>
                   )}
@@ -2849,7 +2893,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
               Revoke Offer {revokeTarget.coupon_code_snapshot}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Revoking removes the unredeemed coupon discount from the student's pending fee balance and hides the offer card from the portal.
+              Revoking withdraws this assigned coupon from the student&apos;s portal and clears any unredeemed discount.
             </p>
             <form onSubmit={handleRevokeOffer} className="mt-4 space-y-3 text-xs">
               <textarea

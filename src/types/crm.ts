@@ -554,6 +554,7 @@ export interface AnalyticsReport {
   } | null;
   coupons?: {
     total_assigned: number;
+    applied_count?: number;
     accepted_or_redeemed: number;
     redeemed: number;
     rejected: number;
@@ -1037,7 +1038,17 @@ export interface StudentPortalPublicSession {
 export type CouponCategory = 'Campaign' | 'Individual' | 'Referral';
 export type CouponDiscountType = 'Fixed Amount' | 'Percentage';
 export type CouponMasterStatus = 'Draft' | 'Active' | 'Expired' | 'Disabled';
-export type CouponAssignmentStatus = 'Assigned' | 'Viewed' | 'Accepted' | 'Rejected' | 'Redeemed' | 'Expired' | 'Revoked';
+export type CouponAssignmentStatus =
+  | 'Assigned'
+  | 'Viewed'
+  | 'Applied'
+  | 'Removed'
+  | 'Pending Enrolment'
+  | 'Accepted'
+  | 'Rejected'
+  | 'Redeemed'
+  | 'Expired'
+  | 'Revoked';
 export type ReferralOwnerType = 'Trainer' | 'Counsellor' | 'Partner';
 export type ReferralStatus = 'Active' | 'Inactive' | 'Expired' | 'Disabled';
 
@@ -1088,14 +1099,21 @@ export interface CouponAssignment {
   discount_value_snapshot: number | string;
   discount_amount: number | string;
   final_payable_snapshot: number | string;
+  accepted_final_fee?: number | string | null;
   offer_terms_snapshot?: string | null;
   status: CouponAssignmentStatus;
+  coupon_applied?: boolean;
+  application_status?: string;
+  redemption_status?: string;
   valid_from?: string | null;
   expires_at?: string | null;
   assigned_by_admin_id?: number | null;
   assigned_by_name?: string | null;
   assigned_at: string;
   viewed_at?: string | null;
+  applied_at?: string | null;
+  removed_at?: string | null;
+  pending_enrolment_at?: string | null;
   accepted_at?: string | null;
   rejected_at?: string | null;
   rejection_reason?: string | null;
@@ -1120,14 +1138,23 @@ export interface StudentPortalOffer {
   discount_value: number;
   discount_amount: number;
   final_payable: number;
+  accepted_final_fee?: number | null;
   offer_terms?: string;
   status: CouponAssignmentStatus;
   valid_from?: string | null;
   expires_at?: string | null;
   viewed_at?: string | null;
+  applied_at?: string | null;
+  removed_at?: string | null;
+  pending_enrolment_at?: string | null;
   accepted_at?: string | null;
   rejected_at?: string | null;
   redeemed_at?: string | null;
+  has_assigned_coupon?: boolean;
+  coupon_applied?: boolean;
+  can_apply?: boolean;
+  can_remove?: boolean;
+  can_confirm?: boolean;
   can_respond: boolean;
 }
 
@@ -1138,6 +1165,8 @@ export type CouponInvitationStatus =
   | 'Viewed'
   | 'Pending Application'
   | 'Applied'
+  | 'Removed'
+  | 'Pending Enrolment'
   | 'Accepted'
   | 'Rejected'
   | 'Reserved'
@@ -1171,10 +1200,15 @@ export interface CouponInvitation {
   otp_verified: boolean;
   otp_verified_at?: string | null;
   status: CouponInvitationStatus;
+  coupon_applied?: boolean;
+  application_status?: string;
+  redemption_status?: string;
   expires_at: string;
   link_sent_at?: string | null;
   viewed_at?: string | null;
   applied_at?: string | null;
+  removed_at?: string | null;
+  pending_enrolment_at?: string | null;
   accepted_at?: string | null;
   rejected_at?: string | null;
   rejection_reason?: string | null;

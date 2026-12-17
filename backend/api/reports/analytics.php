@@ -449,7 +449,8 @@ if (Auth::hasAnyPermission($user, ['coupons.reports', 'coupons.view']) && Coupon
     $cTotStmt = $pdo->prepare(
         "SELECT
             COUNT(*) AS total_assigned,
-            SUM(CASE WHEN ca.status IN ('Accepted','Redeemed') THEN 1 ELSE 0 END) AS accepted_or_redeemed,
+            SUM(CASE WHEN ca.status IN ('Applied','Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS applied_count,
+            SUM(CASE WHEN ca.status IN ('Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS accepted_or_redeemed,
             SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed,
             SUM(CASE WHEN ca.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected,
             COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS redeemed_discount_value,
@@ -462,6 +463,7 @@ if (Auth::hasAnyPermission($user, ['coupons.reports', 'coupons.view']) && Coupon
 
     $couponsSummary = [
         'total_assigned' => (int)($cTotRow['total_assigned'] ?? 0),
+        'applied_count' => (int)($cTotRow['applied_count'] ?? 0),
         'accepted_or_redeemed' => (int)($cTotRow['accepted_or_redeemed'] ?? 0),
         'redeemed' => (int)($cTotRow['redeemed'] ?? 0),
         'rejected' => (int)($cTotRow['rejected'] ?? 0),

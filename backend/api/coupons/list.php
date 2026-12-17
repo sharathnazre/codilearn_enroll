@@ -137,7 +137,7 @@ $sql = "SELECT c.*,
                rp.owner_type AS referral_owner_type,
                adm.full_name AS created_by_name,
                (SELECT COUNT(*) FROM crm_coupon_assignments ca WHERE ca.coupon_id = c.id) AS total_assigned_count,
-               (SELECT COUNT(*) FROM crm_coupon_assignments ca2 WHERE ca2.coupon_id = c.id AND ca2.status IN ('Assigned','Viewed','Accepted')) AS pending_assigned_count,
+               (SELECT COUNT(*) FROM crm_coupon_assignments ca2 WHERE ca2.coupon_id = c.id AND ca2.status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment')) AS pending_assigned_count,
                (SELECT COALESCE(SUM(ca3.discount_amount), 0) FROM crm_coupon_assignments ca3 WHERE ca3.coupon_id = c.id AND ca3.status = 'Redeemed') AS total_redeemed_discount
         FROM crm_coupons c
         LEFT JOIN crm_referral_profiles rp ON rp.id = c.referral_profile_id
@@ -170,7 +170,7 @@ foreach ($rows as $row) {
     $coupons[] = $row;
 }
 
-// KPI summary
+// KPI summary (7 distinct funnel metrics without double-counting linked invitations)
 $kpiCouponRow = $pdo->query(
     "SELECT
         COUNT(*) AS total_coupons,
@@ -179,25 +179,41 @@ $kpiCouponRow = $pdo->query(
         COALESCE(SUM(CASE WHEN status = 'Active' AND usage_limit IS NOT NULL AND usage_limit > used_count THEN (usage_limit - used_count) ELSE 0 END), 0) AS unused_remaining
      FROM crm_coupons"
 )->fetch() ?: [];
+
 $kpiAssignRow = $pdo->query(
     "SELECT
-        COUNT(*) AS assigned_count,
-        SUM(CASE WHEN status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
-        SUM(CASE WHEN status IN ('Assigned','Viewed','Accepted') THEN 1 ELSE 0 END) AS pending_offers,
-        SUM(CASE WHEN status = 'Accepted' THEN 1 ELSE 0 END) AS accepted_count,
-        COALESCE(SUM(CASE WHEN status = 'Redeemed' THEN discount_amount ELSE 0 END), 0) AS total_discount_given
-     FROM crm_coupon_assignments"
+        COUNT(ca.id) AS assigned_count,
+        SUM(CASE WHEN ca.status IN ('Applied','Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS applied_count,
+        SUM(CASE WHEN ca.status IN ('Accepted','Pending Enrolment','Redeemed') OR ca.accepted_at IS NOT NULL THEN 1 ELSE 0 END) AS accepted_count,
+        SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
+        SUM(CASE WHEN ca.status = 'Expired' THEN 1 ELSE 0 END) AS expired_assign_count,
+        SUM(CASE WHEN ca.status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment') THEN 1 ELSE 0 END) AS pending_offers,
+        SUM(CASE WHEN ca.enrolment_id IS NOT NULL AND en.enrolment_status IN ('Enrolled','Active','Completed') THEN 1 ELSE 0 END) AS confirmed_enrolments,
+        COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS total_discount_given
+     FROM crm_coupon_assignments ca
+     LEFT JOIN crm_enrolments en ON en.id = ca.enrolment_id"
 )->fetch() ?: [];
 
-$kpiInvRow = ['inv_assigned' => 0, 'pending_apps' => 0, 'applied_accepted' => 0, 'reserved' => 0];
+$kpiInvRow = [
+    'inv_assigned' => 0,
+    'pending_apps' => 0,
+    'inv_applied' => 0,
+    'inv_accepted' => 0,
+    'inv_redeemed' => 0,
+    'inv_expired' => 0,
+    'reserved' => 0,
+];
 $hasInvTable = SchemaCompat::hasTable($pdo, 'crm_coupon_invitations');
 if ($hasInvTable) {
     $kpiInvRow = $pdo->query(
         "SELECT
-            SUM(CASE WHEN status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Reserved') THEN 1 ELSE 0 END) AS inv_assigned,
+            SUM(CASE WHEN assignment_id IS NULL THEN 1 ELSE 0 END) AS inv_assigned,
             SUM(CASE WHEN status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application') THEN 1 ELSE 0 END) AS pending_apps,
-            SUM(CASE WHEN status IN ('Applied','Accepted') THEN 1 ELSE 0 END) AS applied_accepted,
-            SUM(CASE WHEN status = 'Reserved' THEN 1 ELSE 0 END) AS reserved
+            SUM(CASE WHEN assignment_id IS NULL AND status IN ('Applied','Accepted','Pending Enrolment','Reserved','Redeemed') THEN 1 ELSE 0 END) AS inv_applied,
+            SUM(CASE WHEN assignment_id IS NULL AND (status IN ('Accepted','Pending Enrolment','Reserved','Redeemed') OR accepted_at IS NOT NULL) THEN 1 ELSE 0 END) AS inv_accepted,
+            SUM(CASE WHEN assignment_id IS NULL AND status = 'Redeemed' THEN 1 ELSE 0 END) AS inv_redeemed,
+            SUM(CASE WHEN assignment_id IS NULL AND status = 'Expired' THEN 1 ELSE 0 END) AS inv_expired,
+            SUM(CASE WHEN status IN ('Reserved','Pending Enrolment') THEN 1 ELSE 0 END) AS reserved
          FROM crm_coupon_invitations"
     )->fetch() ?: $kpiInvRow;
 }
@@ -221,32 +237,58 @@ $referralProfiles = $pdo->query(
 $recentAssignments = [];
 $recentInvitations = [];
 if (!$forEnrolment) {
-    $recentAssignments = $pdo->query(
+    $rawAssignments = $pdo->query(
         "SELECT ca.*, en.admission_number, en.full_name AS student_name, en.course_name, en.enrolment_status,
                 adm.full_name AS assigned_by_name
          FROM crm_coupon_assignments ca
          INNER JOIN crm_enrolments en ON en.id = ca.enrolment_id
          LEFT JOIN crm_admins adm ON adm.id = ca.assigned_by_admin_id
          ORDER BY ca.assigned_at DESC, ca.id DESC
-         LIMIT 50"
+         LIMIT 100"
     )->fetchAll();
+    foreach ($rawAssignments as $ar) {
+        $st = (string)$ar['status'];
+        $isApplied = in_array($st, ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
+        $ar['coupon_applied'] = $isApplied;
+        if (!$isApplied) {
+            $ar['discount_amount'] = 0.0;
+            $ar['final_payable_snapshot'] = (float)$ar['original_total_fee'];
+        }
+        $ar['application_status'] = $st;
+        $ar['redemption_status'] = $st === 'Redeemed'
+            ? 'Redeemed'
+            : (in_array($st, ['Revoked', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+        $recentAssignments[] = $ar;
+    }
 
     if ($hasInvTable) {
         $invRows = $pdo->query(
             "SELECT ci.*, eq.enquiry_code, eq.status_name AS enquiry_status, crs.name AS course_name,
-                    adm.full_name AS created_by_name
+                    en.admission_number, en.enrolment_status, adm.full_name AS created_by_name
              FROM crm_coupon_invitations ci
              LEFT JOIN crm_enquiries eq ON eq.id = ci.enquiry_id
              LEFT JOIN crm_courses crs ON crs.id = ci.course_id
+             LEFT JOIN crm_enrolments en ON en.id = ci.enrolment_id
              LEFT JOIN crm_admins adm ON adm.id = ci.created_by_admin_id
              ORDER BY ci.created_at DESC, ci.id DESC
              LIMIT 100"
         )->fetchAll();
         foreach ($invRows as $ir) {
+            $st = (string)$ir['status'];
+            $isApplied = in_array($st, CouponHelper::APPLIED_STATUSES, true) || !empty($ir['discount_applied']);
             $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
             $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
             $ir['otp_verified'] = !empty($ir['otp_verified_at']);
             $ir['require_otp'] = !empty($ir['require_otp']);
+            $ir['coupon_applied'] = $isApplied;
+            if (!$isApplied) {
+                $ir['discount_amount_snapshot'] = 0.0;
+                $ir['final_payable_snapshot'] = (float)$ir['original_fee_snapshot'];
+            }
+            $ir['application_status'] = $st;
+            $ir['redemption_status'] = $st === 'Redeemed'
+                ? 'Redeemed'
+                : (in_array($st, ['Revoked', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
             $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $ir, $rawTok);
             $ir['whatsapp_message'] = $waTpl['body'];
             unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
@@ -267,18 +309,35 @@ if ($includeAudit && SchemaCompat::hasTable($pdo, 'crm_coupon_audit_logs')) {
     )->fetchAll();
 }
 
+$totalCreated = (int)($kpiCouponRow['total_coupons'] ?? 0);
+$totalAssigned = (int)($kpiAssignRow['assigned_count'] ?? 0) + (int)($kpiInvRow['inv_assigned'] ?? 0);
+$totalApplied = (int)($kpiAssignRow['applied_count'] ?? 0) + (int)($kpiInvRow['inv_applied'] ?? 0);
+$totalAccepted = (int)($kpiAssignRow['accepted_count'] ?? 0) + (int)($kpiInvRow['inv_accepted'] ?? 0);
+$confirmedEnrolments = (int)($kpiAssignRow['confirmed_enrolments'] ?? 0);
+$totalRedeemed = (int)($kpiAssignRow['redeemed_count'] ?? 0) + (int)($kpiInvRow['inv_redeemed'] ?? 0);
+$expiredCoupons = (int)($kpiCouponRow['expired_coupons'] ?? 0);
+$expiredOffers = (int)($kpiAssignRow['expired_assign_count'] ?? 0) + (int)($kpiInvRow['inv_expired'] ?? 0);
+
 Response::ok([
     'migration_required' => false,
     'coupons' => $coupons,
     'kpis' => [
-        'total_coupons' => (int)($kpiCouponRow['total_coupons'] ?? 0),
+        'total_coupons' => $totalCreated,
+        'coupons_created' => $totalCreated,
         'active_coupons' => (int)($kpiCouponRow['active_coupons'] ?? 0),
-        'expired_coupons' => (int)($kpiCouponRow['expired_coupons'] ?? 0),
-        'assigned_count' => (int)($kpiAssignRow['assigned_count'] ?? 0) + (int)($kpiInvRow['inv_assigned'] ?? 0),
+        'expired_coupons' => $expiredCoupons,
+        'expired_offers' => $expiredOffers,
+        'coupons_expired' => $expiredCoupons,
+        'assigned_count' => $totalAssigned,
+        'coupons_assigned' => $totalAssigned,
+        'coupons_applied' => $totalApplied,
+        'offers_accepted' => $totalAccepted,
+        'enrolments_confirmed' => $confirmedEnrolments,
         'pending_applications' => (int)($kpiInvRow['pending_apps'] ?? 0),
-        'applied_accepted_count' => (int)($kpiAssignRow['accepted_count'] ?? 0) + (int)($kpiInvRow['applied_accepted'] ?? 0),
+        'applied_accepted_count' => $totalAccepted,
         'reserved_count' => (int)($kpiInvRow['reserved'] ?? 0),
-        'redeemed_count' => (int)($kpiAssignRow['redeemed_count'] ?? 0),
+        'redeemed_count' => $totalRedeemed,
+        'coupons_redeemed' => $totalRedeemed,
         'pending_offers' => (int)($kpiAssignRow['pending_offers'] ?? 0),
         'unused_remaining' => (int)($kpiCouponRow['unused_remaining'] ?? 0),
         'total_discount_given' => round((float)($kpiAssignRow['total_discount_given'] ?? 0), 2),

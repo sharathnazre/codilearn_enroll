@@ -504,10 +504,12 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
     switch (status) {
       case 'Redeemed':
         return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300';
+      case 'Pending Enrolment':
       case 'Reserved':
       case 'Accepted':
       case 'Applied':
         return 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300';
+      case 'Removed':
       case 'Viewed':
       case 'Pending Application':
       case 'Link Sent':
@@ -880,6 +882,14 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                     {(enquiry.coupon_invitations || []).map((inv) => {
                       const isTerminal = inv.status === 'Redeemed' || inv.status === 'Revoked' || inv.status === 'Expired';
                       const canShare = !isTerminal && Boolean(inv.application_url);
+                      const isApplied = Boolean(
+                        inv.coupon_applied ??
+                          ['Applied', 'Pending Enrolment', 'Accepted', 'Reserved', 'Redeemed'].includes(inv.status)
+                      );
+                      const displayedDiscount = isApplied ? Number(inv.discount_amount_snapshot || 0) : 0;
+                      const displayedFinal = isApplied
+                        ? Number(inv.final_payable_snapshot || inv.original_fee_snapshot || 0)
+                        : Number(inv.original_fee_snapshot || 0);
                       return (
                         <div
                           key={inv.id}
@@ -893,7 +903,19 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                                 </span>
                                 <span className="font-semibold text-slate-900 dark:text-white">{inv.coupon_name_snapshot}</span>
                                 <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${getInvitationStatusClass(inv.status)}`}>
-                                  {inv.status}
+                                  {inv.application_status || inv.status}
+                                </span>
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    isApplied
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                      : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                                  }`}
+                                >
+                                  Applied: {isApplied ? 'Yes' : 'No'}
+                                </span>
+                                <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                                  {inv.redemption_status || (inv.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}
                                 </span>
                                 {inv.require_otp && (
                                   <span
@@ -917,12 +939,12 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                             <div className="text-right font-mono-tabular">
                               <div className="text-[11px] text-slate-500">
                                 Orig ₹{Number(inv.original_fee_snapshot || 0).toLocaleString('en-IN')} ·{' '}
-                                <span className="text-emerald-600 font-semibold">
-                                  -₹{Number(inv.discount_amount_snapshot || 0).toLocaleString('en-IN')}
+                                <span className={isApplied ? 'text-emerald-600 font-semibold' : 'text-slate-500'}>
+                                  {isApplied ? `-₹${displayedDiscount.toLocaleString('en-IN')}` : '₹0'}
                                 </span>
                               </div>
                               <div className="text-sm font-bold text-slate-900 dark:text-white">
-                                Final: ₹{Number(inv.final_payable_snapshot || 0).toLocaleString('en-IN')}
+                                Final: ₹{displayedFinal.toLocaleString('en-IN')}
                               </div>
                             </div>
                           </div>

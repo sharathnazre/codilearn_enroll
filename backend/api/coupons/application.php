@@ -94,16 +94,33 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
 
     $courses = [];
     if (SchemaCompat::hasTable($pdo, 'crm_courses')) {
-        $courses = $pdo->query(
-            "SELECT id, name, code, mode, duration_label, fee_amount
+        $rawCourses = $pdo->query(
+            "SELECT id, name, code, training_mode, duration, fee_amount
              FROM crm_courses
              WHERE is_active = 1 AND deleted_at IS NULL
              ORDER BY name ASC"
         )->fetchAll();
+        foreach ($rawCourses as $cRow) {
+            $cGross = CouponHelper::resolveCourseGrossFee($pdo, (int)$cRow['id']);
+            $courses[] = [
+                'id' => (int)$cRow['id'],
+                'name' => (string)$cRow['name'],
+                'code' => $cRow['code'] ?? null,
+                'training_mode' => (string)($cRow['training_mode'] ?? 'Hybrid'),
+                'duration' => $cRow['duration'] ?? null,
+                'fee_amount' => $cRow['fee_amount'] !== null ? (float)$cRow['fee_amount'] : null,
+                'gross_fee' => $cGross,
+            ];
+        }
     }
 
     $otpVerified = empty($inv['require_otp']) || !empty($inv['otp_verified_at']);
-    $showFeePreview = $otpVerified && in_array((string)$inv['status'], ['Applied', 'Accepted', 'Reserved', 'Redeemed'], true);
+    $isApplied = in_array((string)$inv['status'], CouponHelper::APPLIED_STATUSES, true);
+    $showFeePreview = $otpVerified && $isApplied;
+    $resolvedOrigFee = (float)$inv['original_fee_snapshot'];
+    if ($resolvedOrigFee <= 0 && !empty($inv['course_id'])) {
+        $resolvedOrigFee = CouponHelper::resolveCourseGrossFee($pdo, (int)$inv['course_id']);
+    }
 
     Response::ok([
         'csrf_token' => Security::getCsrfToken(),
@@ -122,12 +139,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             'require_otp' => !empty($inv['require_otp']),
             'otp_verified' => $otpVerified,
             'has_delivery_email' => Validator::isValidEmail((string)($inv['email'] ?? $inv['enquiry_email'] ?? '')),
-            // Reveal assigned offer preview ONLY after coupon was explicitly applied or OTP verified
+            'has_assigned_coupon' => !in_array((string)$inv['status'], ['Revoked', 'Expired', 'Rejected'], true),
+            'coupon_applied' => $isApplied,
+            'original_fee' => $resolvedOrigFee,
+            'assigned_coupon_code_hint' => $otpVerified ? (string)$inv['coupon_code_snapshot'] : null,
+            'can_remove_coupon' => $otpVerified && in_array((string)$inv['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Reserved'], true),
+            // Reveal discount breakdown ONLY when the applicant has explicitly applied the coupon
             'offer_preview' => $showFeePreview ? [
                 'coupon_code' => (string)$inv['coupon_code_snapshot'],
                 'coupon_name' => (string)$inv['coupon_name_snapshot'],
                 'category' => (string)$inv['category_snapshot'],
-                'original_fee' => (float)$inv['original_fee_snapshot'],
+                'original_fee' => $resolvedOrigFee,
                 'discount_type' => (string)$inv['discount_type_snapshot'],
                 'discount_value' => (float)$inv['discount_value_snapshot'],
                 'discount_amount' => (float)$inv['discount_amount_snapshot'],
@@ -294,7 +316,7 @@ if (!empty($inv['require_otp']) && empty($inv['otp_verified_at'])) {
     Response::error('Mobile OTP verification is required before applying a coupon or submitting your application.', 403);
 }
 
-// 3. Explicit Manual Apply Coupon Action (Never Auto-Applied on Load)
+// 3. Explicit Manual Apply Coupon Action & Revalidation on Course Change (Never Auto-Applied on Load)
 if ($action === 'apply_coupon') {
     if (in_array((string)$inv['status'], ['Redeemed', 'Rejected'], true)) {
         Response::error("Offer cannot be applied because this application is already marked {$inv['status']}.", 409);
@@ -305,7 +327,7 @@ if ($action === 'apply_coupon') {
         Response::error('Please enter the coupon code provided to you.', 422);
     }
     if (!hash_equals(CouponHelper::normalizeCode((string)$inv['coupon_code_snapshot']), $enteredCode)) {
-        Response::error('The entered coupon code does not match the offer assigned to this invitation.', 422);
+        Response::error('The entered coupon code does not match the coupon assigned to your invitation.', 422);
     }
 
     $selectedCourseId = isset($body['course_id']) && is_numeric($body['course_id']) && (int)$body['course_id'] > 0
@@ -341,12 +363,41 @@ if ($action === 'apply_coupon') {
             'manual_discount_amount' => 0.0,
         ]);
         if (empty($chk['ok'])) {
-            $pdo->rollBack();
-            Response::error((string)($chk['error'] ?? 'This coupon cannot be applied to the selected course.'), 422);
+            // If a previously applied coupon is now ineligible after switching course, automatically clear applied discount
+            if (in_array((string)$inv['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Reserved'], true)) {
+                $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
+                $hasRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
+                $pdo->prepare(
+                    "UPDATE crm_coupon_invitations
+                     SET course_id = :crsid,
+                         original_fee_snapshot = :ofee,
+                         discount_amount_snapshot = 0.00,
+                         final_payable_snapshot = :fpay,
+                         status = 'Removed',
+                         " . ($hasDiscApp ? "discount_applied = 0, " : "") . "
+                         " . ($hasRemAt ? "removed_at = NOW(), " : "") . "
+                         applied_at = NULL
+                     WHERE id = :id"
+                )->execute([
+                    ':crsid' => $selectedCourseId,
+                    ':ofee' => $grossFee,
+                    ':fpay' => $grossFee,
+                    ':id' => $invId,
+                ]);
+                $pdo->commit();
+            } else {
+                $pdo->rollBack();
+            }
+            Response::error((string)($chk['error'] ?? 'This coupon is not eligible for the selected course.'), 422, [
+                'coupon_cleared' => true,
+                'original_fee' => $grossFee,
+            ]);
         }
 
         $discountAmt = (float)$chk['discount_amount'];
         $finalPayable = max(0.0, FeeHelper::roundMoney($grossFee - $discountAmt));
+        $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
+        $hasRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
 
         $pdo->prepare(
             "UPDATE crm_coupon_invitations
@@ -355,7 +406,9 @@ if ($action === 'apply_coupon') {
                  discount_amount_snapshot = :damt,
                  final_payable_snapshot = :fpay,
                  status = 'Applied',
-                 applied_at = COALESCE(applied_at, NOW())
+                 " . ($hasDiscApp ? "discount_applied = 1, " : "") . "
+                 " . ($hasRemAt ? "removed_at = NULL, " : "") . "
+                 applied_at = NOW()
              WHERE id = :id"
         )->execute([
             ':crsid' => $selectedCourseId,
@@ -401,19 +454,87 @@ if ($action === 'apply_coupon') {
             'valid_until' => (string)$inv['expires_at'],
             'offer_terms' => (string)($inv['terms_snapshot'] ?? $coupon['terms_conditions'] ?? ''),
         ],
+        'coupon_applied' => true,
         'status' => 'Applied',
-    ], 'Coupon verified and discount preview updated.');
+        'original_fee' => $grossFee,
+        'final_payable' => $finalPayable,
+    ], 'Coupon applied successfully. Your final payable amount is ₹' . number_format($finalPayable, 2) . '.');
 }
 
-// 4. Final Admission Application Submit with Accept / Decline Decision
+// 3b. Remove Applied Coupon Action (Restores Full Original Fee)
+if ($action === 'remove_coupon') {
+    if ((string)$inv['status'] === 'Redeemed') {
+        Response::error('This coupon has already been redeemed on a confirmed enrolment and cannot be removed.', 409);
+    }
+    $selectedCourseId = isset($body['course_id']) && is_numeric($body['course_id']) && (int)$body['course_id'] > 0
+        ? (int)$body['course_id']
+        : ($inv['course_id'] !== null ? (int)$inv['course_id'] : null);
+    $originalFee = CouponHelper::resolveCourseGrossFee($pdo, $selectedCourseId);
+    if ($originalFee <= 0 && (float)$inv['original_fee_snapshot'] > 0) {
+        $originalFee = (float)$inv['original_fee_snapshot'];
+    }
+
+    $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
+    $hasRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
+    $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'pending_enrolment_at');
+
+    $pdo->prepare(
+        "UPDATE crm_coupon_invitations
+         SET course_id = :crsid,
+             original_fee_snapshot = :ofee,
+             discount_amount_snapshot = 0.00,
+             final_payable_snapshot = :fpay,
+             status = 'Removed',
+             " . ($hasDiscApp ? "discount_applied = 0, " : "") . "
+             " . ($hasRemAt ? "removed_at = NOW(), " : "") . "
+             " . ($hasPendingAt ? "pending_enrolment_at = NULL, " : "") . "
+             applied_at = NULL,
+             accepted_at = NULL
+         WHERE id = :id"
+    )->execute([
+        ':crsid' => $selectedCourseId,
+        ':ofee' => $originalFee,
+        ':fpay' => $originalFee,
+        ':id' => $invId,
+    ]);
+
+    CouponHelper::logAudit(
+        $pdo,
+        (int)$inv['coupon_id'],
+        null,
+        null,
+        null,
+        'student',
+        null,
+        'invitation_coupon_removed',
+        "Applicant removed coupon {$inv['coupon_code_snapshot']} and restored original payable ₹" . number_format($originalFee, 2) . ".",
+        ['status' => $inv['status'], 'discount_amount' => (float)$inv['discount_amount_snapshot']],
+        ['status' => 'Removed', 'discount_amount' => 0.00, 'final_payable' => $originalFee],
+        $invId
+    );
+
+    Response::ok([
+        'status' => 'Removed',
+        'coupon_applied' => false,
+        'original_fee' => $originalFee,
+        'final_payable' => $originalFee,
+        'offer_preview' => null,
+    ], 'Coupon removed. Original payable fee (₹' . number_format($originalFee, 2) . ') restored.');
+}
+
+// 4. Final Admission Application Submit (With Applied Offer Acceptance OR Standard Original Fee)
 if ($action === 'submit_application') {
     if ((string)$inv['status'] === 'Redeemed') {
         Response::error('This enrolment offer has already been confirmed and redeemed.', 409);
     }
 
-    $decision = strtolower(Validator::cleanString((string)($body['offer_decision'] ?? 'accept'), 20));
-    if (!in_array($decision, ['accept', 'reject'], true)) {
-        Response::error('Please choose whether to accept or decline the offer.', 422);
+    $hasAppliedState = in_array((string)$inv['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Reserved'], true);
+    $rawDecision = strtolower(Validator::cleanString((string)($body['offer_decision'] ?? ($hasAppliedState ? 'accept' : 'none')), 30));
+    if ($rawDecision === 'apply_and_accept') {
+        $rawDecision = 'accept';
+    }
+    if (!in_array($rawDecision, ['accept', 'none', 'reject'], true)) {
+        Response::error('Invalid application submission decision.', 422);
     }
 
     $fullName = Validator::cleanString((string)($body['full_name'] ?? $inv['student_name']), 140);
@@ -433,17 +554,20 @@ if ($action === 'submit_application') {
     if ($emailInput !== '' && !Validator::isValidEmail($emailInput)) {
         Response::error('Please enter a valid email address.', 422);
     }
-    if ($decision === 'accept') {
-        if (!in_array((string)$inv['status'], ['Applied', 'Accepted', 'Reserved'], true)) {
-            Response::error('Please enter your coupon code and click Apply Coupon before accepting and submitting.', 422);
+    if ($rawDecision === 'accept') {
+        if (!$hasAppliedState) {
+            Response::error('Please enter your coupon code and click Apply Coupon before accepting the discounted fee.', 422);
         }
         if (!$consentAccepted) {
-            Response::error('Please check the consent box confirming you accept this offer and its terms.', 422);
+            Response::error('Please check the consent box confirming your final discounted payable amount and terms.', 422);
         }
     }
 
     $ip = Security::clientIp();
     $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+    $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
+    $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'pending_enrolment_at');
+    $hasSubAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'application_submitted_at');
 
     $pdo->beginTransaction();
     try {
@@ -466,23 +590,71 @@ if ($action === 'submit_application') {
             ]);
         }
 
-        if ($decision === 'accept') {
-            $nextStatus = 'Reserved';
+        $courseGrossFee = CouponHelper::resolveCourseGrossFee($pdo, $courseIdInput);
+        if ($courseGrossFee <= 0 && (float)$inv['original_fee_snapshot'] > 0) {
+            $courseGrossFee = (float)$inv['original_fee_snapshot'];
+        }
+
+        if ($rawDecision === 'accept') {
+            // Revalidate coupon against selected course & fee server-side inside transaction
+            $cStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1 FOR UPDATE");
+            $cStmt->execute([':id' => (int)$inv['coupon_id']]);
+            $coupon = $cStmt->fetch();
+            if (!$coupon) {
+                $pdo->rollBack();
+                Response::error('Coupon offer is no longer available.', 404);
+            }
+            $reval = CouponHelper::validateCouponForEnrolment($pdo, $coupon, [
+                'course_id' => $courseIdInput,
+                'mobile_number' => (string)$inv['mobile_number'],
+                'email' => $emailInput !== '' ? $emailInput : (string)($inv['email'] ?? ''),
+                'enquiry_id' => $inv['enquiry_id'] ? (int)$inv['enquiry_id'] : 0,
+                'exclude_invitation_id' => $invId,
+                'gross_fee' => $courseGrossFee,
+                'manual_discount_amount' => 0.0,
+            ]);
+            if (empty($reval['ok'])) {
+                $pdo->rollBack();
+                Response::error((string)($reval['error'] ?? 'Selected course is not eligible for this coupon.'), 422);
+            }
+
+            $finalDiscAmt = FeeHelper::roundMoney((float)$reval['discount_amount']);
+            $finalPayableAmt = max(0.0, FeeHelper::roundMoney($courseGrossFee - $finalDiscAmt));
+            $nextStatus = 'Pending Enrolment';
+
+            $extraCols = "";
+            if ($hasDiscApp) {
+                $extraCols .= ", discount_applied = 1";
+            }
+            if ($hasPendingAt) {
+                $extraCols .= ", pending_enrolment_at = NOW()";
+            }
+            if ($hasSubAt) {
+                $extraCols .= ", application_submitted_at = NOW()";
+            }
+
             $pdo->prepare(
                 "UPDATE crm_coupon_invitations
                  SET student_name = :sname,
                      email = COALESCE(NULLIF(:em, ''), email),
                      course_id = :crsid,
+                     original_fee_snapshot = :ofee,
+                     discount_amount_snapshot = :damt,
+                     final_payable_snapshot = :fpay,
                      status = :st,
                      accepted_at = COALESCE(accepted_at, NOW()),
                      reserved_until = expires_at,
                      student_consent_ip = :ip,
                      student_user_agent = :ua
+                     {$extraCols}
                  WHERE id = :id"
             )->execute([
                 ':sname' => $fullName,
                 ':em' => $emailInput,
                 ':crsid' => $courseIdInput,
+                ':ofee' => $courseGrossFee,
+                ':damt' => $finalDiscAmt,
+                ':fpay' => $finalPayableAmt,
                 ':st' => $nextStatus,
                 ':ip' => $ip,
                 ':ua' => $ua,
@@ -497,10 +669,10 @@ if ($action === 'submit_application') {
                 null,
                 'student',
                 null,
-                'invitation_offer_accepted_reserved',
-                "Student submitted application & accepted offer {$inv['coupon_code_snapshot']} (Reserved until {$inv['expires_at']}). Not redeemed until confirmed enrolment.",
+                'invitation_pending_enrolment',
+                "Student submitted application with applied coupon {$inv['coupon_code_snapshot']} (-₹" . number_format($finalDiscAmt, 2) . ", Final Fee ₹" . number_format($finalPayableAmt, 2) . "). Status: Pending Enrolment.",
                 ['status' => $inv['status']],
-                ['status' => $nextStatus],
+                ['status' => $nextStatus, 'final_payable' => $finalPayableAmt],
                 $invId
             );
             if (!empty($inv['enquiry_id'])) {
@@ -509,26 +681,101 @@ if ($action === 'submit_application') {
                     (int)$inv['enquiry_id'],
                     null,
                     'application_offer_accepted',
-                    "Student submitted admission application and accepted offer {$inv['coupon_code_snapshot']} (Reserved pending enrolment)." . ($notesInput !== '' ? " Note: {$notesInput}" : '')
+                    "Student submitted admission application with coupon {$inv['coupon_code_snapshot']} (Final Payable: ₹" . number_format($finalPayableAmt, 2) . ", Pending Enrolment)." . ($notesInput !== '' ? " Note: {$notesInput}" : '')
                 );
             }
-        } else {
-            $nextStatus = 'Rejected';
+        } elseif ($rawDecision === 'none') {
+            // Submit application normally at Original Fee without forcing Rejection
+            $nextStatus = ((string)$inv['status'] === 'Removed' || $hasAppliedState) ? 'Removed' : 'Pending Application';
+            $extraCols = "";
+            if ($hasDiscApp) {
+                $extraCols .= ", discount_applied = 0";
+            }
+            if ($hasPendingAt) {
+                $extraCols .= ", pending_enrolment_at = NULL";
+            }
+            if ($hasSubAt) {
+                $extraCols .= ", application_submitted_at = NOW()";
+            }
             $pdo->prepare(
                 "UPDATE crm_coupon_invitations
                  SET student_name = :sname,
                      email = COALESCE(NULLIF(:em, ''), email),
                      course_id = :crsid,
-                     status = 'Rejected',
-                     rejected_at = NOW(),
-                     rejection_reason = :rsn,
+                     original_fee_snapshot = :ofee,
+                     discount_amount_snapshot = 0.00,
+                     final_payable_snapshot = :fpay,
+                     status = :st,
+                     accepted_at = NULL,
                      student_consent_ip = :ip,
                      student_user_agent = :ua
+                     {$extraCols}
                  WHERE id = :id"
             )->execute([
                 ':sname' => $fullName,
                 ':em' => $emailInput,
                 ':crsid' => $courseIdInput,
+                ':ofee' => $courseGrossFee,
+                ':fpay' => $courseGrossFee,
+                ':st' => $nextStatus,
+                ':ip' => $ip,
+                ':ua' => $ua,
+                ':id' => $invId,
+            ]);
+
+            CouponHelper::logAudit(
+                $pdo,
+                (int)$inv['coupon_id'],
+                null,
+                null,
+                null,
+                'student',
+                null,
+                'application_submitted_standard_fee',
+                "Student submitted admission application at standard original fee ₹" . number_format($courseGrossFee, 2) . " without an applied coupon.",
+                ['status' => $inv['status']],
+                ['status' => $nextStatus, 'final_payable' => $courseGrossFee],
+                $invId
+            );
+            if (!empty($inv['enquiry_id'])) {
+                Auth::logActivity(
+                    $pdo,
+                    (int)$inv['enquiry_id'],
+                    null,
+                    'application_submitted_standard',
+                    "Student submitted admission application at original fee ₹" . number_format($courseGrossFee, 2) . " (no coupon applied)." . ($notesInput !== '' ? " Note: {$notesInput}" : '')
+                );
+            }
+        } else {
+            $nextStatus = 'Rejected';
+            $extraCols = "";
+            if ($hasDiscApp) {
+                $extraCols .= ", discount_applied = 0";
+            }
+            if ($hasSubAt) {
+                $extraCols .= ", application_submitted_at = NOW()";
+            }
+            $pdo->prepare(
+                "UPDATE crm_coupon_invitations
+                 SET student_name = :sname,
+                     email = COALESCE(NULLIF(:em, ''), email),
+                     course_id = :crsid,
+                     original_fee_snapshot = :ofee,
+                     discount_amount_snapshot = 0.00,
+                     final_payable_snapshot = :fpay,
+                     status = 'Rejected',
+                     rejected_at = NOW(),
+                     rejection_reason = :rsn,
+                     student_consent_ip = :ip,
+                     student_user_agent = :ua
+                     {$extraCols}
+                 WHERE id = :id"
+            )->execute([
+                ':sname' => $fullName,
+                ':em' => $emailInput,
+                ':crsid' => $courseIdInput,
+                ':ofee' => $courseGrossFee,
+                ':fpay' => $courseGrossFee,
                 ':rsn' => $rejectionReason !== '' ? $rejectionReason : 'Declined by student on application link',
                 ':ip' => $ip,
                 ':ua' => $ua,
@@ -578,21 +825,19 @@ if ($action === 'submit_application') {
     $updatedStmt->execute([':id' => $invId]);
     if ($updatedInv = $updatedStmt->fetch()) {
         CouponHelper::sendInvitationNotification($pdo, 'application_submitted', $updatedInv, $rawToken, null);
-        CouponHelper::sendInvitationNotification(
-            $pdo,
-            $decision === 'accept' ? 'offer_accepted' : 'offer_rejected',
-            $updatedInv,
-            $rawToken,
-            null
-        );
+        if ($rawDecision === 'accept') {
+            CouponHelper::sendInvitationNotification($pdo, 'offer_accepted', $updatedInv, $rawToken, null);
+        } elseif ($rawDecision === 'reject') {
+            CouponHelper::sendInvitationNotification($pdo, 'offer_rejected', $updatedInv, $rawToken, null);
+        }
     }
 
     Response::ok([
         'status' => $nextStatus,
-        'decision' => $decision,
-    ], $decision === 'accept'
-        ? 'Your admission application and offer acceptance have been reserved! Our admissions counsellor will finalize your enrolment shortly.'
-        : 'Your admission application has been submitted and your offer response was recorded.');
+        'decision' => $rawDecision,
+    ], $rawDecision === 'accept'
+        ? 'Your admission application and coupon offer have been submitted (Pending Enrolment Confirmation).'
+        : 'Your admission application has been submitted cleanly.');
 }
 
 Response::error('Unsupported application action.', 422);
