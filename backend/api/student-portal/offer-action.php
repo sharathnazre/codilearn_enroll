@@ -29,6 +29,7 @@ if (!in_array($action, ['apply', 'remove', 'accept', 'reject'], true)) {
 }
 
 try {
+    CouponHelper::ensureManualWorkflowSchema($pdo);
     $resolved = StudentPortalHelper::resolveTokenSession($pdo, $rawToken);
     if (empty($resolved['valid'])) {
         Response::error((string)($resolved['message'] ?? 'This registration link is invalid or expired.'), 403, [
@@ -60,11 +61,13 @@ try {
             throw $e;
         }
 
+        $updatedOffer = CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false);
         Response::ok([
             'action' => 'apply',
             'applied' => $appliedRes,
-            'assigned_offer' => CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false),
-        ], 'Coupon applied successfully. Your final payable amount is ₹' . number_format((float)$appliedRes['final_payable'], 2) . '.');
+            'assigned_offer' => $updatedOffer,
+            'fee_summary' => CouponHelper::getSafePortalFeeSummary($pdo, $enrolmentId, $updatedOffer),
+        ], 'Coupon successfully applied. Your final payable amount is ₹' . number_format((float)$appliedRes['final_payable'], 2) . '.');
     }
 
     if ($action === 'remove') {
@@ -82,10 +85,12 @@ try {
             throw $e;
         }
 
+        $updatedOffer = CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false);
         Response::ok([
             'action' => 'remove',
             'removed' => $removedRes,
-            'assigned_offer' => CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false),
+            'assigned_offer' => $updatedOffer,
+            'fee_summary' => CouponHelper::getSafePortalFeeSummary($pdo, $enrolmentId, $updatedOffer),
         ], 'Coupon removed. Original payable fee (₹' . number_format((float)$removedRes['original_fee'], 2) . ') restored.');
     }
 
@@ -264,10 +269,12 @@ try {
         CouponHelper::notifyAdminOfferDecision($pdo, $enRow, $asRow, $action);
     }
 
+    $updatedOffer = CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false);
     Response::ok([
         'action' => $action,
         'decision' => $action,
-        'assigned_offer' => CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false),
+        'assigned_offer' => $updatedOffer,
+        'fee_summary' => CouponHelper::getSafePortalFeeSummary($pdo, $enrolmentId, $updatedOffer),
     ], $action === 'accept'
         ? 'Your final discounted payable fee has been confirmed cleanly.'
         : 'Your offer response has been recorded.');

@@ -775,6 +775,8 @@ export const api = {
       is_locked: boolean;
       draft_saved_at: string;
       submitted_at: string | null;
+      assigned_offer?: any;
+      fee_summary?: any;
     }>('student-portal/save.php', { method: 'POST', body: payload }),
   uploadStudentPortalDocument: (
     token: string,
@@ -845,7 +847,7 @@ export const api = {
     reason?: string;
     consent_accepted?: boolean;
   }) =>
-    request<{ action?: string; decision: string; assigned_offer: any }>('student-portal/offer-action.php', {
+    request<{ action?: string; decision: string; assigned_offer: any; fee_summary?: any }>('student-portal/offer-action.php', {
       method: 'POST',
       body: payload,
     }),

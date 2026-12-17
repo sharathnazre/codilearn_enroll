@@ -188,7 +188,6 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
   const [applyingOffer, setApplyingOffer] = useState(false);
   const [removingOffer, setRemovingOffer] = useState(false);
   const [portalCouponCode, setPortalCouponCode] = useState('');
-  const [portalConsentAccepted, setPortalConsentAccepted] = useState(false);
   const [portalCouponError, setPortalCouponError] = useState<string | null>(null);
   const [portalSuccessMessage, setPortalSuccessMessage] = useState<string | null>(null);
   const [declinePromptOpen, setDeclinePromptOpen] = useState(false);
@@ -230,13 +229,12 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
       setDraftSavedLabel(formatDateTime(res.submission.draft_saved_at));
     }
     setPortalCouponError(null);
-    setPortalConsentAccepted(false);
     if (res.assigned_offer?.coupon_applied) {
       setPortalCouponCode(res.assigned_offer.coupon_code || '');
       setPortalSuccessMessage(
-        `Coupon applied successfully. Your final payable amount is ₹${Number(
+        `Coupon successfully applied. Your final payable amount is ₹${Number(
           res.assigned_offer.final_payable ?? res.assigned_offer.original_total_fee ?? 0
-        ).toLocaleString('en-IN')}.`
+        ).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`
       );
     } else {
       setPortalCouponCode('');
@@ -638,14 +636,18 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           ? {
               ...prev,
               assigned_offer: updatedOffer,
+              fee_summary: res.data?.fee_summary ?? prev.fee_summary,
             }
           : prev
       );
       const finalAmt = Number(updatedOffer?.final_payable ?? updatedOffer?.original_total_fee ?? 0);
       const msg =
-        res.message || `Coupon applied successfully. Your final payable amount is ₹${finalAmt.toLocaleString('en-IN')}.`;
+        res.message ||
+        `Coupon successfully applied. Your final payable amount is ₹${finalAmt.toLocaleString('en-IN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}.`;
       setPortalSuccessMessage(msg);
-      setPortalConsentAccepted(false);
       setDeclinePromptOpen(false);
       toast('success', 'Coupon Applied', msg);
     } catch (err) {
@@ -671,11 +673,11 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           ? {
               ...prev,
               assigned_offer: res.data?.assigned_offer ?? prev.assigned_offer,
+              fee_summary: res.data?.fee_summary ?? prev.fee_summary,
             }
           : prev
       );
       setPortalCouponCode('');
-      setPortalConsentAccepted(false);
       setPortalSuccessMessage(null);
       toast('info', 'Coupon Removed', res.message || 'Standard course fee has been restored.');
     } catch (err) {
@@ -689,12 +691,8 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     }
   };
 
-  const handleRespondAssignedOffer = async (decision: 'accept' | 'reject') => {
+  const handleRespondAssignedOffer = async (decision: 'reject') => {
     if (!session?.assigned_offer || respondingOffer) return;
-    if (decision === 'accept' && (!session.assigned_offer.coupon_applied || !portalConsentAccepted)) {
-      toast('warning', 'Confirmation Required', 'Please accept the coupon terms before confirming your discounted fee.');
-      return;
-    }
     setRespondingOffer(true);
     setPortalCouponError(null);
     try {
@@ -702,27 +700,20 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
         token: token.trim(),
         action: decision,
         decision,
-        consent_accepted: decision === 'accept' ? true : undefined,
-        reason: decision === 'reject' ? declineReason.trim() : undefined,
+        reason: declineReason.trim() || undefined,
       });
       setSession((prev) =>
         prev
           ? {
               ...prev,
               assigned_offer: res.data?.assigned_offer ?? prev.assigned_offer,
+              fee_summary: res.data?.fee_summary ?? prev.fee_summary,
             }
           : prev
       );
       setDeclinePromptOpen(false);
       setDeclineReason('');
-      toast(
-        'success',
-        decision === 'accept' ? 'Discounted Fee Confirmed' : 'Offer Declined',
-        res.message ||
-          (decision === 'accept'
-            ? 'Your discounted fee offer is locked pending final enrolment confirmation.'
-            : 'Your decision has been recorded with the admissions team.')
-      );
+      toast('info', 'Offer Declined', res.message || 'Your decision has been recorded with the admissions team.');
     } catch (err) {
       toast(
         'error',
@@ -734,12 +725,110 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     }
   };
 
-  // Strictly shown ONLY when staff explicitly assigned an active coupon offer to this student's enrolment
-  const renderAssignedOfferCard = () => {
-    const offer = session?.assigned_offer;
+  const formatInr = (value: number | string | null | undefined) =>
+    `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const formatPctLabel = (value: number | string | null | undefined) => {
+    const num = Number(value || 0);
+    return Number.isInteger(num) ? `${num}%` : `${num.toFixed(2).replace(/\.?0+$/, '')}%`;
+  };
+
+  const formatDiscountDisplay = (
+    isApplied: boolean,
+    discountType?: string | null,
+    discountValue?: number | string | null,
+    discountAmount?: number | string | null
+  ) => {
+    const amt = Number(discountAmount || 0);
+    if (!isApplied || amt <= 0) return '₹0.00';
+    if (discountType === 'Percentage' && Number(discountValue || 0) > 0) {
+      return `${formatPctLabel(discountValue)} (-${formatInr(amt)})`;
+    }
+    return `-${formatInr(amt)}`;
+  };
+
+  const activeOriginalFee = Number(
+    session?.assigned_offer?.original_total_fee ?? session?.fee_summary?.original_total_fee ?? 0
+  );
+  const activeOffer = session?.assigned_offer;
+  const isOfferApplied = Boolean(activeOffer?.coupon_applied);
+  const activeDiscountAmount = isOfferApplied ? Number(activeOffer?.discount_amount || 0) : 0;
+  const activeFinalPayable = isOfferApplied
+    ? Number(activeOffer?.final_payable ?? session?.fee_summary?.final_payable ?? activeOriginalFee)
+    : activeOriginalFee;
+
+  // Section 1b (Step 7): Fee Details inside Application Summary
+  const renderReviewFeeDetails = () => {
+    const fs = session?.fee_summary;
+    const hasFeeData = activeOriginalFee > 0 || Number(fs?.course_fee || 0) > 0;
+    if (!hasFeeData) return null;
+
+    const courseFeeVal = Number(fs?.course_fee ?? activeOriginalFee);
+    const regFee = Number(fs?.registration_fee || 0);
+    const admFee = Number(fs?.admission_fee || 0);
+    const addCharges = Number(fs?.additional_charges || 0);
+    const taxAmt = Number(fs?.tax_amount || 0);
+    const taxPct = Number(fs?.tax_percent || 0);
+    const manualDisc = Number(fs?.manual_discount || 0);
+
+    return (
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+          Admission &amp; Fee Details
+        </div>
+        <dl className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 sm:text-sm">
+          <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <dt className="text-slate-500">Program</dt>
+            <dd className="font-semibold text-slate-900 text-right">{enrolmentSummary?.course_name || '—'}</dd>
+          </div>
+          <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <dt className="text-slate-500">Standard Course Fee</dt>
+            <dd className="font-mono-tabular font-semibold text-slate-900">{formatInr(courseFeeVal)}</dd>
+          </div>
+          {regFee > 0 && (
+            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <dt className="text-slate-500">Registration Fee</dt>
+              <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(regFee)}</dd>
+            </div>
+          )}
+          {admFee > 0 && (
+            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <dt className="text-slate-500">Admission Fee</dt>
+              <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(admFee)}</dd>
+            </div>
+          )}
+          {addCharges > 0 && (
+            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <dt className="text-slate-500">Additional Charges</dt>
+              <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(addCharges)}</dd>
+            </div>
+          )}
+          {manualDisc > 0 && (
+            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <dt className="text-slate-500">Prior Adjustment</dt>
+              <dd className="font-mono-tabular font-medium text-emerald-700">-{formatInr(manualDisc)}</dd>
+            </div>
+          )}
+          {taxAmt > 0 && (
+            <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <dt className="text-slate-500">Tax {taxPct > 0 ? `(${formatPctLabel(taxPct)})` : ''}</dt>
+              <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(taxAmt)}</dd>
+            </div>
+          )}
+          <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
+            <dt className="font-semibold text-slate-700">Original Course / Payable Fee</dt>
+            <dd className="font-mono-tabular font-bold text-slate-900">{formatInr(activeOriginalFee)}</dd>
+          </div>
+        </dl>
+      </div>
+    );
+  };
+
+  // Section 2 (Step 7): Coupon Code Section (Strictly shown ONLY when staff assigned a coupon to this student)
+  const renderCouponCodeSection = () => {
+    const offer = activeOffer;
     if (!offer || offer.has_assigned_coupon === false) return null;
 
-    const isApplied = Boolean(offer.coupon_applied);
     const statusBadge =
       offer.status === 'Redeemed' || offer.status === 'Accepted' || offer.status === 'Pending Enrolment'
         ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -749,29 +838,24 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
         ? 'border-rose-200 bg-rose-50 text-rose-700'
         : 'border-amber-200 bg-amber-50 text-amber-800';
 
-    const displayedDiscount = isApplied ? Number(offer.discount_amount || 0) : 0;
-    const displayedFinalPayable = isApplied
-      ? Number(offer.final_payable ?? offer.original_total_fee ?? 0)
-      : Number(offer.original_total_fee || 0);
-
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-              <Tag className="h-5 w-5" />
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Tag className="h-4.5 w-4.5" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">
-                  {isApplied ? 'Applied Coupon & Fee Summary' : 'Have a coupon code?'}
-                </h2>
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  {isOfferApplied ? 'Applied Coupon Code' : 'Have a coupon code?'}
+                </h3>
                 <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusBadge}`}>
                   {offer.status}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-600">
-                {isApplied ? (
+                {isOfferApplied ? (
                   <>
                     <strong className="text-slate-800">{offer.coupon_name}</strong>{' '}
                     <span className="ml-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono-tabular text-[11px] text-slate-800">
@@ -798,9 +882,8 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           )}
         </div>
 
-        {/* Manual Coupon Entry Form (Shown when coupon can be applied or changed) */}
-        {offer.can_apply && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+        {(offer.can_apply || isOfferApplied) && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
             <div className="flex flex-wrap gap-2">
               <input
                 value={portalCouponCode}
@@ -808,121 +891,55 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                   setPortalCouponCode(e.target.value.toUpperCase());
                   if (portalCouponError) setPortalCouponError(null);
                 }}
-                disabled={applyingOffer || removingOffer}
+                disabled={applyingOffer || removingOffer || isOfferApplied}
                 placeholder="Enter assigned coupon code"
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono-tabular uppercase"
+                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono-tabular uppercase disabled:bg-slate-100 disabled:text-slate-600"
               />
-              <button
-                type="button"
-                disabled={applyingOffer || removingOffer}
-                onClick={handleApplyPortalCoupon}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {applyingOffer ? 'Applying...' : 'Apply Coupon'}
-              </button>
+              {offer.can_apply && (
+                <button
+                  type="button"
+                  disabled={applyingOffer || removingOffer}
+                  onClick={handleApplyPortalCoupon}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {applyingOffer ? 'Applying...' : 'Apply Coupon'}
+                </button>
+              )}
+              {isOfferApplied && offer.can_remove && (
+                <button
+                  type="button"
+                  disabled={removingOffer || applyingOffer}
+                  onClick={handleRemovePortalCoupon}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+                  {removingOffer ? 'Removing...' : 'Remove Coupon'}
+                </button>
+              )}
             </div>
+
             {portalCouponError && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{portalCouponError}</span>
               </div>
             )}
-          </div>
-        )}
 
-        {/* Success confirmation banner when coupon is applied */}
-        {isApplied && (
-          <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-            <span>
-              {portalSuccessMessage ||
-                `Coupon applied successfully. Your final payable amount is ₹${displayedFinalPayable.toLocaleString('en-IN')}.`}
-            </span>
-          </div>
-        )}
-
-        {/* Fee Breakdown */}
-        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Original Fee</div>
-            <div className="mt-0.5 font-mono-tabular text-sm font-semibold text-slate-800">
-              ₹{Number(offer.original_total_fee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Applied Discount</div>
-            <div className="mt-0.5 font-mono-tabular text-sm font-bold text-emerald-700">
-              {isApplied
-                ? `-₹${displayedDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
-                : '₹0.00'}
-            </div>
-            {!isApplied && <div className="text-[11px] text-slate-500">No coupon applied yet</div>}
-          </div>
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Final Payable Fee</div>
-            <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900">
-              ₹{displayedFinalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-            </div>
-          </div>
-        </div>
-
-        {isApplied && offer.offer_terms && (
-          <p className="mt-3 text-xs leading-relaxed text-slate-600">
-            <strong>Offer Terms:</strong> {offer.offer_terms}
-          </p>
-        )}
-
-        {/* Actions after Apply (Explicit Consent Confirmation + Remove Coupon) */}
-        {isApplied && (offer.can_confirm || offer.can_remove) && (
-          <div className="mt-4 border-t border-slate-100 pt-4 space-y-3">
-            {offer.can_confirm && (
-              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={portalConsentAccepted}
-                  onChange={(e) => setPortalConsentAccepted(e.target.checked)}
-                  className="mt-0.5"
-                />
+            {isOfferApplied && (
+              <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
                 <span>
-                  <strong>
-                    I confirm the final discounted payable fee of ₹
-                    {displayedFinalPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })} and accept the coupon terms.
-                  </strong>{' '}
-                  The discount will be officially redeemed when your enrolment is confirmed.
+                  {portalSuccessMessage ||
+                    `Coupon successfully applied. Your final payable amount is ${formatInr(activeFinalPayable)}.`}
                 </span>
-              </label>
+              </div>
             )}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {offer.can_confirm && (
-                <button
-                  type="button"
-                  disabled={respondingOffer || !portalConsentAccepted}
-                  onClick={() => handleRespondAssignedOffer('accept')}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  {respondingOffer ? 'Confirming...' : 'Confirm Final Price'}
-                </button>
-              )}
-              {offer.can_remove && (
-                <button
-                  type="button"
-                  disabled={removingOffer || respondingOffer}
-                  onClick={handleRemovePortalCoupon}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  <RotateCcw className="h-4 w-4 text-slate-500" />
-                  {removingOffer ? 'Removing...' : 'Remove Coupon'}
-                </button>
-              )}
-            </div>
           </div>
         )}
 
-        {/* Optional Decline action only when unapplied and offer is still open */}
-        {!isApplied && offer.can_respond && offer.status !== 'Rejected' && offer.status !== 'Revoked' && offer.status !== 'Expired' && (
-          <div className="mt-4 border-t border-slate-100 pt-3">
+        {!isOfferApplied && offer.can_respond && offer.status !== 'Rejected' && offer.status !== 'Revoked' && offer.status !== 'Expired' && (
+          <div className="border-t border-slate-100 pt-2.5">
             {!declinePromptOpen ? (
               <button
                 type="button"
@@ -969,6 +986,132 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
             )}
           </div>
         )}
+      </div>
+    );
+  };
+
+  // Section 3 (Step 7): Updated Financial Summary
+  const renderUpdatedFinancialSummary = () => {
+    if (activeOriginalFee <= 0 && !activeOffer) return null;
+
+    return (
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-700">
+            Updated Financial Summary
+          </div>
+          {isOfferApplied && activeOffer && (
+            <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+              Coupon Applied: {activeOffer.coupon_code}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Original Fee</div>
+            <div className="mt-1 font-mono-tabular text-sm font-semibold text-slate-900">
+              {formatInr(activeOriginalFee)}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+              Applied Discount
+            </div>
+            <div
+              className={`mt-1 font-mono-tabular text-sm font-bold ${
+                isOfferApplied && activeDiscountAmount > 0 ? 'text-emerald-700' : 'text-slate-600'
+              }`}
+            >
+              {formatDiscountDisplay(
+                isOfferApplied,
+                activeOffer?.discount_type,
+                activeOffer?.discount_value,
+                activeDiscountAmount
+              )}
+            </div>
+            {!isOfferApplied && (
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {activeOffer ? 'No coupon applied yet' : 'Standard course fee'}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-300 bg-white p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Final Payable Fee
+            </div>
+            <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900">
+              {formatInr(activeFinalPayable)}
+            </div>
+          </div>
+        </div>
+
+        {isOfferApplied && activeOffer?.offer_terms && (
+          <p className="mt-3 text-xs leading-relaxed text-slate-600">
+            <strong>Offer Terms:</strong> {activeOffer.offer_terms}
+          </p>
+        )}
+        {isOfferApplied && (
+          <p className="mt-2 text-[11px] text-slate-500">
+            This coupon discount is locked with your application submission and officially redeemed once admissions confirms your enrolment.
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  // Read-only Financial Summary shown on the Locked Confirmation view after submission
+  const renderSubmittedFinancialSummary = () => {
+    if (activeOriginalFee <= 0 && !activeOffer) return null;
+    const offer = activeOffer;
+    const statusBadge =
+      offer?.status === 'Redeemed' || offer?.status === 'Accepted' || offer?.status === 'Pending Enrolment'
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+        : offer?.status === 'Applied'
+        ? 'border-sky-200 bg-sky-50 text-sky-700'
+        : 'border-slate-200 bg-slate-100 text-slate-700';
+
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Tag className="h-4.5 w-4.5 text-emerald-700" />
+            <h2 className="text-base font-bold text-slate-900">Submitted Financial &amp; Offer Summary</h2>
+          </div>
+          {offer && (
+            <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusBadge}`}>
+              {offer.coupon_code} · {offer.status}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Original Fee</div>
+            <div className="mt-0.5 font-mono-tabular text-sm font-semibold text-slate-800">
+              {formatInr(activeOriginalFee)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Applied Discount</div>
+            <div className="mt-0.5 font-mono-tabular text-sm font-bold text-emerald-700">
+              {formatDiscountDisplay(
+                isOfferApplied,
+                offer?.discount_type,
+                offer?.discount_value,
+                activeDiscountAmount
+              )}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Final Payable Fee</div>
+            <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-900">
+              {formatInr(activeFinalPayable)}
+            </div>
+          </div>
+        </div>
       </div>
     );
   };
@@ -1137,7 +1280,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           </div>
         </div>
 
-        {renderAssignedOfferCard()}
+        {renderSubmittedFinancialSummary()}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
@@ -1252,8 +1395,6 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
           </div>
         </div>
       </div>
-
-      {renderAssignedOfferCard()}
 
       {/* Correction Required Banner */}
       {isCorrectionMode && (
@@ -2336,10 +2477,19 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
               </div>
             </div>
 
-            {/* Privacy Notice & Student Consent */}
+            {/* 1b. Fee Details */}
+            {renderReviewFeeDetails()}
+
+            {/* 2. Coupon Code Section */}
+            {renderCouponCodeSection()}
+
+            {/* 3. Updated Financial Summary */}
+            {renderUpdatedFinancialSummary()}
+
+            {/* 4. Final Acceptance Checkbox & Privacy Notice */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
               <div className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                Declaration &amp; Privacy Notice
+                Final Acceptance &amp; Privacy Notice
               </div>
               <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-slate-600 sm:text-sm">
                 {portalConfig?.privacy_notice_text}
@@ -2353,6 +2503,14 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                 />
                 <span className="text-xs font-medium leading-relaxed text-slate-800 sm:text-sm">
                   I hereby declare that all details and documents provided above are accurate and authentic, and I consent to {instituteName} verifying and storing these records for academic admission purposes.
+                  {activeOriginalFee > 0 && (
+                    <>
+                      {' '}
+                      I confirm the reviewed Final Payable Fee of{' '}
+                      <strong className="font-mono-tabular text-slate-900">{formatInr(activeFinalPayable)}</strong>
+                      {isOfferApplied && activeOffer ? ` (with coupon ${activeOffer.coupon_code} applied)` : ''}.
+                    </>
+                  )}
                 </span>
               </label>
             </div>
@@ -2408,7 +2566,7 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                 ) : (
                   <>
                     <CheckCircle2 className="h-4 w-4" />
-                    Submit Final Form
+                    Submit Application
                   </>
                 )}
               </button>

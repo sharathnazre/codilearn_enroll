@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
 
 use App\Auth;
+use App\CouponHelper;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
@@ -25,6 +26,7 @@ if (!in_array($action, ['draft', 'submit'], true)) {
 }
 
 try {
+CouponHelper::ensureManualWorkflowSchema($pdo);
 $resolved = StudentPortalHelper::resolveTokenSession($pdo, $rawToken);
 if (empty($resolved['valid'])) {
     Response::error((string)($resolved['message'] ?? 'This registration link is invalid or expired.'), 403, [
@@ -303,6 +305,7 @@ $newStatus = $action === 'submit'
     ? 'Submitted'
     : ($isCorrectionMode ? 'Correction Required' : 'Draft');
 
+$finalizedOffer = null;
 $pdo->beginTransaction();
 try {
     // 1. Personal Details
@@ -441,6 +444,14 @@ try {
 
         $pdo->prepare("UPDATE crm_student_registration_tokens SET status = 'Submitted' WHERE id = :id")
             ->execute([':id' => $tokenId]);
+
+        $finalizedOffer = CouponHelper::finalizePortalSubmissionCouponInTx(
+            $pdo,
+            $enrolmentId,
+            $tokenRow,
+            Security::clientIp(),
+            substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255)
+        );
     } else {
         $pdo->prepare(
             "UPDATE crm_student_information_submissions
@@ -465,6 +476,9 @@ try {
 } catch (\Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
+    }
+    if ($e instanceof \RuntimeException) {
+        Response::error($e->getMessage(), 422);
     }
     Response::logException($e, 'STUDENT_PORTAL_SAVE_TX');
     Response::error('Unable to save your student information right now. Please try again.', 500);
@@ -502,12 +516,18 @@ if ($action === 'submit') {
     );
 }
 
-Response::ok([
+$resPayload = [
     'status' => $newStatus,
     'is_locked' => $action === 'submit',
     'draft_saved_at' => date('Y-m-d H:i:s'),
     'submitted_at' => $action === 'submit' ? date('Y-m-d H:i:s') : null,
-], $action === 'submit'
+];
+if ($action === 'submit') {
+    $resPayload['assigned_offer'] = $finalizedOffer;
+    $resPayload['fee_summary'] = CouponHelper::getSafePortalFeeSummary($pdo, $enrolmentId, $finalizedOffer);
+}
+
+Response::ok($resPayload, $action === 'submit'
     ? 'Your student information has been submitted successfully.'
     : 'Progress saved as draft. You can safely close and resume later using this link.');
 } catch (\PDOException $e) {

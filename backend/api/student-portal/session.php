@@ -15,6 +15,7 @@ $pdo = crm_db();
 StudentPortalHelper::enforcePublicRateLimit($pdo, 'session', 100, 10);
 
 try {
+CouponHelper::ensureManualWorkflowSchema($pdo);
 $branding = Settings::getBranding($pdo);
 $allSettings = Settings::getAll($pdo, false);
 $general = $allSettings['general'] ?? [];
@@ -106,8 +107,9 @@ if (!is_array($correctionDocs)) {
 
 $studentData = StudentPortalHelper::buildPrepopulatedStudentData($pdo, $enrolmentId, $tokenRow);
 $assignedOffer = CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, true);
+$feeSummary = CouponHelper::getSafePortalFeeSummary($pdo, $enrolmentId, $assignedOffer);
 
-// Return strictly student-scoped metadata (never expose internal remarks, fee balances, or staff data)
+// Return strictly student-scoped metadata (never expose internal remarks, fee payment ledgers, or staff data)
 Response::ok([
     'valid' => true,
     'reason' => 'ok',
@@ -146,6 +148,7 @@ Response::ok([
         'is_correction_mode' => $isCorrectionMode,
     ],
     'assigned_offer' => $assignedOffer,
+    'fee_summary' => $feeSummary,
     'data' => $studentData,
 ]);
 } catch (\PDOException $e) {

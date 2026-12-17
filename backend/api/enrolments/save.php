@@ -300,6 +300,7 @@ if ($action === 'create' || $action === 'convert') {
         if (!CouponHelper::tablesReady($pdo)) {
             Response::error('Coupon & Referral tables are not initialized yet. Run Database Diagnostics migrations first.', 503);
         }
+        CouponHelper::ensureManualWorkflowSchema($pdo);
         if ($selectedCouponId !== null || $requestedCouponCode !== '') {
             if ($selectedCouponId !== null) {
                 $cpStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1");
@@ -404,7 +405,9 @@ if ($action === 'create' || $action === 'convert') {
     $appliedCouponDiscount = $applyCouponInEnrolment ? $couponDiscount : 0.0;
     $effDiscount = min($grossFeeEst, FeeHelper::roundMoney($manualDiscount + $appliedCouponDiscount));
     $estBreakdown = FeeHelper::computeBreakdown($effCourseFee, $effRegFee, $effAdmFee, $effAddFee, $effDiscount, $effTaxPct);
+    $preCouponEst = FeeHelper::computeBreakdown($effCourseFee, $effRegFee, $effAdmFee, $effAddFee, $manualDiscount, $effTaxPct);
     $estBreakdown['manual_discount'] = $manualDiscount;
+    $estBreakdown['original_total_fee'] = $preCouponEst['final_payable'];
     if ($advAmount > $estBreakdown['final_payable'] + 0.01) {
         Response::error(
             sprintf('Advance payment (%.2f) cannot exceed Final Payable fee (%.2f).', $advAmount, $estBreakdown['final_payable']),

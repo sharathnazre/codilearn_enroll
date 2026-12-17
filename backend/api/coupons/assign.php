@@ -22,6 +22,7 @@ if (Auth::isReadOnlyRole($user)) {
 }
 
 SchemaCompat::requireTable($pdo, 'crm_coupons', 'Coupons & Offers', 'v2026_12_16_0012');
+CouponHelper::ensureManualWorkflowSchema($pdo);
 
 $body = Security::getJsonBody();
 $action = Validator::cleanString($body['action'] ?? 'assign', 30);
@@ -412,8 +413,9 @@ try {
         !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null,
         [
             'course_fee' => (float)$sf['course_fee'],
-            'gross_fee' => FeeHelper::roundMoney($grossFee + (float)$sf['tax_amount']),
+            'gross_fee' => $grossFee,
             'manual_discount' => $existingManualDiscount,
+            'tax_amount' => (float)$currentCalc['tax_amount'],
             'final_payable' => $currentCalc['final_payable'],
         ],
         $potentialCouponDiscount,

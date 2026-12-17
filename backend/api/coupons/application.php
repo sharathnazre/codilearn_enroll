@@ -21,6 +21,7 @@ StudentPortalHelper::enforcePublicRateLimit($pdo, 'coupon_application', 120, 10)
 if (!SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
     Response::error('Admission application offers are not yet initialized.', 503);
 }
+CouponHelper::ensureManualWorkflowSchema($pdo);
 
 $resolveInvitation = static function (PDO $db, string $rawToken): array {
     $clean = strtolower(trim($rawToken));
@@ -458,7 +459,7 @@ if ($action === 'apply_coupon') {
         'status' => 'Applied',
         'original_fee' => $grossFee,
         'final_payable' => $finalPayable,
-    ], 'Coupon applied successfully. Your final payable amount is ₹' . number_format($finalPayable, 2) . '.');
+    ], 'Coupon successfully applied. Your final payable amount is ₹' . number_format($finalPayable, 2) . '.');
 }
 
 // 3b. Remove Applied Coupon Action (Restores Full Original Fee)

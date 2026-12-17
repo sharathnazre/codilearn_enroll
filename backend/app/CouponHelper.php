@@ -71,11 +71,102 @@ final class CouponHelper
     public const REFERRAL_STATUSES = ['Active', 'Inactive', 'Expired', 'Disabled'];
     public const CONFIRMED_ENROLMENT_STATUSES = ['Enrolled', 'Active', 'Completed'];
 
+    private static bool $manualWorkflowSchemaChecked = false;
+
     public static function tablesReady(PDO $pdo): bool
     {
         return SchemaCompat::hasTable($pdo, 'crm_coupons')
             && SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')
             && SchemaCompat::hasTable($pdo, 'crm_referral_profiles');
+    }
+
+    /**
+     * Self-healing schema guard for the manual coupon workflow ('Applied', 'Removed',
+     * 'Pending Enrolment' enum statuses & tracking columns) when Step 14 migration hasn't
+     * been executed manually yet. MUST be called outside any open DB transaction.
+     */
+    public static function ensureManualWorkflowSchema(PDO $pdo): void
+    {
+        if (self::$manualWorkflowSchemaChecked || $pdo->inTransaction() || !self::tablesReady($pdo)) {
+            return;
+        }
+        self::$manualWorkflowSchemaChecked = true;
+
+        try {
+            $colStmt = $pdo->prepare(
+                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                 LIMIT 1"
+            );
+            $getColType = static function (string $table, string $col) use ($colStmt): ?string {
+                $colStmt->execute([':t' => $table, ':c' => $col]);
+                $val = $colStmt->fetchColumn();
+                return $val === false ? null : (string)$val;
+            };
+
+            $caStatusType = $getColType('crm_coupon_assignments', 'status');
+            if (
+                $caStatusType !== null
+                && (
+                    stripos($caStatusType, "'Applied'") === false
+                    || stripos($caStatusType, "'Removed'") === false
+                    || stripos($caStatusType, "'Pending Enrolment'") === false
+                )
+            ) {
+                $pdo->exec(
+                    "ALTER TABLE `crm_coupon_assignments`
+                     MODIFY COLUMN `status` ENUM('Assigned','Viewed','Applied','Removed','Accepted','Pending Enrolment','Rejected','Redeemed','Expired','Revoked') NOT NULL DEFAULT 'Assigned'"
+                );
+            }
+
+            if ($getColType('crm_coupon_assignments', 'id') !== null) {
+                if ($getColType('crm_coupon_assignments', 'applied_at') === null) {
+                    $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `applied_at` DATETIME NULL AFTER `viewed_at`");
+                }
+                if ($getColType('crm_coupon_assignments', 'removed_at') === null) {
+                    $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `removed_at` DATETIME NULL AFTER `applied_at`");
+                }
+                if ($getColType('crm_coupon_assignments', 'pending_enrolment_at') === null) {
+                    $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`");
+                }
+                if ($getColType('crm_coupon_assignments', 'accepted_final_fee') === null) {
+                    $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `accepted_final_fee` TINYINT(1) NOT NULL DEFAULT 0 AFTER `fee_adjustment_applied`");
+                }
+            }
+
+            if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+                $ciStatusType = $getColType('crm_coupon_invitations', 'status');
+                if (
+                    $ciStatusType !== null
+                    && (
+                        stripos($ciStatusType, "'Removed'") === false
+                        || stripos($ciStatusType, "'Pending Enrolment'") === false
+                    )
+                ) {
+                    $pdo->exec(
+                        "ALTER TABLE `crm_coupon_invitations`
+                         MODIFY COLUMN `status` ENUM('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Removed','Accepted','Pending Enrolment','Rejected','Reserved','Redeemed','Expired','Revoked') NOT NULL DEFAULT 'Link Generated'"
+                    );
+                }
+
+                if ($getColType('crm_coupon_invitations', 'id') !== null) {
+                    if ($getColType('crm_coupon_invitations', 'discount_applied') === null) {
+                        $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `discount_applied` TINYINT(1) NOT NULL DEFAULT 0 AFTER `final_payable_snapshot`");
+                    }
+                    if ($getColType('crm_coupon_invitations', 'removed_at') === null) {
+                        $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `removed_at` DATETIME NULL AFTER `applied_at`");
+                    }
+                    if ($getColType('crm_coupon_invitations', 'pending_enrolment_at') === null) {
+                        $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`");
+                    }
+                    if ($getColType('crm_coupon_invitations', 'application_submitted_at') === null) {
+                        $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `application_submitted_at` DATETIME NULL AFTER `pending_enrolment_at`");
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            Response::log('COUPON_SCHEMA_GUARD_WARN: ' . $e->getMessage());
+        }
     }
 
     public static function normalizeCode(string $raw): string
@@ -437,37 +528,69 @@ final class CouponHelper
         // Check active pending assignments & un-expired invitations against usage limit
         if ($usageLimit !== null && $usageLimit > 0) {
             $excludeEnrolId = isset($context['enrolment_id']) ? (int)$context['enrolment_id'] : 0;
+            $excludeAssignmentId = isset($context['exclude_assignment_id']) ? (int)$context['exclude_assignment_id'] : 0;
+            $excludeInvId = isset($context['exclude_invitation_id']) ? (int)$context['exclude_invitation_id'] : 0;
+            $excludeEnqId = isset($context['enquiry_id']) ? (int)$context['enquiry_id'] : 0;
+            $stuNormMob = Validator::normalizeIndianMobile((string)($context['mobile_number'] ?? ''));
+
             $pendStmt = $pdo->prepare(
-                "SELECT COUNT(*) FROM crm_coupon_assignments
+                "SELECT id, enrolment_id, enquiry_id
+                 FROM crm_coupon_assignments
                  WHERE coupon_id = :cid
-                   AND enrolment_id <> :enid
                    AND status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment')"
             );
-            $pendStmt->execute([':cid' => (int)$coupon['id'], ':enid' => $excludeEnrolId]);
-            $activePendingCount = (int)$pendStmt->fetchColumn();
+            $pendStmt->execute([':cid' => (int)$coupon['id']]);
+            $activePendingCount = 0;
+            foreach ($pendStmt->fetchAll() as $pRow) {
+                $pAid = (int)($pRow['id'] ?? 0);
+                $pEnrolId = (int)($pRow['enrolment_id'] ?? 0);
+                $pEnqId = !empty($pRow['enquiry_id']) ? (int)$pRow['enquiry_id'] : 0;
+                if ($excludeAssignmentId > 0 && $pAid === $excludeAssignmentId) {
+                    continue;
+                }
+                if ($excludeEnrolId > 0 && $pEnrolId === $excludeEnrolId) {
+                    continue;
+                }
+                if ($excludeEnrolId === 0 && $excludeEnqId > 0 && $pEnqId === $excludeEnqId) {
+                    continue;
+                }
+                $activePendingCount++;
+            }
 
             $activeInvCount = 0;
             if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
-                $excludeInvId = isset($context['exclude_invitation_id']) ? (int)$context['exclude_invitation_id'] : 0;
-                $excludeEnqId = isset($context['enquiry_id']) ? (int)$context['enquiry_id'] : 0;
                 $invStmt = $pdo->prepare(
-                    "SELECT COUNT(*) FROM crm_coupon_invitations
+                    "SELECT id, enquiry_id, enrolment_id, assignment_id, mobile_number
+                     FROM crm_coupon_invitations
                      WHERE coupon_id = :cid
-                       AND id <> :ex_inv
-                       AND (:ex_enq1 = 0 OR enquiry_id IS NULL OR enquiry_id <> :ex_enq2)
-                       AND (:ex_enr1 = 0 OR enrolment_id IS NULL OR enrolment_id <> :ex_enr2)
                        AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Pending Enrolment','Reserved')
                        AND expires_at >= NOW()"
                 );
-                $invStmt->execute([
-                    ':cid' => (int)$coupon['id'],
-                    ':ex_inv' => $excludeInvId,
-                    ':ex_enq1' => $excludeEnqId,
-                    ':ex_enq2' => $excludeEnqId,
-                    ':ex_enr1' => $excludeEnrolId,
-                    ':ex_enr2' => $excludeEnrolId,
-                ]);
-                $activeInvCount = (int)$invStmt->fetchColumn();
+                $invStmt->execute([':cid' => (int)$coupon['id']]);
+                foreach ($invStmt->fetchAll() as $invRow) {
+                    $iId = (int)($invRow['id'] ?? 0);
+                    $iEnqId = !empty($invRow['enquiry_id']) ? (int)$invRow['enquiry_id'] : 0;
+                    $iEnrolId = !empty($invRow['enrolment_id']) ? (int)$invRow['enrolment_id'] : 0;
+                    $iAssignId = !empty($invRow['assignment_id']) ? (int)$invRow['assignment_id'] : 0;
+                    $iMob = Validator::normalizeIndianMobile((string)($invRow['mobile_number'] ?? ''));
+
+                    if ($excludeInvId > 0 && $iId === $excludeInvId) {
+                        continue;
+                    }
+                    if ($excludeAssignmentId > 0 && $iAssignId > 0 && $iAssignId === $excludeAssignmentId) {
+                        continue;
+                    }
+                    if ($excludeEnrolId > 0 && $iEnrolId > 0 && $iEnrolId === $excludeEnrolId) {
+                        continue;
+                    }
+                    if ($excludeEnqId > 0 && $iEnqId > 0 && $iEnqId === $excludeEnqId) {
+                        continue;
+                    }
+                    if ($iEnrolId === 0 && $stuNormMob !== '' && $iMob !== '' && $iMob === $stuNormMob) {
+                        continue;
+                    }
+                    $activeInvCount++;
+                }
             }
 
             if (($usedCount + $activePendingCount + $activeInvCount) >= $usageLimit) {
@@ -588,7 +711,9 @@ final class CouponHelper
         if ($immediatelyApplied) {
             $status = 'Applied';
             $storedDiscount = min(max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount)), $potentialRounded);
-            $originalTotalFee = FeeHelper::roundMoney($grossFee + $taxAmount);
+            $originalTotalFee = isset($feeBreakdown['original_total_fee']) && is_numeric($feeBreakdown['original_total_fee'])
+                ? max(0.0, FeeHelper::roundMoney((float)$feeBreakdown['original_total_fee']))
+                : max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount + $taxAmount));
             $storedFinalPayable = isset($feeBreakdown['final_payable']) && is_numeric($feeBreakdown['final_payable'])
                 ? max(0.0, FeeHelper::roundMoney((float)$feeBreakdown['final_payable']))
                 : max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount - $storedDiscount + $taxAmount));
@@ -597,8 +722,10 @@ final class CouponHelper
         } else {
             $status = 'Assigned';
             $storedDiscount = 0.00;
-            $originalTotalFee = $grossFee;
-            $storedFinalPayable = max(0.0, FeeHelper::roundMoney($originalTotalFee - $manualDiscount));
+            $originalTotalFee = isset($feeBreakdown['final_payable']) && is_numeric($feeBreakdown['final_payable'])
+                ? max(0.0, FeeHelper::roundMoney((float)$feeBreakdown['final_payable']))
+                : max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount + $taxAmount));
+            $storedFinalPayable = $originalTotalFee;
             $feeAdjustmentApplied = 0;
             $acceptedFinalFeeVal = 0;
         }
@@ -723,9 +850,8 @@ final class CouponHelper
     }
 
     /**
-     * Re-computes an enrolment's gross payable fee and existing manual (non-coupon) discount cleanly.
-     *
-     * @return array{student_fee_id:int, course_id:?int, course_fee:float, gross_fee:float, manual_discount:float, net_paid:float}
+     * Re-computes an enrolment's authoritative pre-coupon fee breakdown, existing manual
+     * (non-coupon) discount, tax, and paid balance cleanly.
      */
     public static function getEnrolmentFeeContextForCoupon(PDO $pdo, int $enrolmentId): array
     {
@@ -744,14 +870,13 @@ final class CouponHelper
         }
 
         if ($sf) {
-            $courseFee = (float)$sf['course_fee'];
-            $grossFee = FeeHelper::roundMoney(
-                (float)$sf['course_fee']
-                + (float)$sf['registration_fee']
-                + (float)$sf['admission_fee']
-                + (float)$sf['additional_charges']
-                + (float)$sf['tax_amount']
-            );
+            $courseFee = FeeHelper::roundMoney((float)$sf['course_fee']);
+            $registrationFee = FeeHelper::roundMoney((float)$sf['registration_fee']);
+            $admissionFee = FeeHelper::roundMoney((float)$sf['admission_fee']);
+            $additionalCharges = FeeHelper::roundMoney((float)$sf['additional_charges']);
+            $taxPercent = max(0.0, FeeHelper::roundMoney((float)($sf['tax_percent'] ?? 0.0)));
+            $subTotalGross = FeeHelper::roundMoney($courseFee + $registrationFee + $admissionFee + $additionalCharges);
+
             $manualDiscount = FeeHelper::roundMoney((float)$sf['discount_amount']);
             if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
                 $appliedCA = $pdo->prepare(
@@ -763,27 +888,63 @@ final class CouponHelper
                 $alreadyAppliedCouponDisc = FeeHelper::roundMoney((float)$appliedCA->fetchColumn());
                 $manualDiscount = max(0.0, FeeHelper::roundMoney($manualDiscount - $alreadyAppliedCouponDisc));
             }
+
+            $preCouponBreakdown = FeeHelper::computeBreakdown(
+                $courseFee,
+                $registrationFee,
+                $admissionFee,
+                $additionalCharges,
+                $manualDiscount,
+                $taxPercent
+            );
+            $originalTotalFee = (float)$preCouponBreakdown['final_payable'];
+            $discountBaseFee = max(0.0, FeeHelper::roundMoney($subTotalGross - $manualDiscount));
+            $grossWithPreTax = FeeHelper::roundMoney($subTotalGross + (float)$preCouponBreakdown['tax_amount']);
             $netPaid = max(0.0, FeeHelper::roundMoney((float)$sf['total_paid'] - (float)$sf['total_refunded']));
+
             return [
                 'enrolment' => $enrol,
                 'student_fee' => $sf,
                 'student_fee_id' => (int)$sf['id'],
                 'course_id' => !empty($enrol['course_id']) ? (int)$enrol['course_id'] : null,
                 'course_fee' => $courseFee,
-                'gross_fee' => $grossFee,
+                'registration_fee' => $registrationFee,
+                'admission_fee' => $admissionFee,
+                'additional_charges' => $additionalCharges,
+                'sub_total_gross' => $subTotalGross,
+                'tax_percent' => $taxPercent,
+                'tax_amount' => (float)$preCouponBreakdown['tax_amount'],
+                'discount_base_fee' => $discountBaseFee,
+                'original_total_fee' => $originalTotalFee,
+                'gross_fee' => $grossWithPreTax,
                 'manual_discount' => $manualDiscount,
                 'net_paid' => $netPaid,
             ];
         }
 
-        $courseFee = FeeHelper::roundMoney((float)$enrol['total_fee']);
-        $manualDiscount = max(0.0, FeeHelper::roundMoney((float)$enrol['discount_amount']));
+        $courseFee = FeeHelper::roundMoney((float)($enrol['total_fee'] ?? 0.0));
+        if ($courseFee <= 0 && !empty($enrol['course_id'])) {
+            $courseFee = self::resolveCourseGrossFee($pdo, (int)$enrol['course_id']);
+        }
+        $manualDiscount = max(0.0, FeeHelper::roundMoney((float)($enrol['discount_amount'] ?? 0.0)));
+        $preCouponBreakdown = FeeHelper::computeBreakdown($courseFee, 0.0, 0.0, 0.0, $manualDiscount, 0.0);
+        $originalTotalFee = (float)$preCouponBreakdown['final_payable'];
+        $discountBaseFee = max(0.0, FeeHelper::roundMoney($courseFee - $manualDiscount));
+
         return [
             'enrolment' => $enrol,
             'student_fee' => null,
             'student_fee_id' => 0,
             'course_id' => !empty($enrol['course_id']) ? (int)$enrol['course_id'] : null,
             'course_fee' => $courseFee,
+            'registration_fee' => 0.0,
+            'admission_fee' => 0.0,
+            'additional_charges' => 0.0,
+            'sub_total_gross' => $courseFee,
+            'tax_percent' => 0.0,
+            'tax_amount' => 0.0,
+            'discount_base_fee' => $discountBaseFee,
+            'original_total_fee' => $originalTotalFee,
             'gross_fee' => $courseFee,
             'manual_discount' => $manualDiscount,
             'net_paid' => 0.0,
@@ -843,17 +1004,20 @@ final class CouponHelper
 
         $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
         $enrol = $ctx['enrolment'];
-        $grossFee = (float)$ctx['gross_fee'];
+        $subTotalGross = (float)$ctx['sub_total_gross'];
+        $discountBaseFee = (float)$ctx['discount_base_fee'];
+        $originalTotalFee = (float)$ctx['original_total_fee'];
         $manualDiscount = (float)$ctx['manual_discount'];
         $netPaid = (float)$ctx['net_paid'];
 
         $val = self::validateCouponForEnrolment($pdo, $coupon, [
             'enrolment_id' => $enrolmentId,
+            'exclude_assignment_id' => (int)$assignment['id'],
             'enquiry_id' => !empty($enrol['enquiry_id']) ? (int)$enrol['enquiry_id'] : null,
             'course_id' => $ctx['course_id'],
             'mobile_number' => $enrol['mobile_number'] ?? '',
             'email' => $enrol['email'] ?? '',
-            'gross_fee' => max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount)),
+            'gross_fee' => $discountBaseFee,
             'manual_discount_amount' => $manualDiscount,
         ]);
         if (!$val['ok']) {
@@ -861,7 +1025,17 @@ final class CouponHelper
         }
 
         $discountAmount = FeeHelper::roundMoney((float)$val['discount_amount']);
-        $finalPayable = max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount - $discountAmount));
+        $totalDiscountAfterCoupon = min($subTotalGross, FeeHelper::roundMoney($manualDiscount + $discountAmount));
+        $afterBreakdown = FeeHelper::computeBreakdown(
+            (float)$ctx['course_fee'],
+            (float)$ctx['registration_fee'],
+            (float)$ctx['admission_fee'],
+            (float)$ctx['additional_charges'],
+            $totalDiscountAfterCoupon,
+            (float)$ctx['tax_percent']
+        );
+        $finalPayable = (float)$afterBreakdown['final_payable'];
+
         if ($netPaid > $finalPayable + 0.01) {
             throw new \RuntimeException(sprintf(
                 'Already verified net payment (₹%.2f) exceeds the discounted payable fee (₹%.2f).',
@@ -877,6 +1051,10 @@ final class CouponHelper
 
         $setParts = [
             "status = 'Applied'",
+            "coupon_name_snapshot = :cname",
+            "category_snapshot = :ccat",
+            "discount_type_snapshot = :dtype",
+            "discount_value_snapshot = :dval",
             "original_course_fee = :ocf",
             "original_total_fee = :otf",
             "discount_amount = :damt",
@@ -900,8 +1078,12 @@ final class CouponHelper
 
         $upd = $pdo->prepare("UPDATE crm_coupon_assignments SET " . implode(', ', $setParts) . " WHERE id = :id");
         $upd->execute([
+            ':cname' => (string)$coupon['coupon_name'],
+            ':ccat' => (string)$coupon['category'],
+            ':dtype' => (string)$coupon['discount_type'],
+            ':dval' => FeeHelper::roundMoney((float)$coupon['discount_value']),
             ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
-            ':otf' => $grossFee,
+            ':otf' => $originalTotalFee,
             ':damt' => $discountAmount,
             ':fp' => $finalPayable,
             ':ip' => $ip ? substr($ip, 0, 45) : Security::clientIp(),
@@ -932,7 +1114,10 @@ final class CouponHelper
             'assignment_id' => (int)$assignment['id'],
             'coupon_code' => (string)$coupon['coupon_code'],
             'coupon_name' => (string)$coupon['coupon_name'],
-            'original_fee' => $grossFee,
+            'category' => (string)$coupon['category'],
+            'discount_type' => (string)$coupon['discount_type'],
+            'discount_value' => FeeHelper::roundMoney((float)$coupon['discount_value']),
+            'original_fee' => $originalTotalFee,
             'discount_amount' => $discountAmount,
             'final_payable' => $finalPayable,
             'status' => 'Applied',
@@ -965,7 +1150,7 @@ final class CouponHelper
         }
 
         $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
-        $originalFee = max(0.0, FeeHelper::roundMoney((float)$ctx['gross_fee'] - (float)$ctx['manual_discount']));
+        $originalFee = (float)$ctx['original_total_fee'];
 
         $hasAppliedAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'applied_at');
         $hasRemovedAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'removed_at');
@@ -974,6 +1159,8 @@ final class CouponHelper
 
         $setParts = [
             "status = 'Removed'",
+            "original_course_fee = :ocf",
+            "original_total_fee = :otf",
             "discount_amount = 0.00",
             "final_payable_snapshot = :fp",
             "accepted_at = NULL",
@@ -995,6 +1182,8 @@ final class CouponHelper
 
         $pdo->prepare("UPDATE crm_coupon_assignments SET " . implode(', ', $setParts) . " WHERE id = :id")
             ->execute([
+                ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
+                ':otf' => $originalFee,
                 ':fp' => $originalFee,
                 ':ip' => $ip ? substr($ip, 0, 45) : Security::clientIp(),
                 ':ua' => $ua ? substr($ua, 0, 255) : substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
@@ -1006,8 +1195,9 @@ final class CouponHelper
             $hasInvRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
             $invParts = [
                 "status = 'Removed'",
+                "original_fee_snapshot = :ofp",
                 "discount_amount_snapshot = 0.00",
-                "final_payable_snapshot = original_fee_snapshot",
+                "final_payable_snapshot = :fp",
             ];
             if ($hasDiscApp) {
                 $invParts[] = "discount_applied = 0";
@@ -1019,7 +1209,11 @@ final class CouponHelper
                 "UPDATE crm_coupon_invitations
                  SET " . implode(', ', $invParts) . "
                  WHERE enrolment_id = :enid AND status IN ('Applied','Accepted','Pending Enrolment','Reserved')"
-            )->execute([':enid' => $enrolmentId]);
+            )->execute([
+                ':ofp' => $originalFee,
+                ':fp' => $originalFee,
+                ':enid' => $enrolmentId,
+            ]);
         }
 
         self::logAudit(
@@ -1383,9 +1577,8 @@ final class CouponHelper
                     // Create assignment row & apply fee adjustment from the applied/accepted invitation
                     $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
                     $invDiscountAmt = FeeHelper::roundMoney((float)($inv['discount_amount_snapshot'] ?? 0.0));
-                    $invGross = (float)$ctx['gross_fee'];
-                    $invManual = (float)$ctx['manual_discount'];
-                    $invFinalPay = max(0.0, FeeHelper::roundMoney($invGross - $invManual - $invDiscountAmt));
+                    $invOrigTotal = (float)$ctx['original_total_fee'];
+                    $invFinalPay = max(0.0, FeeHelper::roundMoney($invOrigTotal - $invDiscountAmt));
                     $insCA = $pdo->prepare(
                         "INSERT INTO crm_coupon_assignments (
                             coupon_id, enrolment_id, student_fee_id, enquiry_id,
@@ -1414,7 +1607,7 @@ final class CouponHelper
                         ':cname' => (string)$inv['coupon_name_snapshot'],
                         ':ccat' => (string)$inv['category_snapshot'],
                         ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
-                        ':otf' => $invGross,
+                        ':otf' => $invOrigTotal,
                         ':dtype' => (string)$inv['discount_type_snapshot'],
                         ':dval' => FeeHelper::roundMoney((float)$inv['discount_value_snapshot']),
                         ':damt' => $invDiscountAmt,
@@ -1732,24 +1925,63 @@ final class CouponHelper
         }
 
         $isApplied = in_array($status, ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
-        $origTotal = (float)$row['original_total_fee'];
-        if ($origTotal <= 0 && SchemaCompat::hasTable($pdo, 'crm_student_fees')) {
+        $origCourseFee = FeeHelper::roundMoney((float)$row['original_course_fee']);
+        $origTotal = FeeHelper::roundMoney((float)$row['original_total_fee']);
+        $appliedDiscount = $isApplied ? FeeHelper::roundMoney((float)$row['discount_amount']) : 0.0;
+        $finalPayable = $isApplied ? FeeHelper::roundMoney((float)$row['final_payable_snapshot']) : $origTotal;
+
+        // Reconcile unredeemed offer against live fee structure so fee changes or stale rows never show wrong totals
+        if (empty($row['fee_adjustment_applied']) && $status !== 'Redeemed') {
             try {
                 $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
-                $origTotal = max(0.0, FeeHelper::roundMoney((float)$ctx['gross_fee'] - (float)$ctx['manual_discount']));
+                $liveOrigTotal = (float)$ctx['original_total_fee'];
+                if ($liveOrigTotal > 0) {
+                    $origTotal = $liveOrigTotal;
+                    $origCourseFee = (float)$ctx['course_fee'];
+                }
+                if ($isApplied) {
+                    $couponRule = [
+                        'discount_type' => (string)$row['discount_type_snapshot'],
+                        'discount_value' => (float)$row['discount_value_snapshot'],
+                        'max_discount_amount' => null,
+                        'min_eligible_fee' => 0,
+                    ];
+                    $cStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :cid LIMIT 1");
+                    $cStmt->execute([':cid' => (int)$row['coupon_id']]);
+                    if ($cRow = $cStmt->fetch()) {
+                        $couponRule = $cRow;
+                    }
+                    $calc = self::calculateDiscountForFee($couponRule, (float)$ctx['discount_base_fee']);
+                    if (!empty($calc['ok'])) {
+                        $appliedDiscount = FeeHelper::roundMoney((float)$calc['discount_amount']);
+                        $totalDiscAfter = min(
+                            (float)$ctx['sub_total_gross'],
+                            FeeHelper::roundMoney((float)$ctx['manual_discount'] + $appliedDiscount)
+                        );
+                        $afterBd = FeeHelper::computeBreakdown(
+                            (float)$ctx['course_fee'],
+                            (float)$ctx['registration_fee'],
+                            (float)$ctx['admission_fee'],
+                            (float)$ctx['additional_charges'],
+                            $totalDiscAfter,
+                            (float)$ctx['tax_percent']
+                        );
+                        $finalPayable = (float)$afterBd['final_payable'];
+                    }
+                } else {
+                    $appliedDiscount = 0.0;
+                    $finalPayable = $origTotal;
+                }
             } catch (Throwable $ignored) {
             }
         }
-
-        $appliedDiscount = $isApplied ? (float)$row['discount_amount'] : 0.0;
-        $finalPayable = $isApplied ? (float)$row['final_payable_snapshot'] : $origTotal;
 
         return [
             'assignment_id' => (int)$row['id'],
             'coupon_code' => (string)$row['coupon_code_snapshot'],
             'coupon_name' => (string)$row['coupon_name_snapshot'],
             'category' => (string)$row['category_snapshot'],
-            'original_course_fee' => (float)$row['original_course_fee'],
+            'original_course_fee' => $origCourseFee,
             'original_total_fee' => $origTotal,
             'discount_type' => (string)$row['discount_type_snapshot'],
             'discount_value' => (float)$row['discount_value_snapshot'],
@@ -1773,6 +2005,268 @@ final class CouponHelper
             'can_remove' => in_array($status, ['Applied', 'Accepted', 'Pending Enrolment'], true) && empty($row['fee_adjustment_applied']) && !$isExpired,
             'can_confirm' => ($status === 'Applied') && !$isExpired,
             'can_respond' => in_array($status, ['Assigned', 'Viewed', 'Applied', 'Removed'], true) && !$isExpired,
+        ];
+    }
+
+    /**
+     * Authoritatively finalizes & snapshots the coupon state during Student Portal final submission.
+     * - Re-validates & recalculates Applied coupon discounts server-side inside the save transaction.
+     * - Marks applied coupons as 'Pending Enrolment' (or 'Accepted' if already confirmed in CRM) with accepted_final_fee = 1.
+     * - NEVER marks a coupon 'Redeemed' upon student form submission; redemption occurs strictly on CRM enrolment confirmation.
+     */
+    public static function finalizePortalSubmissionCouponInTx(
+        PDO $pdo,
+        int $enrolmentId,
+        array $tokenRow,
+        ?string $ip = null,
+        ?string $ua = null
+    ): ?array {
+        if (!self::tablesReady($pdo)) {
+            return null;
+        }
+
+        $aStmt = $pdo->prepare(
+            "SELECT * FROM crm_coupon_assignments
+             WHERE enrolment_id = :enid
+               AND status <> 'Revoked'
+             ORDER BY CASE WHEN status IN ('Redeemed','Accepted','Pending Enrolment','Applied','Viewed','Assigned','Removed') THEN 0 ELSE 1 END ASC, id DESC
+             LIMIT 1 FOR UPDATE"
+        );
+        $aStmt->execute([':enid' => $enrolmentId]);
+        $assignment = $aStmt->fetch();
+        if (!$assignment) {
+            return null;
+        }
+
+        $currStatus = (string)$assignment['status'];
+        if ($currStatus === 'Redeemed' || !empty($assignment['fee_adjustment_applied'])) {
+            return self::getStudentPortalOffer($pdo, $enrolmentId, false);
+        }
+
+        $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
+        $enrol = $ctx['enrolment'];
+        $originalTotalFee = (float)$ctx['original_total_fee'];
+        $safeIp = $ip ? substr($ip, 0, 45) : Security::clientIp();
+        $safeUa = $ua ? substr($ua, 0, 255) : substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+
+        $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'pending_enrolment_at');
+        $hasAccFinal = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
+
+        if (in_array($currStatus, ['Applied', 'Accepted', 'Pending Enrolment'], true)) {
+            $today = date('Y-m-d');
+            if (!empty($assignment['expires_at']) && (string)$assignment['expires_at'] < $today) {
+                $pdo->prepare("UPDATE crm_coupon_assignments SET status = 'Expired' WHERE id = :id")
+                    ->execute([':id' => (int)$assignment['id']]);
+                throw new \RuntimeException('Your applied coupon expired on ' . $assignment['expires_at'] . '. Please remove the coupon before submitting.');
+            }
+
+            $cStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1 FOR UPDATE");
+            $cStmt->execute([':id' => (int)$assignment['coupon_id']]);
+            $coupon = $cStmt->fetch();
+            if (!$coupon) {
+                throw new \RuntimeException('Applied coupon configuration was not found.');
+            }
+
+            $val = self::validateCouponForEnrolment($pdo, $coupon, [
+                'enrolment_id' => $enrolmentId,
+                'exclude_assignment_id' => (int)$assignment['id'],
+                'enquiry_id' => !empty($enrol['enquiry_id']) ? (int)$enrol['enquiry_id'] : null,
+                'course_id' => $ctx['course_id'],
+                'mobile_number' => $enrol['mobile_number'] ?? '',
+                'email' => $enrol['email'] ?? '',
+                'gross_fee' => (float)$ctx['discount_base_fee'],
+                'manual_discount_amount' => (float)$ctx['manual_discount'],
+            ]);
+            if (empty($val['ok'])) {
+                throw new \RuntimeException((string)($val['error'] ?? 'Applied coupon is no longer eligible for your enrolment.'));
+            }
+
+            $discountAmount = FeeHelper::roundMoney((float)$val['discount_amount']);
+            $totalDiscAfter = min(
+                (float)$ctx['sub_total_gross'],
+                FeeHelper::roundMoney((float)$ctx['manual_discount'] + $discountAmount)
+            );
+            $afterBd = FeeHelper::computeBreakdown(
+                (float)$ctx['course_fee'],
+                (float)$ctx['registration_fee'],
+                (float)$ctx['admission_fee'],
+                (float)$ctx['additional_charges'],
+                $totalDiscAfter,
+                (float)$ctx['tax_percent']
+            );
+            $finalPayable = (float)$afterBd['final_payable'];
+
+            if ((float)$ctx['net_paid'] > $finalPayable + 0.01) {
+                throw new \RuntimeException(sprintf(
+                    'Verified net payment (₹%.2f) exceeds the discounted payable fee (₹%.2f).',
+                    (float)$ctx['net_paid'],
+                    $finalPayable
+                ));
+            }
+
+            $isAlreadyConfirmedEnrol = in_array(
+                (string)($tokenRow['enrolment_status'] ?? $enrol['status'] ?? ''),
+                self::CONFIRMED_ENROLMENT_STATUSES,
+                true
+            );
+            $nextStatus = $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment';
+
+            $setParts = [
+                "status = :st",
+                "coupon_name_snapshot = :cname",
+                "category_snapshot = :ccat",
+                "discount_type_snapshot = :dtype",
+                "discount_value_snapshot = :dval",
+                "original_course_fee = :ocf",
+                "original_total_fee = :otf",
+                "discount_amount = :damt",
+                "final_payable_snapshot = :fp",
+                "accepted_at = COALESCE(accepted_at, NOW())",
+                "student_consent_ip = :ip",
+                "student_user_agent = :ua",
+            ];
+            if ($hasPendingAt) {
+                $setParts[] = "pending_enrolment_at = COALESCE(pending_enrolment_at, NOW())";
+            }
+            if ($hasAccFinal) {
+                $setParts[] = "accepted_final_fee = 1";
+            }
+
+            $pdo->prepare("UPDATE crm_coupon_assignments SET " . implode(', ', $setParts) . " WHERE id = :id")
+                ->execute([
+                    ':st' => $nextStatus,
+                    ':cname' => (string)$coupon['coupon_name'],
+                    ':ccat' => (string)$coupon['category'],
+                    ':dtype' => (string)$coupon['discount_type'],
+                    ':dval' => FeeHelper::roundMoney((float)$coupon['discount_value']),
+                    ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
+                    ':otf' => $originalTotalFee,
+                    ':damt' => $discountAmount,
+                    ':fp' => $finalPayable,
+                    ':ip' => $safeIp,
+                    ':ua' => $safeUa,
+                    ':id' => (int)$assignment['id'],
+                ]);
+
+            if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+                $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
+                $hasInvPending = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'pending_enrolment_at');
+                $hasInvSub = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'application_submitted_at');
+                $invCols = [
+                    "status = :ist",
+                    "original_fee_snapshot = :iof",
+                    "discount_amount_snapshot = :ida",
+                    "final_payable_snapshot = :ifp",
+                    "accepted_at = COALESCE(accepted_at, NOW())",
+                ];
+                if ($hasDiscApp) {
+                    $invCols[] = "discount_applied = 1";
+                }
+                if ($hasInvPending) {
+                    $invCols[] = "pending_enrolment_at = COALESCE(pending_enrolment_at, NOW())";
+                }
+                if ($hasInvSub) {
+                    $invCols[] = "application_submitted_at = COALESCE(application_submitted_at, NOW())";
+                }
+                $pdo->prepare(
+                    "UPDATE crm_coupon_invitations
+                     SET " . implode(', ', $invCols) . "
+                     WHERE (assignment_id = :aid OR (enrolment_id = :enid AND status IN ('Applied','Accepted','Pending Enrolment','Reserved')))
+                       AND status <> 'Redeemed'"
+                )->execute([
+                    ':ist' => $nextStatus,
+                    ':iof' => $originalTotalFee,
+                    ':ida' => $discountAmount,
+                    ':ifp' => $finalPayable,
+                    ':aid' => (int)$assignment['id'],
+                    ':enid' => $enrolmentId,
+                ]);
+            }
+
+            self::logAudit(
+                $pdo,
+                (int)$coupon['id'],
+                (int)$assignment['id'],
+                !empty($coupon['referral_profile_id']) ? (int)$coupon['referral_profile_id'] : null,
+                $enrolmentId,
+                'student',
+                null,
+                'portal_submitted_with_coupon',
+                sprintf(
+                    'Student submitted registration form with applied coupon %s (-₹%.2f, Final Payable ₹%.2f, Status: %s).',
+                    $coupon['coupon_code'],
+                    $discountAmount,
+                    $finalPayable,
+                    $nextStatus
+                ),
+                ['status' => $currStatus, 'discount_amount' => (float)$assignment['discount_amount']],
+                ['status' => $nextStatus, 'discount_amount' => $discountAmount, 'final_payable' => $finalPayable]
+            );
+        } else {
+            // Submitted without an applied coupon: ensure zero discount & authoritative original fee snapshot
+            $setParts = [
+                "original_course_fee = :ocf",
+                "original_total_fee = :otf",
+                "discount_amount = 0.00",
+                "final_payable_snapshot = :fp",
+                "student_consent_ip = :ip",
+                "student_user_agent = :ua",
+            ];
+            if ($hasAccFinal) {
+                $setParts[] = "accepted_final_fee = 0";
+            }
+            $pdo->prepare("UPDATE crm_coupon_assignments SET " . implode(', ', $setParts) . " WHERE id = :id")
+                ->execute([
+                    ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
+                    ':otf' => $originalTotalFee,
+                    ':fp' => $originalTotalFee,
+                    ':ip' => $safeIp,
+                    ':ua' => $safeUa,
+                    ':id' => (int)$assignment['id'],
+                ]);
+        }
+
+        return self::getStudentPortalOffer($pdo, $enrolmentId, false);
+    }
+
+    /**
+     * Returns strictly student-safe financial summary for Step 7 Review (never exposes internal
+     * CRM notes, payment ledgers, installment schedules, or admin IDs).
+     */
+    public static function getSafePortalFeeSummary(PDO $pdo, int $enrolmentId, ?array $assignedOffer = null): array
+    {
+        $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
+        $originalTotal = $assignedOffer ? (float)$assignedOffer['original_total_fee'] : (float)$ctx['original_total_fee'];
+        $couponApplied = $assignedOffer !== null && !empty($assignedOffer['coupon_applied']);
+        $couponDiscount = $couponApplied ? FeeHelper::roundMoney((float)$assignedOffer['discount_amount']) : 0.0;
+        $finalPayable = $assignedOffer ? (float)$assignedOffer['final_payable'] : $originalTotal;
+
+        $taxAmount = (float)$ctx['tax_amount'];
+        if ($couponApplied && $couponDiscount > 0) {
+            $afterBd = FeeHelper::computeBreakdown(
+                (float)$ctx['course_fee'],
+                (float)$ctx['registration_fee'],
+                (float)$ctx['admission_fee'],
+                (float)$ctx['additional_charges'],
+                min((float)$ctx['sub_total_gross'], FeeHelper::roundMoney((float)$ctx['manual_discount'] + $couponDiscount)),
+                (float)$ctx['tax_percent']
+            );
+            $taxAmount = (float)$afterBd['tax_amount'];
+            $finalPayable = (float)$afterBd['final_payable'];
+        }
+
+        return [
+            'course_fee' => (float)$ctx['course_fee'],
+            'registration_fee' => (float)$ctx['registration_fee'],
+            'admission_fee' => (float)$ctx['admission_fee'],
+            'additional_charges' => (float)$ctx['additional_charges'],
+            'sub_total_gross' => (float)$ctx['sub_total_gross'],
+            'manual_discount' => (float)$ctx['manual_discount'],
+            'tax_percent' => (float)$ctx['tax_percent'],
+            'tax_amount' => $taxAmount,
+            'original_total_fee' => $originalTotal,
+            'coupon_discount_amount' => $couponDiscount,
+            'final_payable' => $finalPayable,
         ];
     }
 

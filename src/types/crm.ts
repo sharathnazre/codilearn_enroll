@@ -996,6 +996,20 @@ export interface StudentPortalBundle {
   portal_config: StudentPortalConfig;
 }
 
+export interface StudentPortalFeeSummary {
+  course_fee: number;
+  registration_fee: number;
+  admission_fee: number;
+  additional_charges: number;
+  sub_total_gross: number;
+  manual_discount: number;
+  tax_percent: number;
+  tax_amount: number;
+  original_total_fee: number;
+  coupon_discount_amount: number;
+  final_payable: number;
+}
+
 export interface StudentPortalPublicSession {
   valid: boolean;
   reason: 'ok' | 'disabled' | 'not_found' | 'revoked' | 'expired' | 'unavailable';
@@ -1026,6 +1040,7 @@ export interface StudentPortalPublicSession {
     is_correction_mode: boolean;
   };
   assigned_offer?: StudentPortalOffer | null;
+  fee_summary?: StudentPortalFeeSummary;
   data?: {
     personal: StudentPersonalDetails;
     education: StudentEducationRecord[];
