@@ -13,7 +13,10 @@ Security::requireMethod('POST');
 Security::verifyCsrfToken();
 
 $pdo = crm_db();
-$user = Auth::requireAuth($pdo);
+$user = Auth::requireAnyPermission($pdo, ['tasks.manage', 'calendar.manage']);
+if (Auth::isReadOnlyRole($user)) {
+    Response::error('Read-only accounts cannot modify tasks.', 403);
+}
 SchemaCompat::requireTable($pdo, 'crm_tasks', 'Tasks & Reminders');
 
 $canViewAll = ($user['role_slug'] === 'super_admin') || in_array('enquiries.view', $user['permissions'], true);

@@ -740,7 +740,9 @@ export const CouponApplicationFlow: React.FC<CouponApplicationFlowProps> = ({ to
                               })}`
                           : '₹0.00'}
                       </div>
-                      {!offerPreview && <div className="text-[11px] text-slate-500 mt-0.5">No coupon applied</div>}
+                      <div className={`text-[11px] mt-0.5 ${offerPreview ? 'font-medium text-emerald-700' : 'text-slate-500'}`}>
+                        Status: {offerPreview ? 'Coupon applied successfully' : hasAssignedCoupon ? 'No coupon applied yet' : 'Standard course fee'}
+                      </div>
                     </div>
                     <div className="rounded-xl border border-slate-300 bg-slate-50 p-3.5">
                       <div className="text-slate-500 font-semibold uppercase tracking-wider text-[11px]">Final Payable Fee</div>

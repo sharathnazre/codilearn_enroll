@@ -223,19 +223,32 @@ export interface CommunicationLog {
 export interface CalendarEvent {
   uid: string;
   source_type: 'followup' | 'meeting' | 'task';
+  kind?: 'followup' | 'meeting' | 'task' | 'reminder';
   source_id: number;
+  record_id?: number;
   enquiry_id?: number | null;
   enquiry_code?: string | null;
   title: string;
+  followup_type?: string | null;
+  task_type?: 'Task' | 'Reminder' | string | null;
   learner_name?: string | null;
   learner_phone?: string | null;
+  learner_email?: string | null;
+  course_name?: string | null;
+  lead_stage?: string | null;
   counsellor_id?: number | null;
   counsellor_name?: string | null;
   date: string;
   time: string;
+  end_time?: string;
+  is_all_day?: boolean;
   duration_minutes: number;
   status: string;
+  display_status?: string;
+  is_overdue?: boolean;
+  is_confirmed?: boolean;
   priority?: string;
+  outcome?: string | null;
   meet_url?: string | null;
   notes?: string | null;
 }

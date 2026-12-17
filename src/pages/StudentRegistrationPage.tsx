@@ -466,6 +466,17 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
       if (res.data?.draft_saved_at) {
         setDraftSavedLabel(formatDateTime(res.data.draft_saved_at));
       }
+      if (action === 'submit' && (res.data?.assigned_offer || res.data?.fee_summary)) {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                assigned_offer: res.data?.assigned_offer ?? prev.assigned_offer,
+                fee_summary: res.data?.fee_summary ?? prev.fee_summary,
+              }
+            : prev
+        );
+      }
       toast(
         'success',
         action === 'submit' ? 'Information Submitted' : 'Draft Saved',
@@ -630,7 +641,13 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
         action: 'apply',
         coupon_code: code,
       });
-      const updatedOffer = res.data?.assigned_offer ?? session.assigned_offer;
+      const updatedOffer = res.data?.assigned_offer ?? null;
+      if (!updatedOffer || !updatedOffer.coupon_applied) {
+        const errMsg = 'Coupon discount could not be confirmed by the server. Please retry.';
+        setPortalCouponError(errMsg);
+        toast('error', 'Coupon Not Applied', errMsg);
+        return;
+      }
       setSession((prev) =>
         prev
           ? {
@@ -640,7 +657,8 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
             }
           : prev
       );
-      const finalAmt = Number(updatedOffer?.final_payable ?? updatedOffer?.original_total_fee ?? 0);
+      setPortalCouponCode(updatedOffer.coupon_code || code);
+      const finalAmt = Number(updatedOffer.final_payable ?? updatedOffer.original_total_fee ?? 0);
       const msg =
         res.message ||
         `Coupon successfully applied. Your final payable amount is ₹${finalAmt.toLocaleString('en-IN', {
@@ -751,7 +769,12 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     session?.assigned_offer?.original_total_fee ?? session?.fee_summary?.original_total_fee ?? 0
   );
   const activeOffer = session?.assigned_offer;
-  const isOfferApplied = Boolean(activeOffer?.coupon_applied);
+  const isOfferApplied = Boolean(
+    activeOffer?.coupon_applied ||
+      (activeOffer &&
+        ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'].includes(activeOffer.status) &&
+        Number(activeOffer.discount_amount || 0) > 0)
+  );
   const activeDiscountAmount = isOfferApplied ? Number(activeOffer?.discount_amount || 0) : 0;
   const activeFinalPayable = isOfferApplied
     ? Number(activeOffer?.final_payable ?? session?.fee_summary?.final_payable ?? activeOriginalFee)
@@ -767,9 +790,15 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
     const regFee = Number(fs?.registration_fee || 0);
     const admFee = Number(fs?.admission_fee || 0);
     const addCharges = Number(fs?.additional_charges || 0);
-    const taxAmt = Number(fs?.tax_amount || 0);
     const taxPct = Number(fs?.tax_percent || 0);
     const manualDisc = Number(fs?.manual_discount || 0);
+    const subTotalGross = Number(
+      fs?.sub_total_gross ?? courseFeeVal + regFee + admFee + addCharges
+    );
+    const preCouponTaxAmt =
+      taxPct > 0
+        ? Math.round(Math.max(0, subTotalGross - manualDisc) * (taxPct / 100) * 100) / 100
+        : Number(fs?.tax_amount || 0);
 
     return (
       <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
@@ -809,10 +838,10 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
               <dd className="font-mono-tabular font-medium text-emerald-700">-{formatInr(manualDisc)}</dd>
             </div>
           )}
-          {taxAmt > 0 && (
+          {preCouponTaxAmt > 0 && (
             <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
               <dt className="text-slate-500">Tax {taxPct > 0 ? `(${formatPctLabel(taxPct)})` : ''}</dt>
-              <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(taxAmt)}</dd>
+              <dd className="font-mono-tabular font-medium text-slate-900">{formatInr(preCouponTaxAmt)}</dd>
             </div>
           )}
           <div className="flex justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
@@ -993,6 +1022,17 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
   // Section 3 (Step 7): Updated Financial Summary
   const renderUpdatedFinancialSummary = () => {
     if (activeOriginalFee <= 0 && !activeOffer) return null;
+    const taxPct = Number(session?.fee_summary?.tax_percent || 0);
+    const updatedTaxAmt = Number(session?.fee_summary?.tax_amount || 0);
+    const statusText = isOfferApplied
+      ? activeOffer?.status === 'Redeemed'
+        ? 'Redeemed on confirmed enrolment'
+        : activeOffer?.status === 'Pending Enrolment'
+        ? 'Pending enrolment confirmation'
+        : 'Coupon applied successfully'
+      : activeOffer
+      ? 'No coupon applied yet'
+      : 'Standard course fee';
 
     return (
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -1031,11 +1071,9 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
                 activeDiscountAmount
               )}
             </div>
-            {!isOfferApplied && (
-              <div className="mt-0.5 text-[11px] text-slate-500">
-                {activeOffer ? 'No coupon applied yet' : 'Standard course fee'}
-              </div>
-            )}
+            <div className={`mt-0.5 text-[11px] ${isOfferApplied ? 'font-medium text-emerald-700' : 'text-slate-500'}`}>
+              Status: {statusText}
+            </div>
           </div>
 
           <div className="rounded-lg border border-slate-300 bg-white p-3">
@@ -1045,6 +1083,11 @@ export const StudentRegistrationPage: React.FC<StudentRegistrationPageProps> = (
             <div className="mt-1 font-mono-tabular text-base font-bold text-slate-900">
               {formatInr(activeFinalPayable)}
             </div>
+            {isOfferApplied && taxPct > 0 && (
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                Includes {formatPctLabel(taxPct)} tax ({formatInr(updatedTaxAmt)}) after discount
+              </div>
+            )}
           </div>
         </div>
 

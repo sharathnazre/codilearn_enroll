@@ -72,12 +72,91 @@ final class CouponHelper
     public const CONFIRMED_ENROLMENT_STATUSES = ['Enrolled', 'Active', 'Completed'];
 
     private static bool $manualWorkflowSchemaChecked = false;
+    private static array $columnTypeCache = [];
 
     public static function tablesReady(PDO $pdo): bool
     {
         return SchemaCompat::hasTable($pdo, 'crm_coupons')
             && SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')
             && SchemaCompat::hasTable($pdo, 'crm_referral_profiles');
+    }
+
+    private static function fetchColumnType(PDO $pdo, string $table, string $column, bool $fresh = false): ?string
+    {
+        $cacheKey = $table . '.' . $column;
+        if (!$fresh && array_key_exists($cacheKey, self::$columnTypeCache)) {
+            return self::$columnTypeCache[$cacheKey];
+        }
+        try {
+            $colStmt = $pdo->prepare(
+                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                 LIMIT 1"
+            );
+            $colStmt->execute([':t' => $table, ':c' => $column]);
+            $val = $colStmt->fetchColumn();
+            $res = $val === false ? null : (string)$val;
+            self::$columnTypeCache[$cacheKey] = $res;
+            return $res;
+        } catch (Throwable $e) {
+            Response::log('COUPON_COL_INSPECT_WARN: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    public static function hasColumnEnumValue(PDO $pdo, string $table, string $column, string $value): bool
+    {
+        $colType = self::fetchColumnType($pdo, $table, $column);
+        if ($colType === null || $colType === '') {
+            return false;
+        }
+        if (stripos($colType, 'varchar') !== false || stripos($colType, 'text') !== false) {
+            return true;
+        }
+        return stripos($colType, "'" . $value . "'") !== false;
+    }
+
+    public static function resolveSafeAssignmentStatus(PDO $pdo, string $desiredStatus): string
+    {
+        if (self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', $desiredStatus)) {
+            return $desiredStatus;
+        }
+        if (in_array($desiredStatus, ['Applied', 'Pending Enrolment'], true)) {
+            return self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Accepted') ? 'Accepted' : 'Assigned';
+        }
+        if ($desiredStatus === 'Removed') {
+            return self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Viewed') ? 'Viewed' : 'Assigned';
+        }
+        return 'Assigned';
+    }
+
+    public static function resolveSafeInvitationStatus(PDO $pdo, string $desiredStatus): string
+    {
+        if (self::hasColumnEnumValue($pdo, 'crm_coupon_invitations', 'status', $desiredStatus)) {
+            return $desiredStatus;
+        }
+        if ($desiredStatus === 'Pending Enrolment') {
+            if (self::hasColumnEnumValue($pdo, 'crm_coupon_invitations', 'status', 'Reserved')) {
+                return 'Reserved';
+            }
+            if (self::hasColumnEnumValue($pdo, 'crm_coupon_invitations', 'status', 'Accepted')) {
+                return 'Accepted';
+            }
+        }
+        if ($desiredStatus === 'Applied') {
+            if (self::hasColumnEnumValue($pdo, 'crm_coupon_invitations', 'status', 'Accepted')) {
+                return 'Accepted';
+            }
+        }
+        if ($desiredStatus === 'Removed') {
+            if (self::hasColumnEnumValue($pdo, 'crm_coupon_invitations', 'status', 'Pending Application')) {
+                return 'Pending Application';
+            }
+            if (self::hasColumnEnumValue($pdo, 'crm_coupon_invitations', 'status', 'Viewed')) {
+                return 'Viewed';
+            }
+        }
+        return 'Link Generated';
     }
 
     /**
@@ -90,21 +169,11 @@ final class CouponHelper
         if (self::$manualWorkflowSchemaChecked || $pdo->inTransaction() || !self::tablesReady($pdo)) {
             return;
         }
-        self::$manualWorkflowSchemaChecked = true;
 
         try {
-            $colStmt = $pdo->prepare(
-                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
-                 LIMIT 1"
-            );
-            $getColType = static function (string $table, string $col) use ($colStmt): ?string {
-                $colStmt->execute([':t' => $table, ':c' => $col]);
-                $val = $colStmt->fetchColumn();
-                return $val === false ? null : (string)$val;
-            };
+            self::$columnTypeCache = [];
 
-            $caStatusType = $getColType('crm_coupon_assignments', 'status');
+            $caStatusType = self::fetchColumnType($pdo, 'crm_coupon_assignments', 'status', true);
             if (
                 $caStatusType !== null
                 && (
@@ -117,52 +186,103 @@ final class CouponHelper
                     "ALTER TABLE `crm_coupon_assignments`
                      MODIFY COLUMN `status` ENUM('Assigned','Viewed','Applied','Removed','Accepted','Pending Enrolment','Rejected','Redeemed','Expired','Revoked') NOT NULL DEFAULT 'Assigned'"
                 );
+                self::fetchColumnType($pdo, 'crm_coupon_assignments', 'status', true);
             }
 
-            if ($getColType('crm_coupon_assignments', 'id') !== null) {
-                if ($getColType('crm_coupon_assignments', 'applied_at') === null) {
+            if (self::fetchColumnType($pdo, 'crm_coupon_assignments', 'id', true) !== null) {
+                if (self::fetchColumnType($pdo, 'crm_coupon_assignments', 'applied_at', true) === null) {
                     $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `applied_at` DATETIME NULL AFTER `viewed_at`");
                 }
-                if ($getColType('crm_coupon_assignments', 'removed_at') === null) {
+                if (self::fetchColumnType($pdo, 'crm_coupon_assignments', 'removed_at', true) === null) {
                     $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `removed_at` DATETIME NULL AFTER `applied_at`");
                 }
-                if ($getColType('crm_coupon_assignments', 'pending_enrolment_at') === null) {
+                if (self::fetchColumnType($pdo, 'crm_coupon_assignments', 'pending_enrolment_at', true) === null) {
                     $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`");
                 }
-                if ($getColType('crm_coupon_assignments', 'accepted_final_fee') === null) {
+                if (self::fetchColumnType($pdo, 'crm_coupon_assignments', 'accepted_final_fee', true) === null) {
                     $pdo->exec("ALTER TABLE `crm_coupon_assignments` ADD COLUMN `accepted_final_fee` TINYINT(1) NOT NULL DEFAULT 0 AFTER `fee_adjustment_applied`");
                 }
             }
 
+            // Repair any rows previously truncated to '' when MariaDB ran without Step 14 ENUM options
+            $safeApplied = self::resolveSafeAssignmentStatus($pdo, 'Applied');
+            $safePending = self::resolveSafeAssignmentStatus($pdo, 'Pending Enrolment');
+            $safeRemoved = self::resolveSafeAssignmentStatus($pdo, 'Removed');
+            $hasAppliedAt = self::fetchColumnType($pdo, 'crm_coupon_assignments', 'applied_at', true) !== null;
+            $hasPendingAt = self::fetchColumnType($pdo, 'crm_coupon_assignments', 'pending_enrolment_at', true) !== null;
+            $hasRemovedAt = self::fetchColumnType($pdo, 'crm_coupon_assignments', 'removed_at', true) !== null;
+
+            $repairEmptySql = "UPDATE crm_coupon_assignments
+                 SET status = CASE
+                    WHEN redeemed_at IS NOT NULL THEN 'Redeemed'
+                    " . ($hasPendingAt ? "WHEN pending_enrolment_at IS NOT NULL THEN " . $pdo->quote($safePending) . "\n" : "") . "
+                    WHEN accepted_at IS NOT NULL THEN 'Accepted'
+                    " . ($hasAppliedAt ? "WHEN applied_at IS NOT NULL OR discount_amount > 0 THEN " . $pdo->quote($safeApplied) . "\n" : "WHEN discount_amount > 0 THEN " . $pdo->quote($safeApplied) . "\n") . "
+                    " . ($hasRemovedAt ? "WHEN removed_at IS NOT NULL THEN " . $pdo->quote($safeRemoved) . "\n" : "") . "
+                    WHEN viewed_at IS NOT NULL THEN 'Viewed'
+                    ELSE 'Assigned'
+                 END
+                 WHERE status = '' OR status IS NULL";
+            $pdo->exec($repairEmptySql);
+
             if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
-                $ciStatusType = $getColType('crm_coupon_invitations', 'status');
+                $ciStatusType = self::fetchColumnType($pdo, 'crm_coupon_invitations', 'status', true);
                 if (
                     $ciStatusType !== null
                     && (
                         stripos($ciStatusType, "'Removed'") === false
                         || stripos($ciStatusType, "'Pending Enrolment'") === false
+                        || stripos($ciStatusType, "'Applied'") === false
                     )
                 ) {
                     $pdo->exec(
                         "ALTER TABLE `crm_coupon_invitations`
                          MODIFY COLUMN `status` ENUM('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Removed','Accepted','Pending Enrolment','Rejected','Reserved','Redeemed','Expired','Revoked') NOT NULL DEFAULT 'Link Generated'"
                     );
+                    self::fetchColumnType($pdo, 'crm_coupon_invitations', 'status', true);
                 }
 
-                if ($getColType('crm_coupon_invitations', 'id') !== null) {
-                    if ($getColType('crm_coupon_invitations', 'discount_applied') === null) {
+                if (self::fetchColumnType($pdo, 'crm_coupon_invitations', 'id', true) !== null) {
+                    if (self::fetchColumnType($pdo, 'crm_coupon_invitations', 'discount_applied', true) === null) {
                         $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `discount_applied` TINYINT(1) NOT NULL DEFAULT 0 AFTER `final_payable_snapshot`");
                     }
-                    if ($getColType('crm_coupon_invitations', 'removed_at') === null) {
+                    if (self::fetchColumnType($pdo, 'crm_coupon_invitations', 'removed_at', true) === null) {
                         $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `removed_at` DATETIME NULL AFTER `applied_at`");
                     }
-                    if ($getColType('crm_coupon_invitations', 'pending_enrolment_at') === null) {
+                    if (self::fetchColumnType($pdo, 'crm_coupon_invitations', 'pending_enrolment_at', true) === null) {
                         $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `pending_enrolment_at` DATETIME NULL AFTER `accepted_at`");
                     }
-                    if ($getColType('crm_coupon_invitations', 'application_submitted_at') === null) {
+                    if (self::fetchColumnType($pdo, 'crm_coupon_invitations', 'application_submitted_at', true) === null) {
                         $pdo->exec("ALTER TABLE `crm_coupon_invitations` ADD COLUMN `application_submitted_at` DATETIME NULL AFTER `pending_enrolment_at`");
                     }
                 }
+
+                $safeInvApplied = self::resolveSafeInvitationStatus($pdo, 'Applied');
+                $safeInvPending = self::resolveSafeInvitationStatus($pdo, 'Pending Enrolment');
+                $safeInvRemoved = self::resolveSafeInvitationStatus($pdo, 'Removed');
+                $hasInvPendingAt = self::fetchColumnType($pdo, 'crm_coupon_invitations', 'pending_enrolment_at', true) !== null;
+                $hasInvRemovedAt = self::fetchColumnType($pdo, 'crm_coupon_invitations', 'removed_at', true) !== null;
+
+                $repairInvSql = "UPDATE crm_coupon_invitations
+                     SET status = CASE
+                        WHEN redeemed_at IS NOT NULL THEN 'Redeemed'
+                        " . ($hasInvPendingAt ? "WHEN pending_enrolment_at IS NOT NULL THEN " . $pdo->quote($safeInvPending) . "\n" : "") . "
+                        WHEN accepted_at IS NOT NULL THEN 'Accepted'
+                        WHEN applied_at IS NOT NULL OR discount_amount_snapshot > 0 THEN " . $pdo->quote($safeInvApplied) . "
+                        " . ($hasInvRemovedAt ? "WHEN removed_at IS NOT NULL THEN " . $pdo->quote($safeInvRemoved) . "\n" : "") . "
+                        WHEN viewed_at IS NOT NULL THEN 'Viewed'
+                        ELSE 'Link Generated'
+                     END
+                     WHERE status = '' OR status IS NULL";
+                $pdo->exec($repairInvSql);
+            }
+
+            if (
+                self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Applied')
+                && self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Removed')
+                && self::hasColumnEnumValue($pdo, 'crm_coupon_assignments', 'status', 'Pending Enrolment')
+            ) {
+                self::$manualWorkflowSchemaChecked = true;
             }
         } catch (Throwable $e) {
             Response::log('COUPON_SCHEMA_GUARD_WARN: ' . $e->getMessage());
@@ -310,10 +430,25 @@ final class CouponHelper
         return $vis . '***@' . $domain;
     }
 
-    public static function resolveCourseGrossFee(PDO $pdo, ?int $courseId): float
+    /**
+     * Resolves authoritative fee breakdown for a course (before discounts).
+     *
+     * @return array{course_fee:float, registration_fee:float, admission_fee:float, additional_charges:float, sub_total_gross:float, tax_percent:float, tax_amount:float, gross_fee:float}
+     */
+    public static function resolveCourseFeeBreakdown(PDO $pdo, ?int $courseId): array
     {
+        $zero = [
+            'course_fee' => 0.0,
+            'registration_fee' => 0.0,
+            'admission_fee' => 0.0,
+            'additional_charges' => 0.0,
+            'sub_total_gross' => 0.0,
+            'tax_percent' => 0.0,
+            'tax_amount' => 0.0,
+            'gross_fee' => 0.0,
+        ];
         if ($courseId === null || $courseId <= 0) {
-            return 0.0;
+            return $zero;
         }
         if (SchemaCompat::hasTable($pdo, 'crm_fee_structures')) {
             $baseCol = SchemaCompat::hasColumn($pdo, 'crm_fee_structures', 'standard_fee')
@@ -327,13 +462,24 @@ final class CouponHelper
             );
             $fsStmt->execute([':cid' => $courseId]);
             if ($fs = $fsStmt->fetch()) {
-                $subTotal = (float)$fs['base_fee']
-                    + (float)$fs['registration_fee']
-                    + (float)$fs['admission_fee']
-                    + (float)$fs['additional_charges'];
-                $taxPct = max(0.0, (float)($fs['tax_percent'] ?? 0.0));
-                $taxAmt = FeeHelper::roundMoney(($subTotal * $taxPct) / 100.0);
-                return FeeHelper::roundMoney($subTotal + $taxAmt);
+                $bd = FeeHelper::computeBreakdown(
+                    (float)$fs['base_fee'],
+                    (float)$fs['registration_fee'],
+                    (float)$fs['admission_fee'],
+                    (float)$fs['additional_charges'],
+                    0.0,
+                    max(0.0, (float)($fs['tax_percent'] ?? 0.0))
+                );
+                return [
+                    'course_fee' => (float)$bd['course_fee'],
+                    'registration_fee' => (float)$bd['registration_fee'],
+                    'admission_fee' => (float)$bd['admission_fee'],
+                    'additional_charges' => (float)$bd['additional_charges'],
+                    'sub_total_gross' => (float)$bd['gross_fee'],
+                    'tax_percent' => (float)$bd['tax_percent'],
+                    'tax_amount' => (float)$bd['tax_amount'],
+                    'gross_fee' => (float)$bd['final_payable'],
+                ];
             }
         }
         if (SchemaCompat::hasTable($pdo, 'crm_courses')) {
@@ -341,10 +487,26 @@ final class CouponHelper
             $cStmt->execute([':cid' => $courseId]);
             $fee = $cStmt->fetchColumn();
             if ($fee !== false && is_numeric($fee)) {
-                return FeeHelper::roundMoney((float)$fee);
+                $amt = FeeHelper::roundMoney((float)$fee);
+                return [
+                    'course_fee' => $amt,
+                    'registration_fee' => 0.0,
+                    'admission_fee' => 0.0,
+                    'additional_charges' => 0.0,
+                    'sub_total_gross' => $amt,
+                    'tax_percent' => 0.0,
+                    'tax_amount' => 0.0,
+                    'gross_fee' => $amt,
+                ];
             }
         }
-        return 0.0;
+        return $zero;
+    }
+
+    public static function resolveCourseGrossFee(PDO $pdo, ?int $courseId): float
+    {
+        $bd = self::resolveCourseFeeBreakdown($pdo, $courseId);
+        return (float)$bd['gross_fee'];
     }
 
     public static function logAudit(
@@ -709,7 +871,7 @@ final class CouponHelper
         $potentialRounded = max(0.0, FeeHelper::roundMoney($potentialDiscountAmount));
 
         if ($immediatelyApplied) {
-            $status = 'Applied';
+            $status = self::resolveSafeAssignmentStatus($pdo, 'Applied');
             $storedDiscount = min(max(0.0, FeeHelper::roundMoney($grossFee - $manualDiscount)), $potentialRounded);
             $originalTotalFee = isset($feeBreakdown['original_total_fee']) && is_numeric($feeBreakdown['original_total_fee'])
                 ? max(0.0, FeeHelper::roundMoney((float)$feeBreakdown['original_total_fee']))
@@ -952,6 +1114,251 @@ final class CouponHelper
     }
 
     /**
+     * Bridges an active enquiry/enrolment coupon invitation (crm_coupon_invitations) into
+     * crm_coupon_assignments when no corresponding assignment row exists yet.
+     * Preserves unapplied status ('Assigned' with discount_amount = 0) so manual coupon entry
+     * is always required unless the applicant already applied the invitation link.
+     */
+    public static function syncLinkedInvitationToAssignmentInTx(
+        PDO $pdo,
+        int $enrolmentId,
+        ?string $preferredNormCode = null
+    ): ?array {
+        if (
+            $enrolmentId <= 0
+            || !self::tablesReady($pdo)
+            || !SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')
+        ) {
+            return null;
+        }
+
+        $enStmt = $pdo->prepare("SELECT id, enquiry_id, mobile_number FROM crm_enrolments WHERE id = :id LIMIT 1");
+        $enStmt->execute([':id' => $enrolmentId]);
+        $enrol = $enStmt->fetch();
+        if (!$enrol) {
+            return null;
+        }
+        $enquiryId = !empty($enrol['enquiry_id']) ? (int)$enrol['enquiry_id'] : 0;
+
+        $whereParts = ["enrolment_id = :enid"];
+        $params = [':enid' => $enrolmentId];
+        if ($enquiryId > 0) {
+            $whereParts[] = "(enquiry_id = :eid AND enrolment_id IS NULL)";
+            $params[':eid'] = $enquiryId;
+        }
+
+        $invStmt = $pdo->prepare(
+            "SELECT *
+             FROM crm_coupon_invitations
+             WHERE (" . implode(' OR ', $whereParts) . ")
+               AND status NOT IN ('Revoked', 'Rejected', 'Expired')
+             ORDER BY CASE WHEN status IN ('Redeemed','Accepted','Pending Enrolment','Reserved','Applied') THEN 0 ELSE 1 END ASC, id DESC"
+        );
+        $invStmt->execute($params);
+        $invRows = $invStmt->fetchAll();
+        if (empty($invRows)) {
+            return null;
+        }
+
+        $targetInv = null;
+        if ($preferredNormCode !== null && $preferredNormCode !== '') {
+            foreach ($invRows as $cand) {
+                if (hash_equals(self::normalizeCode((string)$cand['coupon_code_snapshot']), $preferredNormCode)) {
+                    $targetInv = $cand;
+                    break;
+                }
+            }
+        }
+        if ($targetInv === null) {
+            $targetInv = $invRows[0];
+        }
+
+        if (!empty($targetInv['expires_at']) && strtotime((string)$targetInv['expires_at']) < time()) {
+            return null;
+        }
+
+        // Check if an assignment already exists for this enrolment + coupon
+        $dupStmt = $pdo->prepare(
+            "SELECT * FROM crm_coupon_assignments
+             WHERE enrolment_id = :enid AND coupon_id = :cid AND status <> 'Revoked'
+             ORDER BY id DESC LIMIT 1"
+        );
+        $dupStmt->execute([
+            ':enid' => $enrolmentId,
+            ':cid' => (int)$targetInv['coupon_id'],
+        ]);
+        if ($existingAssign = $dupStmt->fetch()) {
+            $pdo->prepare(
+                "UPDATE crm_coupon_invitations
+                 SET enrolment_id = COALESCE(enrolment_id, :enid),
+                     assignment_id = COALESCE(assignment_id, :aid)
+                 WHERE id = :id"
+            )->execute([
+                ':enid' => $enrolmentId,
+                ':aid' => (int)$existingAssign['id'],
+                ':id' => (int)$targetInv['id'],
+            ]);
+            return $existingAssign;
+        }
+
+        // Do not overwrite an existing non-revoked assignment for another coupon on the same enrolment
+        $otherStmt = $pdo->prepare(
+            "SELECT id FROM crm_coupon_assignments
+             WHERE enrolment_id = :enid AND status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment','Redeemed')
+             LIMIT 1"
+        );
+        $otherStmt->execute([':enid' => $enrolmentId]);
+        if ($otherStmt->fetchColumn()) {
+            return null;
+        }
+
+        $ctx = self::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
+        $origTotal = (float)$ctx['original_total_fee'];
+        $invStatus = (string)$targetInv['status'];
+        $wasAppliedOnInv = in_array($invStatus, ['Applied', 'Accepted', 'Pending Enrolment', 'Reserved', 'Redeemed'], true);
+
+        if ($invStatus === 'Redeemed') {
+            $assignStatus = 'Redeemed';
+        } elseif ($invStatus === 'Pending Enrolment') {
+            $assignStatus = self::resolveSafeAssignmentStatus($pdo, 'Pending Enrolment');
+        } elseif (in_array($invStatus, ['Accepted', 'Reserved'], true)) {
+            $assignStatus = 'Accepted';
+        } elseif ($invStatus === 'Applied') {
+            $assignStatus = self::resolveSafeAssignmentStatus($pdo, 'Applied');
+        } elseif ($invStatus === 'Removed') {
+            $assignStatus = self::resolveSafeAssignmentStatus($pdo, 'Removed');
+        } elseif ($invStatus === 'Viewed') {
+            $assignStatus = 'Viewed';
+        } else {
+            $assignStatus = 'Assigned';
+        }
+
+        $storedDisc = $wasAppliedOnInv ? FeeHelper::roundMoney((float)($targetInv['discount_amount_snapshot'] ?? 0.0)) : 0.00;
+        $storedFinal = $wasAppliedOnInv && (float)($targetInv['final_payable_snapshot'] ?? 0.0) > 0
+            ? FeeHelper::roundMoney((float)$targetInv['final_payable_snapshot'])
+            : $origTotal;
+
+        $hasAppliedAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'applied_at');
+        $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'pending_enrolment_at');
+        $hasAccFinal = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
+
+        $cols = [
+            'coupon_id', 'enrolment_id', 'student_fee_id', 'enquiry_id',
+            'coupon_code_snapshot', 'coupon_name_snapshot', 'category_snapshot',
+            'original_course_fee', 'original_total_fee',
+            'discount_type_snapshot', 'discount_value_snapshot', 'discount_amount', 'final_payable_snapshot',
+            'offer_terms_snapshot', 'status', 'valid_from', 'expires_at',
+            'assigned_by_admin_id', 'assigned_at', 'viewed_at', 'accepted_at', 'redeemed_at',
+            'student_consent_ip', 'student_user_agent', 'fee_adjustment_applied',
+        ];
+        $vals = [
+            ':cid', ':enid', ':sfid', ':eid',
+            ':ccode', ':cname', ':ccat',
+            ':ocf', ':otf',
+            ':dtype', ':dval', ':damt', ':fp',
+            ':terms', ':st', ':vf', ':exp',
+            ':by_id', ':asg_at', ':vw_at', ':acc_at', ':red_at',
+            ':ip', ':ua', '0',
+        ];
+        $paramsIns = [
+            ':cid' => (int)$targetInv['coupon_id'],
+            ':enid' => $enrolmentId,
+            ':sfid' => $ctx['student_fee_id'] > 0 ? (int)$ctx['student_fee_id'] : null,
+            ':eid' => $enquiryId > 0 ? $enquiryId : (!empty($targetInv['enquiry_id']) ? (int)$targetInv['enquiry_id'] : null),
+            ':ccode' => (string)$targetInv['coupon_code_snapshot'],
+            ':cname' => (string)$targetInv['coupon_name_snapshot'],
+            ':ccat' => (string)$targetInv['category_snapshot'],
+            ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
+            ':otf' => $origTotal,
+            ':dtype' => (string)$targetInv['discount_type_snapshot'],
+            ':dval' => FeeHelper::roundMoney((float)$targetInv['discount_value_snapshot']),
+            ':damt' => $storedDisc,
+            ':fp' => $storedFinal,
+            ':terms' => $targetInv['terms_snapshot'] ?? null,
+            ':st' => $assignStatus,
+            ':vf' => null,
+            ':exp' => !empty($targetInv['expires_at']) ? substr((string)$targetInv['expires_at'], 0, 10) : null,
+            ':by_id' => !empty($targetInv['created_by_admin_id']) ? (int)$targetInv['created_by_admin_id'] : null,
+            ':asg_at' => $targetInv['created_at'] ?? date('Y-m-d H:i:s'),
+            ':vw_at' => $targetInv['viewed_at'] ?? null,
+            ':acc_at' => $targetInv['accepted_at'] ?? null,
+            ':red_at' => $targetInv['redeemed_at'] ?? null,
+            ':ip' => $targetInv['student_consent_ip'] ?? null,
+            ':ua' => $targetInv['student_user_agent'] ?? null,
+        ];
+        if ($hasAppliedAt) {
+            $cols[] = 'applied_at';
+            $vals[] = ':app_at';
+            $paramsIns[':app_at'] = $targetInv['applied_at'] ?? null;
+        }
+        if ($hasPendingAt) {
+            $cols[] = 'pending_enrolment_at';
+            $vals[] = ':pend_at';
+            $paramsIns[':pend_at'] = ($invStatus === 'Pending Enrolment') ? ($targetInv['pending_enrolment_at'] ?? date('Y-m-d H:i:s')) : null;
+        }
+        if ($hasAccFinal) {
+            $cols[] = 'accepted_final_fee';
+            $vals[] = ':aff';
+            $paramsIns[':aff'] = in_array($invStatus, ['Accepted', 'Pending Enrolment', 'Reserved', 'Redeemed'], true) ? 1 : 0;
+        }
+
+        $pdo->prepare("INSERT INTO crm_coupon_assignments (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ")")
+            ->execute($paramsIns);
+        $newAid = (int)$pdo->lastInsertId();
+
+        $pdo->prepare(
+            "UPDATE crm_coupon_invitations
+             SET enrolment_id = :enid, assignment_id = :aid
+             WHERE id = :id"
+        )->execute([
+            ':enid' => $enrolmentId,
+            ':aid' => $newAid,
+            ':id' => (int)$targetInv['id'],
+        ]);
+
+        self::logAudit(
+            $pdo,
+            (int)$targetInv['coupon_id'],
+            $newAid,
+            null,
+            $enrolmentId,
+            'system',
+            null,
+            'invitation_bridged_to_assignment',
+            "Linked invitation #{$targetInv['id']} ({$targetInv['coupon_code_snapshot']}, status {$invStatus}) to enrolment #{$enrolmentId}.",
+            null,
+            ['assignment_id' => $newAid, 'status' => $assignStatus, 'discount_amount' => $storedDisc],
+            (int)$targetInv['id']
+        );
+
+        $retStmt = $pdo->prepare("SELECT * FROM crm_coupon_assignments WHERE id = :id LIMIT 1");
+        $retStmt->execute([':id' => $newAid]);
+        return $retStmt->fetch() ?: null;
+    }
+
+    public static function syncLinkedInvitationToAssignment(PDO $pdo, int $enrolmentId): ?array
+    {
+        if ($enrolmentId <= 0) {
+            return null;
+        }
+        if ($pdo->inTransaction()) {
+            return self::syncLinkedInvitationToAssignmentInTx($pdo, $enrolmentId);
+        }
+        try {
+            $pdo->beginTransaction();
+            $res = self::syncLinkedInvitationToAssignmentInTx($pdo, $enrolmentId);
+            $pdo->commit();
+            return $res;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            Response::log('INVITATION_BRIDGE_WARN: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Manual coupon application in Student Registration Portal.
      * Validates code, student assignment, status, dates, usage limit, course eligibility, and fee rules.
      * Transitions assignment -> 'Applied' without deducting crm_student_fees or marking Redeemed yet.
@@ -968,22 +1375,31 @@ final class CouponHelper
             throw new \RuntimeException('Please enter a coupon code to apply.');
         }
 
+        // Bridge any linked enquiry/invitation coupon if not yet in crm_coupon_assignments
+        self::syncLinkedInvitationToAssignmentInTx($pdo, $enrolmentId, $normCode);
+
         $aStmt = $pdo->prepare(
             "SELECT * FROM crm_coupon_assignments
              WHERE enrolment_id = :enid
-               AND status NOT IN ('Revoked')
+               AND status <> 'Revoked'
              ORDER BY CASE WHEN status IN ('Applied','Viewed','Assigned','Removed','Accepted','Pending Enrolment') THEN 0 ELSE 1 END ASC, id DESC
-             LIMIT 1 FOR UPDATE"
+             FOR UPDATE"
         );
         $aStmt->execute([':enid' => $enrolmentId]);
-        $assignment = $aStmt->fetch();
+        $allAssignments = $aStmt->fetchAll();
 
-        if (!$assignment) {
+        if (empty($allAssignments)) {
             throw new \RuntimeException('No coupon has been assigned to your enrolment.');
         }
 
-        $assignedCode = self::normalizeCode((string)$assignment['coupon_code_snapshot']);
-        if (!hash_equals($assignedCode, $normCode)) {
+        $assignment = null;
+        foreach ($allAssignments as $cand) {
+            if (hash_equals(self::normalizeCode((string)$cand['coupon_code_snapshot']), $normCode)) {
+                $assignment = $cand;
+                break;
+            }
+        }
+        if ($assignment === null) {
             throw new \RuntimeException('The coupon code entered does not match the coupon assigned to your enrolment.');
         }
 
@@ -1048,9 +1464,10 @@ final class CouponHelper
         $hasRemovedAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'removed_at');
         $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'pending_enrolment_at');
         $hasAccFinal = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
+        $targetStatus = self::resolveSafeAssignmentStatus($pdo, 'Applied');
 
         $setParts = [
-            "status = 'Applied'",
+            "status = :st",
             "coupon_name_snapshot = :cname",
             "category_snapshot = :ccat",
             "discount_type_snapshot = :dtype",
@@ -1078,6 +1495,7 @@ final class CouponHelper
 
         $upd = $pdo->prepare("UPDATE crm_coupon_assignments SET " . implode(', ', $setParts) . " WHERE id = :id");
         $upd->execute([
+            ':st' => $targetStatus,
             ':cname' => (string)$coupon['coupon_name'],
             ':ccat' => (string)$coupon['category'],
             ':dtype' => (string)$coupon['discount_type'],
@@ -1090,6 +1508,53 @@ final class CouponHelper
             ':ua' => $ua ? substr($ua, 0, 255) : substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
             ':id' => (int)$assignment['id'],
         ]);
+
+        // Verify persisted status was never silently truncated by MySQL/MariaDB ENUM
+        $verifyStmt = $pdo->prepare("SELECT status, discount_amount, final_payable_snapshot FROM crm_coupon_assignments WHERE id = :id LIMIT 1");
+        $verifyStmt->execute([':id' => (int)$assignment['id']]);
+        $persisted = $verifyStmt->fetch();
+        if (!$persisted || (string)$persisted['status'] === '') {
+            throw new \RuntimeException('Unable to save applied coupon status cleanly. Please ask your administrator to run Database Diagnostics migrations.');
+        }
+
+        // Synchronize linked invitation if one exists
+        if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+            $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
+            $hasInvRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
+            $invSafeSt = self::resolveSafeInvitationStatus($pdo, 'Applied');
+            $invParts = [
+                "status = :ist",
+                "enrolment_id = COALESCE(enrolment_id, :ienid)",
+                "assignment_id = COALESCE(assignment_id, :iaid)",
+                "original_fee_snapshot = :iofp",
+                "discount_amount_snapshot = :idamt",
+                "final_payable_snapshot = :ifp",
+                "applied_at = NOW()",
+            ];
+            if ($hasDiscApp) {
+                $invParts[] = "discount_applied = 1";
+            }
+            if ($hasInvRemAt) {
+                $invParts[] = "removed_at = NULL";
+            }
+            $pdo->prepare(
+                "UPDATE crm_coupon_invitations
+                 SET " . implode(', ', $invParts) . "
+                 WHERE (assignment_id = :waid OR enrolment_id = :wenid)
+                   AND coupon_id = :wcid
+                   AND status NOT IN ('Redeemed', 'Revoked', 'Rejected', 'Expired')"
+            )->execute([
+                ':ist' => $invSafeSt,
+                ':ienid' => $enrolmentId,
+                ':iaid' => (int)$assignment['id'],
+                ':iofp' => $originalTotalFee,
+                ':idamt' => $discountAmount,
+                ':ifp' => $finalPayable,
+                ':waid' => (int)$assignment['id'],
+                ':wenid' => $enrolmentId,
+                ':wcid' => (int)$coupon['id'],
+            ]);
+        }
 
         self::logAudit(
             $pdo,
@@ -1107,7 +1572,7 @@ final class CouponHelper
                 $finalPayable
             ),
             ['status' => $currStatus, 'discount_amount' => (float)$assignment['discount_amount']],
-            ['status' => 'Applied', 'discount_amount' => $discountAmount, 'final_payable' => $finalPayable]
+            ['status' => (string)$persisted['status'], 'discount_amount' => $discountAmount, 'final_payable' => $finalPayable]
         );
 
         return [
@@ -1120,7 +1585,7 @@ final class CouponHelper
             'original_fee' => $originalTotalFee,
             'discount_amount' => $discountAmount,
             'final_payable' => $finalPayable,
-            'status' => 'Applied',
+            'status' => (string)$persisted['status'],
         ];
     }
 
@@ -1134,10 +1599,12 @@ final class CouponHelper
         ?string $ip = null,
         ?string $ua = null
     ): array {
+        self::syncLinkedInvitationToAssignmentInTx($pdo, $enrolmentId);
+
         $aStmt = $pdo->prepare(
             "SELECT * FROM crm_coupon_assignments
              WHERE enrolment_id = :enid
-               AND status IN ('Applied','Accepted','Pending Enrolment','Viewed','Assigned')
+               AND (status IN ('Applied','Accepted','Pending Enrolment','Viewed','Assigned') OR (status = '' AND discount_amount > 0))
              ORDER BY id DESC LIMIT 1 FOR UPDATE"
         );
         $aStmt->execute([':enid' => $enrolmentId]);
@@ -1156,9 +1623,10 @@ final class CouponHelper
         $hasRemovedAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'removed_at');
         $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'pending_enrolment_at');
         $hasAccFinal = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
+        $targetStatus = self::resolveSafeAssignmentStatus($pdo, 'Removed');
 
         $setParts = [
-            "status = 'Removed'",
+            "status = :st",
             "original_course_fee = :ocf",
             "original_total_fee = :otf",
             "discount_amount = 0.00",
@@ -1182,6 +1650,7 @@ final class CouponHelper
 
         $pdo->prepare("UPDATE crm_coupon_assignments SET " . implode(', ', $setParts) . " WHERE id = :id")
             ->execute([
+                ':st' => $targetStatus,
                 ':ocf' => FeeHelper::roundMoney((float)$ctx['course_fee']),
                 ':otf' => $originalFee,
                 ':fp' => $originalFee,
@@ -1193,8 +1662,9 @@ final class CouponHelper
         if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
             $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
             $hasInvRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
+            $invSafeSt = self::resolveSafeInvitationStatus($pdo, 'Removed');
             $invParts = [
-                "status = 'Removed'",
+                "status = :ist",
                 "original_fee_snapshot = :ofp",
                 "discount_amount_snapshot = 0.00",
                 "final_payable_snapshot = :fp",
@@ -1208,10 +1678,13 @@ final class CouponHelper
             $pdo->prepare(
                 "UPDATE crm_coupon_invitations
                  SET " . implode(', ', $invParts) . "
-                 WHERE enrolment_id = :enid AND status IN ('Applied','Accepted','Pending Enrolment','Reserved')"
+                 WHERE (assignment_id = :aid OR enrolment_id = :enid)
+                   AND status IN ('Applied','Accepted','Pending Enrolment','Reserved')"
             )->execute([
+                ':ist' => $invSafeSt,
                 ':ofp' => $originalFee,
                 ':fp' => $originalFee,
+                ':aid' => (int)$assignment['id'],
                 ':enid' => $enrolmentId,
             ]);
         }
@@ -1227,7 +1700,7 @@ final class CouponHelper
             'coupon_removed_by_student',
             "Student removed coupon {$assignment['coupon_code_snapshot']} and restored original payable ₹" . number_format($originalFee, 2),
             ['status' => $assignment['status'], 'discount_amount' => (float)$assignment['discount_amount']],
-            ['status' => 'Removed', 'discount_amount' => 0.00, 'final_payable' => $originalFee]
+            ['status' => $targetStatus, 'discount_amount' => 0.00, 'final_payable' => $originalFee]
         );
 
         return [
@@ -1236,7 +1709,7 @@ final class CouponHelper
             'original_fee' => $originalFee,
             'discount_amount' => 0.00,
             'final_payable' => $originalFee,
-            'status' => 'Removed',
+            'status' => $targetStatus,
         ];
     }
 
@@ -1894,11 +2367,39 @@ final class CouponHelper
         $stmt->execute([':enid' => $enrolmentId]);
         $row = $stmt->fetch();
         if (!$row) {
+            $row = self::syncLinkedInvitationToAssignment($pdo, $enrolmentId);
+        }
+        if (!$row) {
             return null;
         }
 
         $today = date('Y-m-d');
         $status = (string)$row['status'];
+        if ($status === '') {
+            // Self-heal empty ENUM status caused by prior un-migrated DB writes
+            if (!empty($row['redeemed_at'])) {
+                $status = 'Redeemed';
+            } elseif (!empty($row['pending_enrolment_at'])) {
+                $status = self::resolveSafeAssignmentStatus($pdo, 'Pending Enrolment');
+            } elseif (!empty($row['accepted_at'])) {
+                $status = 'Accepted';
+            } elseif (!empty($row['applied_at']) || (float)($row['discount_amount'] ?? 0) > 0) {
+                $status = self::resolveSafeAssignmentStatus($pdo, 'Applied');
+            } elseif (!empty($row['removed_at'])) {
+                $status = self::resolveSafeAssignmentStatus($pdo, 'Removed');
+            } elseif (!empty($row['viewed_at'])) {
+                $status = 'Viewed';
+            } else {
+                $status = 'Assigned';
+            }
+            try {
+                $pdo->prepare("UPDATE crm_coupon_assignments SET status = :st WHERE id = :id")
+                    ->execute([':st' => $status, ':id' => (int)$row['id']]);
+            } catch (Throwable $e) {
+                Response::log('PORTAL_OFFER_REPAIR_WARN: ' . $e->getMessage());
+            }
+        }
+
         $isExpired = !empty($row['expires_at']) && (string)$row['expires_at'] < $today;
         if ($isExpired && in_array($status, ['Assigned', 'Viewed', 'Applied', 'Removed', 'Pending Enrolment'], true)) {
             $pdo->prepare("UPDATE crm_coupon_assignments SET status = 'Expired' WHERE id = :id")
@@ -1972,7 +2473,8 @@ final class CouponHelper
                     $appliedDiscount = 0.0;
                     $finalPayable = $origTotal;
                 }
-            } catch (Throwable $ignored) {
+            } catch (Throwable $e) {
+                Response::log('PORTAL_OFFER_RECONCILE_WARN: ' . $e->getMessage());
             }
         }
 
@@ -2024,6 +2526,8 @@ final class CouponHelper
         if (!self::tablesReady($pdo)) {
             return null;
         }
+
+        self::syncLinkedInvitationToAssignmentInTx($pdo, $enrolmentId);
 
         $aStmt = $pdo->prepare(
             "SELECT * FROM crm_coupon_assignments
@@ -2109,7 +2613,7 @@ final class CouponHelper
                 self::CONFIRMED_ENROLMENT_STATUSES,
                 true
             );
-            $nextStatus = $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment';
+            $nextStatus = self::resolveSafeAssignmentStatus($pdo, $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment');
 
             $setParts = [
                 "status = :st",
@@ -2152,6 +2656,7 @@ final class CouponHelper
                 $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
                 $hasInvPending = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'pending_enrolment_at');
                 $hasInvSub = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'application_submitted_at');
+                $invNextStatus = self::resolveSafeInvitationStatus($pdo, $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment');
                 $invCols = [
                     "status = :ist",
                     "original_fee_snapshot = :iof",
@@ -2174,7 +2679,7 @@ final class CouponHelper
                      WHERE (assignment_id = :aid OR (enrolment_id = :enid AND status IN ('Applied','Accepted','Pending Enrolment','Reserved')))
                        AND status <> 'Redeemed'"
                 )->execute([
-                    ':ist' => $nextStatus,
+                    ':ist' => $invNextStatus,
                     ':iof' => $originalTotalFee,
                     ':ida' => $discountAmount,
                     ':ifp' => $finalPayable,
@@ -2277,6 +2782,7 @@ final class CouponHelper
     {
         $assignments = [];
         if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
+            self::syncLinkedInvitationToAssignment($pdo, $enrolmentId);
             $stmt = $pdo->prepare(
                 "SELECT ca.*, a.full_name AS assigned_by_name, rv.full_name AS revoked_by_name
                  FROM crm_coupon_assignments ca

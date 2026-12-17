@@ -14,7 +14,10 @@ Security::requireMethod('POST');
 Security::verifyCsrfToken();
 
 $pdo = crm_db();
-$user = Auth::requireAuth($pdo);
+$user = Auth::requireAnyPermission($pdo, ['meetings.manage', 'calendar.manage']);
+if (Auth::isReadOnlyRole($user)) {
+    Response::error('Read-only accounts cannot modify meetings.', 403);
+}
 
 if (!SchemaCompat::hasTable($pdo, 'crm_meetings')) {
     Response::error(

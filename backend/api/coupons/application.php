@@ -345,9 +345,22 @@ if ($action === 'apply_coupon') {
             Response::error('Coupon offer is no longer available.', 404);
         }
 
-        $grossFee = CouponHelper::resolveCourseGrossFee($pdo, $selectedCourseId);
+        $courseBd = CouponHelper::resolveCourseFeeBreakdown($pdo, $selectedCourseId);
+        $grossFee = (float)$courseBd['gross_fee'];
+        $discountBaseFee = (float)$courseBd['sub_total_gross'];
         if ($grossFee <= 0 && (float)$inv['original_fee_snapshot'] > 0) {
             $grossFee = (float)$inv['original_fee_snapshot'];
+            $discountBaseFee = $grossFee;
+            $courseBd = [
+                'course_fee' => $grossFee,
+                'registration_fee' => 0.0,
+                'admission_fee' => 0.0,
+                'additional_charges' => 0.0,
+                'sub_total_gross' => $grossFee,
+                'tax_percent' => 0.0,
+                'tax_amount' => 0.0,
+                'gross_fee' => $grossFee,
+            ];
         }
         if ($grossFee <= 0) {
             $pdo->rollBack();
@@ -360,7 +373,7 @@ if ($action === 'apply_coupon') {
             'email' => (string)($inv['email'] ?? ''),
             'enquiry_id' => $inv['enquiry_id'] ? (int)$inv['enquiry_id'] : 0,
             'exclude_invitation_id' => $invId,
-            'gross_fee' => $grossFee,
+            'gross_fee' => $discountBaseFee,
             'manual_discount_amount' => 0.0,
         ]);
         if (empty($chk['ok'])) {
@@ -368,13 +381,14 @@ if ($action === 'apply_coupon') {
             if (in_array((string)$inv['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Reserved'], true)) {
                 $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
                 $hasRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
+                $safeRemSt = CouponHelper::resolveSafeInvitationStatus($pdo, 'Removed');
                 $pdo->prepare(
                     "UPDATE crm_coupon_invitations
                      SET course_id = :crsid,
                          original_fee_snapshot = :ofee,
                          discount_amount_snapshot = 0.00,
                          final_payable_snapshot = :fpay,
-                         status = 'Removed',
+                         status = :rst,
                          " . ($hasDiscApp ? "discount_applied = 0, " : "") . "
                          " . ($hasRemAt ? "removed_at = NOW(), " : "") . "
                          applied_at = NULL
@@ -383,6 +397,7 @@ if ($action === 'apply_coupon') {
                     ':crsid' => $selectedCourseId,
                     ':ofee' => $grossFee,
                     ':fpay' => $grossFee,
+                    ':rst' => $safeRemSt,
                     ':id' => $invId,
                 ]);
                 $pdo->commit();
@@ -395,10 +410,19 @@ if ($action === 'apply_coupon') {
             ]);
         }
 
-        $discountAmt = (float)$chk['discount_amount'];
-        $finalPayable = max(0.0, FeeHelper::roundMoney($grossFee - $discountAmt));
+        $discountAmt = FeeHelper::roundMoney((float)$chk['discount_amount']);
+        $afterBd = FeeHelper::computeBreakdown(
+            (float)$courseBd['course_fee'],
+            (float)$courseBd['registration_fee'],
+            (float)$courseBd['admission_fee'],
+            (float)$courseBd['additional_charges'],
+            $discountAmt,
+            (float)$courseBd['tax_percent']
+        );
+        $finalPayable = (float)$afterBd['final_payable'];
         $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
         $hasRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
+        $safeAppliedSt = CouponHelper::resolveSafeInvitationStatus($pdo, 'Applied');
 
         $pdo->prepare(
             "UPDATE crm_coupon_invitations
@@ -406,7 +430,7 @@ if ($action === 'apply_coupon') {
                  original_fee_snapshot = :ofee,
                  discount_amount_snapshot = :damt,
                  final_payable_snapshot = :fpay,
-                 status = 'Applied',
+                 status = :ast,
                  " . ($hasDiscApp ? "discount_applied = 1, " : "") . "
                  " . ($hasRemAt ? "removed_at = NULL, " : "") . "
                  applied_at = NOW()
@@ -416,6 +440,7 @@ if ($action === 'apply_coupon') {
             ':ofee' => $grossFee,
             ':damt' => $discountAmt,
             ':fpay' => $finalPayable,
+            ':ast' => $safeAppliedSt,
             ':id' => $invId,
         ]);
 
@@ -478,6 +503,7 @@ if ($action === 'remove_coupon') {
     $hasDiscApp = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'discount_applied');
     $hasRemAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'removed_at');
     $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_invitations', 'pending_enrolment_at');
+    $safeRemSt = CouponHelper::resolveSafeInvitationStatus($pdo, 'Removed');
 
     $pdo->prepare(
         "UPDATE crm_coupon_invitations
@@ -485,7 +511,7 @@ if ($action === 'remove_coupon') {
              original_fee_snapshot = :ofee,
              discount_amount_snapshot = 0.00,
              final_payable_snapshot = :fpay,
-             status = 'Removed',
+             status = :rst,
              " . ($hasDiscApp ? "discount_applied = 0, " : "") . "
              " . ($hasRemAt ? "removed_at = NOW(), " : "") . "
              " . ($hasPendingAt ? "pending_enrolment_at = NULL, " : "") . "
@@ -496,6 +522,7 @@ if ($action === 'remove_coupon') {
         ':crsid' => $selectedCourseId,
         ':ofee' => $originalFee,
         ':fpay' => $originalFee,
+        ':rst' => $safeRemSt,
         ':id' => $invId,
     ]);
 
@@ -510,12 +537,12 @@ if ($action === 'remove_coupon') {
         'invitation_coupon_removed',
         "Applicant removed coupon {$inv['coupon_code_snapshot']} and restored original payable ₹" . number_format($originalFee, 2) . ".",
         ['status' => $inv['status'], 'discount_amount' => (float)$inv['discount_amount_snapshot']],
-        ['status' => 'Removed', 'discount_amount' => 0.00, 'final_payable' => $originalFee],
+        ['status' => $safeRemSt, 'discount_amount' => 0.00, 'final_payable' => $originalFee],
         $invId
     );
 
     Response::ok([
-        'status' => 'Removed',
+        'status' => $safeRemSt,
         'coupon_applied' => false,
         'original_fee' => $originalFee,
         'final_payable' => $originalFee,
@@ -591,9 +618,22 @@ if ($action === 'submit_application') {
             ]);
         }
 
-        $courseGrossFee = CouponHelper::resolveCourseGrossFee($pdo, $courseIdInput);
+        $courseBd = CouponHelper::resolveCourseFeeBreakdown($pdo, $courseIdInput);
+        $courseGrossFee = (float)$courseBd['gross_fee'];
+        $discountBaseFee = (float)$courseBd['sub_total_gross'];
         if ($courseGrossFee <= 0 && (float)$inv['original_fee_snapshot'] > 0) {
             $courseGrossFee = (float)$inv['original_fee_snapshot'];
+            $discountBaseFee = $courseGrossFee;
+            $courseBd = [
+                'course_fee' => $courseGrossFee,
+                'registration_fee' => 0.0,
+                'admission_fee' => 0.0,
+                'additional_charges' => 0.0,
+                'sub_total_gross' => $courseGrossFee,
+                'tax_percent' => 0.0,
+                'tax_amount' => 0.0,
+                'gross_fee' => $courseGrossFee,
+            ];
         }
 
         if ($rawDecision === 'accept') {
@@ -611,7 +651,7 @@ if ($action === 'submit_application') {
                 'email' => $emailInput !== '' ? $emailInput : (string)($inv['email'] ?? ''),
                 'enquiry_id' => $inv['enquiry_id'] ? (int)$inv['enquiry_id'] : 0,
                 'exclude_invitation_id' => $invId,
-                'gross_fee' => $courseGrossFee,
+                'gross_fee' => $discountBaseFee,
                 'manual_discount_amount' => 0.0,
             ]);
             if (empty($reval['ok'])) {
@@ -620,8 +660,16 @@ if ($action === 'submit_application') {
             }
 
             $finalDiscAmt = FeeHelper::roundMoney((float)$reval['discount_amount']);
-            $finalPayableAmt = max(0.0, FeeHelper::roundMoney($courseGrossFee - $finalDiscAmt));
-            $nextStatus = 'Pending Enrolment';
+            $afterBd = FeeHelper::computeBreakdown(
+                (float)$courseBd['course_fee'],
+                (float)$courseBd['registration_fee'],
+                (float)$courseBd['admission_fee'],
+                (float)$courseBd['additional_charges'],
+                $finalDiscAmt,
+                (float)$courseBd['tax_percent']
+            );
+            $finalPayableAmt = (float)$afterBd['final_payable'];
+            $nextStatus = CouponHelper::resolveSafeInvitationStatus($pdo, 'Pending Enrolment');
 
             $extraCols = "";
             if ($hasDiscApp) {
@@ -671,7 +719,7 @@ if ($action === 'submit_application') {
                 'student',
                 null,
                 'invitation_pending_enrolment',
-                "Student submitted application with applied coupon {$inv['coupon_code_snapshot']} (-₹" . number_format($finalDiscAmt, 2) . ", Final Fee ₹" . number_format($finalPayableAmt, 2) . "). Status: Pending Enrolment.",
+                "Student submitted application with applied coupon {$inv['coupon_code_snapshot']} (-₹" . number_format($finalDiscAmt, 2) . ", Final Fee ₹" . number_format($finalPayableAmt, 2) . "). Status: {$nextStatus}.",
                 ['status' => $inv['status']],
                 ['status' => $nextStatus, 'final_payable' => $finalPayableAmt],
                 $invId
@@ -687,7 +735,9 @@ if ($action === 'submit_application') {
             }
         } elseif ($rawDecision === 'none') {
             // Submit application normally at Original Fee without forcing Rejection
-            $nextStatus = ((string)$inv['status'] === 'Removed' || $hasAppliedState) ? 'Removed' : 'Pending Application';
+            $nextStatus = ((string)$inv['status'] === 'Removed' || $hasAppliedState)
+                ? CouponHelper::resolveSafeInvitationStatus($pdo, 'Removed')
+                : 'Pending Application';
             $extraCols = "";
             if ($hasDiscApp) {
                 $extraCols .= ", discount_applied = 0";

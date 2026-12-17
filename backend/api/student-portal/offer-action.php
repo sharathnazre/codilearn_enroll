@@ -62,12 +62,15 @@ try {
         }
 
         $updatedOffer = CouponHelper::getStudentPortalOffer($pdo, $enrolmentId, false);
+        if (!$updatedOffer || empty($updatedOffer['coupon_applied'])) {
+            Response::error('Coupon validation succeeded, but the applied discount could not be persisted. Please contact admissions or retry.', 500);
+        }
         Response::ok([
             'action' => 'apply',
             'applied' => $appliedRes,
             'assigned_offer' => $updatedOffer,
             'fee_summary' => CouponHelper::getSafePortalFeeSummary($pdo, $enrolmentId, $updatedOffer),
-        ], 'Coupon successfully applied. Your final payable amount is ₹' . number_format((float)$appliedRes['final_payable'], 2) . '.');
+        ], 'Coupon successfully applied. Your final payable amount is ₹' . number_format((float)$updatedOffer['final_payable'], 2) . '.');
     }
 
     if ($action === 'remove') {
@@ -141,7 +144,7 @@ try {
             }
 
             $isAlreadyConfirmedEnrol = in_array((string)$tokenRow['enrolment_status'], CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true);
-            $nextStatus = $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment';
+            $nextStatus = CouponHelper::resolveSafeAssignmentStatus($pdo, $isAlreadyConfirmedEnrol ? 'Accepted' : 'Pending Enrolment');
             $hasPendingAt = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'pending_enrolment_at');
             $hasAccFinal = SchemaCompat::hasColumn($pdo, 'crm_coupon_assignments', 'accepted_final_fee');
 

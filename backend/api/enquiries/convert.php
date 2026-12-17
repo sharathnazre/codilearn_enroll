@@ -127,6 +127,7 @@ try {
         }
         if ($enrolmentId > 0) {
             \App\CouponHelper::syncReferralFromEnquiryOnEnrol($pdo, $enquiryId, $enrolmentId, 'Enrolled');
+            \App\CouponHelper::syncLinkedInvitationToAssignmentInTx($pdo, $enrolmentId);
             \App\CouponHelper::onEnrolmentConfirmedInTx($pdo, $enrolmentId, (int)$user['id']);
         }
     }

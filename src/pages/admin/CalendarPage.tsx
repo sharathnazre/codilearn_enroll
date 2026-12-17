@@ -9,6 +9,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  PhoneCall,
   Plus,
   RefreshCw,
   Save,
@@ -16,108 +17,103 @@ import {
   X,
 } from 'lucide-react';
 import { AdminLayout } from '../../layouts/AdminLayout';
+import { SelectedDateSchedulePanel } from '../../components/calendar/SelectedDateSchedulePanel';
 import { useApp } from '../../contexts/AppContext';
 import { api } from '../../services/api';
 import type { CalendarEvent, EnquirySummary } from '../../types/crm';
-import { isSafeHttpUrl, todayIsoDate } from '../../utils/crmHelpers';
+import { addDaysIso, isSafeHttpUrl, todayIsoDate } from '../../utils/crmHelpers';
+import {
+  computeSelectedDateSummary,
+  filterCalendarEvents,
+  formatMonthYearTitle,
+  getCalendarDateRange,
+  isCalendarEventOverdue,
+  shiftCalendarAnchor,
+  type CalendarViewMode,
+} from '../../utils/calendarHelpers';
 
-type CalView = 'day' | 'week' | 'month';
+type QuickCreateMode = 'meeting' | 'task' | 'followup';
 
-function addDays(iso: string, delta: number): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + delta);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-}
-
-function nowTimeHHMM(): string {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-}
-
-function isEventOverdue(ev: CalendarEvent): boolean {
-  if (ev.status === 'Completed' || ev.status === 'Cancelled') return false;
-  const today = todayIsoDate();
-  if (ev.date < today) return true;
-  if (ev.date === today && ev.time) {
-    return ev.time.slice(0, 5) < nowTimeHHMM();
-  }
-  return false;
-}
-
-function getDateRange(anchor: string, view: CalView): { from: string; to: string; days: string[] } {
-  const [y, m, d] = anchor.split('-').map(Number);
-  const base = new Date(y, m - 1, d);
-  if (view === 'day') {
-    return { from: anchor, to: anchor, days: [anchor] };
-  }
-  if (view === 'week') {
-    const dayOfWeek = base.getDay(); // 0 Sun .. 6 Sat
-    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const start = addDays(anchor, mondayOffset);
-    const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
-    return { from: days[0], to: days[6], days };
-  }
-  const firstOfMonth = new Date(y, m - 1, 1);
-  const lastOfMonth = new Date(y, m, 0);
-  const startOffset = firstOfMonth.getDay() === 0 ? -6 : 1 - firstOfMonth.getDay();
-  const startDate = new Date(y, m - 1, 1 + startOffset);
-  const endOffset = lastOfMonth.getDay() === 0 ? 0 : 7 - lastOfMonth.getDay();
-  const endDate = new Date(y, m, endOffset);
-  const days: string[] = [];
-  const cur = new Date(startDate);
-  while (cur <= endDate) {
-    days.push(
-      `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`
-    );
-    cur.setDate(cur.getDate() + 1);
-  }
-  return { from: days[0], to: days[days.length - 1], days };
-}
+const DAY_TIME_SLOTS = [
+  '09:00',
+  '10:00',
+  '11:00',
+  '12:00',
+  '13:00',
+  '14:00',
+  '15:00',
+  '16:00',
+  '17:00',
+  '18:00',
+  '19:00',
+  '20:00',
+];
 
 export const CalendarPage: React.FC = () => {
-  const { navigate, toast, hasPermission } = useApp();
-  const [view, setView] = useState<CalView>('week');
+  const { navigate, toast, hasPermission, user } = useApp();
+  const [view, setView] = useState<CalendarViewMode>('week');
   const [anchorDate, setAnchorDate] = useState<string>(todayIsoDate());
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [counsellorFilter, setCounsellorFilter] = useState<string>('');
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [rawEvents, setRawEvents] = useState<CalendarEvent[]>([]);
   const [freeSlots, setFreeSlots] = useState<Array<{ start: string; end: string; duration_minutes: number }>>([]);
   const [counsellors, setCounsellors] = useState<any[]>([]);
   const [recentLeads, setRecentLeads] = useState<EnquirySummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
+  const [busyEventUid, setBusyEventUid] = useState<string | null>(null);
 
-  // Inline Event Edit / Reschedule state
+  // Selected event modal state
+  const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('11:00');
   const [editDuration, setEditDuration] = useState(30);
   const [editStatus, setEditStatus] = useState('Pending');
+  const [editPriority, setEditPriority] = useState<'High' | 'Medium' | 'Low'>('Medium');
+  const [editFollowupType, setEditFollowupType] = useState('Call');
   const [editMeetUrl, setEditMeetUrl] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Quick Create Modal ('meeting' | 'task' | null)
-  const [quickMode, setQuickMode] = useState<'meeting' | 'task' | null>(null);
+  // Quick Create Modal ('meeting' | 'task' | 'followup' | null)
+  const [quickMode, setQuickMode] = useState<QuickCreateMode | null>(null);
   const [quickEnquiryId, setQuickEnquiryId] = useState<string>('');
   const [quickTitle, setQuickTitle] = useState('');
+  const [quickTaskType, setQuickTaskType] = useState<'Task' | 'Reminder'>('Task');
+  const [quickFollowupType, setQuickFollowupType] = useState('Call');
+  const [quickPriority, setQuickPriority] = useState<'High' | 'Medium' | 'Low'>('Medium');
   const [quickDate, setQuickDate] = useState(todayIsoDate());
   const [quickTime, setQuickTime] = useState('11:00');
   const [quickDuration, setQuickDuration] = useState(30);
+  const [quickCounsellorId, setQuickCounsellorId] = useState<string>('');
   const [quickMeetUrl, setQuickMeetUrl] = useState('');
   const [quickNotes, setQuickNotes] = useState('');
   const [savingQuick, setSavingQuick] = useState(false);
 
-  const range = useMemo(() => getDateRange(anchorDate, view), [anchorDate, view]);
+  const isReadOnly = user?.role_slug === 'management_readonly';
+  const canScheduleMeet = !isReadOnly && (hasPermission('meetings.manage') || hasPermission('calendar.manage'));
+  const canAddTask = !isReadOnly && (hasPermission('tasks.manage') || hasPermission('calendar.manage'));
+  const canAddFollowup = !isReadOnly && hasPermission('followups.manage');
+
+  const range = useMemo(() => getCalendarDateRange(anchorDate, view), [anchorDate, view]);
 
   const openEventModal = (ev: CalendarEvent) => {
     setSelectedEvent(ev);
     setEditTitle(ev.title || '');
     setEditDate(ev.date || todayIsoDate());
-    setEditTime(ev.time ? ev.time.slice(0, 5) : '11:00');
+    setEditTime(ev.time ? ev.time.slice(0, 5) : '');
     setEditDuration(ev.duration_minutes || 30);
-    setEditStatus(ev.status || 'Pending');
+    // Ensure status matches real DB enum rather than "Overdue"/"Confirmed"
+    const normalizedStatus =
+      ev.status === 'Overdue'
+        ? ev.source_type === 'meeting'
+          ? 'Scheduled'
+          : 'Pending'
+        : ev.status || (ev.source_type === 'meeting' ? 'Scheduled' : 'Pending');
+    setEditStatus(normalizedStatus);
+    setEditPriority((ev.priority as 'High' | 'Medium' | 'Low') || 'Medium');
+    setEditFollowupType(ev.followup_type || 'Call');
     setEditMeetUrl(ev.meet_url || '');
     setEditNotes(ev.notes || '');
   };
@@ -141,18 +137,18 @@ export const CalendarPage: React.FC = () => {
         date_from: range.from,
         date_to: range.to,
         day: anchorDate,
-        type: typeFilter,
-        status: statusFilter,
+        type: 'all',
+        status: 'all',
         counsellor_id: counsellorFilter || undefined,
       });
-      setEvents(res.data?.events || []);
+      setRawEvents(res.data?.events || []);
       setFreeSlots(res.data?.free_slots || []);
     } catch (err: any) {
       toast('error', 'Calendar Load Failed', err?.message || 'Unable to fetch schedule.');
     } finally {
       setLoading(false);
     }
-  }, [anchorDate, counsellorFilter, range.from, range.to, statusFilter, toast, typeFilter]);
+  }, [anchorDate, counsellorFilter, range.from, range.to, toast]);
 
   useEffect(() => {
     loadCalendar();
@@ -161,40 +157,66 @@ export const CalendarPage: React.FC = () => {
   useEffect(() => {
     Promise.all([
       hasPermission('enquiries.view') ? api.listUsers(true).catch(() => ({ data: { users: [] } })) : Promise.resolve({ data: { users: [] } }),
-      api.listEnquiries({ page: 1, per_page: 50 }).catch(() => ({ data: { items: [] } })),
+      api.listEnquiries({ page: 1, per_page: 60 }).catch(() => ({ data: { items: [] } })),
     ]).then(([uRes, eRes]) => {
       setCounsellors(uRes.data?.users || []);
       setRecentLeads(eRes.data?.items || []);
     });
   }, [hasPermission]);
 
-  const shiftRange = (dir: -1 | 1) => {
-    if (view === 'day') setAnchorDate(addDays(anchorDate, dir));
-    else if (view === 'week') setAnchorDate(addDays(anchorDate, dir * 7));
-    else {
-      const [y, m] = anchorDate.split('-').map(Number);
-      const next = new Date(y, m - 1 + dir, 1);
-      setAnchorDate(
-        `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`
-      );
-    }
-  };
+  const filteredEvents = useMemo(
+    () =>
+      filterCalendarEvents(rawEvents, {
+        typeFilter,
+        statusFilter,
+        counsellorId: counsellorFilter,
+      }),
+    [rawEvents, typeFilter, statusFilter, counsellorFilter]
+  );
 
   const eventsByDate = useMemo(() => {
     const map: Record<string, CalendarEvent[]> = {};
-    for (const ev of events) {
+    for (const ev of filteredEvents) {
       if (!map[ev.date]) map[ev.date] = [];
       map[ev.date].push(ev);
     }
     return map;
-  }, [events]);
+  }, [filteredEvents]);
 
-  const openQuickCreate = (mode: 'meeting' | 'task', presetDate?: string, presetTime?: string) => {
+  const rawDayEvents = useMemo(
+    () => rawEvents.filter((ev) => ev.date === anchorDate),
+    [rawEvents, anchorDate]
+  );
+
+  const selectedDateSummary = useMemo(
+    () => computeSelectedDateSummary(rawDayEvents),
+    [rawDayEvents]
+  );
+
+  const selectedDateFilteredEvents = useMemo(
+    () => eventsByDate[anchorDate] || [],
+    [eventsByDate, anchorDate]
+  );
+
+  const overdueCount = useMemo(
+    () => filteredEvents.filter((ev) => isCalendarEventOverdue(ev)).length,
+    [filteredEvents]
+  );
+
+  const shiftRange = (dir: -1 | 1) => {
+    setAnchorDate(shiftCalendarAnchor(anchorDate, view, dir));
+  };
+
+  const openQuickCreate = (mode: QuickCreateMode, presetDate?: string, presetTime?: string) => {
     setQuickMode(mode);
     setQuickDate(presetDate || anchorDate);
-    setQuickTime(presetTime || '11:00');
+    setQuickTime(presetTime !== undefined ? presetTime : mode === 'meeting' ? '11:00' : '');
     setQuickDuration(30);
     setQuickTitle('');
+    setQuickTaskType('Task');
+    setQuickFollowupType('Call');
+    setQuickPriority('Medium');
+    setQuickCounsellorId(counsellorFilter || '');
     setQuickMeetUrl('');
     setQuickNotes('');
     setQuickEnquiryId(recentLeads[0] ? String(recentLeads[0].id) : '');
@@ -213,29 +235,48 @@ export const CalendarPage: React.FC = () => {
         }
         await api.saveMeeting({
           enquiry_id: Number(quickEnquiryId),
-          title: quickTitle || 'Counselling Google Meet',
+          title: quickTitle.trim() || 'Counselling Google Meet',
           meeting_date: quickDate,
-          meeting_time: quickTime,
+          meeting_time: quickTime || '11:00',
           duration_minutes: quickDuration,
+          counsellor_admin_id: quickCounsellorId ? Number(quickCounsellorId) : undefined,
           meet_url: quickMeetUrl,
           notes: quickNotes,
         });
         toast('success', 'Meeting Scheduled', 'Google Meet added to your calendar.');
+      } else if (quickMode === 'followup') {
+        if (!quickEnquiryId) {
+          toast('error', 'Select Learner', 'Choose an enquiry to schedule a follow-up.');
+          setSavingQuick(false);
+          return;
+        }
+        await api.createFollowup({
+          enquiry_id: Number(quickEnquiryId),
+          scheduled_date: quickDate,
+          scheduled_time: quickTime || null,
+          followup_type: quickFollowupType,
+          priority: quickPriority,
+          counsellor_admin_id: quickCounsellorId ? Number(quickCounsellorId) : undefined,
+          notes: quickNotes,
+        });
+        toast('success', 'Follow-up Scheduled', 'Follow-up added to your calendar.');
       } else {
         await api.saveTask({
           enquiry_id: quickEnquiryId ? Number(quickEnquiryId) : null,
-          task_type: 'Task',
-          title: quickTitle || 'Follow-up Task',
+          task_type: quickTaskType,
+          title: quickTitle.trim() || 'Follow-up Task',
           due_date: quickDate,
-          due_time: quickTime,
+          due_time: quickTime || null,
           duration_minutes: quickDuration,
-          priority: 'Medium',
+          priority: quickPriority,
+          counsellor_admin_id: quickCounsellorId ? Number(quickCounsellorId) : undefined,
           notes: quickNotes,
         });
-        toast('success', 'Task Added', 'Task saved to calendar.');
+        toast('success', `${quickTaskType} Added`, `${quickTaskType} saved to calendar.`);
       }
+      setAnchorDate(quickDate);
       setQuickMode(null);
-      loadCalendar();
+      await loadCalendar();
     } catch (err: any) {
       toast('error', 'Save Failed', err?.message || 'Unable to save calendar event.');
     } finally {
@@ -243,20 +284,22 @@ export const CalendarPage: React.FC = () => {
     }
   };
 
-  const overdueCount = useMemo(() => events.filter((ev) => isEventOverdue(ev)).length, [events]);
-
   const handleSaveEventEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEvent || savingEdit) return;
     setSavingEdit(true);
     try {
-      const dateChanged = editDate !== selectedEvent.date || editTime !== (selectedEvent.time || '').slice(0, 5);
+      const normalizedOldTime = (selectedEvent.time || '').slice(0, 5);
+      const normalizedNewTime = (editTime || '').slice(0, 5);
+      const dateChanged = editDate !== selectedEvent.date || normalizedNewTime !== normalizedOldTime;
       if (selectedEvent.source_type === 'followup') {
         const nextStatus = dateChanged && editStatus === 'Pending' ? 'Rescheduled' : editStatus;
         await api.updateFollowup({
           id: selectedEvent.source_id,
           scheduled_date: editDate,
-          scheduled_time: editTime,
+          scheduled_time: normalizedNewTime || null,
+          followup_type: editFollowupType,
+          priority: editPriority,
           status: nextStatus,
           notes: editNotes,
         });
@@ -267,7 +310,7 @@ export const CalendarPage: React.FC = () => {
           enquiry_id: selectedEvent.enquiry_id,
           title: editTitle.trim() || selectedEvent.title,
           meeting_date: editDate,
-          meeting_time: editTime,
+          meeting_time: normalizedNewTime || '11:00',
           duration_minutes: editDuration,
           meet_url: editMeetUrl,
           status: nextStatus,
@@ -278,18 +321,20 @@ export const CalendarPage: React.FC = () => {
         await api.saveTask({
           id: selectedEvent.source_id,
           enquiry_id: selectedEvent.enquiry_id || null,
+          task_type: selectedEvent.task_type === 'Reminder' ? 'Reminder' : 'Task',
           title: editTitle.trim() || selectedEvent.title,
           due_date: editDate,
-          due_time: editTime,
+          due_time: normalizedNewTime || null,
           duration_minutes: editDuration,
-          priority: selectedEvent.priority || 'Medium',
+          priority: editPriority,
           status: nextStatus,
           notes: editNotes,
         });
       }
       toast('success', 'Schedule Updated', 'Calendar event has been updated.');
+      setAnchorDate(editDate);
       setSelectedEvent(null);
-      loadCalendar();
+      await loadCalendar();
     } catch (err: any) {
       toast('error', 'Update Failed', err?.message || 'Unable to update calendar event.');
     } finally {
@@ -297,57 +342,82 @@ export const CalendarPage: React.FC = () => {
     }
   };
 
-  const handleMarkEventCompleted = async () => {
-    if (!selectedEvent || savingEdit) return;
-    setSavingEdit(true);
+  const handleMarkEventCompleted = async (ev: CalendarEvent, customNotes?: string) => {
+    setBusyEventUid(ev.uid);
     try {
-      if (selectedEvent.source_type === 'followup') {
-        await api.completeFollowup(selectedEvent.source_id, editNotes || 'Completed from calendar');
-      } else if (selectedEvent.source_type === 'meeting') {
+      if (ev.source_type === 'followup') {
+        await api.completeFollowup(ev.source_id, customNotes ?? (ev.notes || 'Completed from calendar'));
+      } else if (ev.source_type === 'meeting') {
         await api.saveMeeting({
-          id: selectedEvent.source_id,
-          enquiry_id: selectedEvent.enquiry_id,
-          title: editTitle.trim() || selectedEvent.title,
-          meeting_date: editDate,
-          meeting_time: editTime,
-          duration_minutes: editDuration,
-          meet_url: editMeetUrl,
-          status: 'Completed',
-          notes: editNotes,
+          id: ev.source_id,
+          action: 'complete',
+          notes: customNotes ?? ev.notes ?? undefined,
         });
       } else {
         await api.saveTask({
-          id: selectedEvent.source_id,
+          id: ev.source_id,
           action: 'complete',
-          notes: editNotes,
+          notes: customNotes ?? ev.notes ?? undefined,
         });
       }
-      toast('success', 'Marked Completed', `${selectedEvent.title} is now completed.`);
-      setSelectedEvent(null);
-      loadCalendar();
+      toast('success', 'Marked Completed', `${ev.title} is now completed.`);
+      if (selectedEvent?.uid === ev.uid) {
+        setSelectedEvent(null);
+      }
+      await loadCalendar();
     } catch (err: any) {
       toast('error', 'Action Failed', err?.message || 'Unable to mark event completed.');
     } finally {
-      setSavingEdit(false);
+      setBusyEventUid(null);
+    }
+  };
+
+  const handleCancelMeeting = async (ev: CalendarEvent) => {
+    if (ev.source_type !== 'meeting') return;
+    setBusyEventUid(ev.uid);
+    try {
+      await api.saveMeeting({ id: ev.source_id, action: 'cancel' });
+      toast('success', 'Meeting Cancelled', `${ev.title} marked as cancelled.`);
+      if (selectedEvent?.uid === ev.uid) {
+        setSelectedEvent(null);
+      }
+      await loadCalendar();
+    } catch (err: any) {
+      toast('error', 'Cancel Failed', err?.message || 'Unable to cancel meeting.');
+    } finally {
+      setBusyEventUid(null);
     }
   };
 
   const icsUrl = api.buildCalendarIcsUrl({
     date_from: range.from,
     date_to: range.to,
-    type: typeFilter,
-    status: statusFilter,
+    event_type: typeFilter !== 'all' ? typeFilter : undefined,
+    status: statusFilter !== 'all' ? statusFilter : undefined,
     counsellor_id: counsellorFilter || undefined,
   });
 
   const badgeStyle = (ev: CalendarEvent) => {
-    if (isEventOverdue(ev)) {
+    if (isCalendarEventOverdue(ev)) {
       return 'bg-red-50 text-red-900 border-red-300 dark:bg-red-950/50 dark:text-red-200 dark:border-red-800';
     }
-    if (ev.source_type === 'meeting') return 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-800';
-    if (ev.source_type === 'task') return 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800';
-    return 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-200 dark:border-blue-800';
+    if (ev.source_type === 'meeting') {
+      return 'bg-purple-50 text-purple-900 border-purple-200 dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-800';
+    }
+    if (ev.source_type === 'task') {
+      return 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800';
+    }
+    return 'bg-blue-50 text-blue-900 border-blue-200 dark:bg-blue-950/50 dark:text-blue-200 dark:border-blue-800';
   };
+
+  const scrollToDailySchedule = () => {
+    const el = document.getElementById('selected-date-schedule');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const today = todayIsoDate();
 
   return (
     <AdminLayout
@@ -355,22 +425,36 @@ export const CalendarPage: React.FC = () => {
       breadcrumb="Calendar"
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openQuickCreate('meeting')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
-          >
-            <Video className="h-3.5 w-3.5" />
-            Schedule Meet
-          </button>
-          <button
-            type="button"
-            onClick={() => openQuickCreate('task')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Task
-          </button>
+          {canScheduleMeet && (
+            <button
+              type="button"
+              onClick={() => openQuickCreate('meeting')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+            >
+              <Video className="h-3.5 w-3.5" />
+              Schedule Meet
+            </button>
+          )}
+          {canAddTask && (
+            <button
+              type="button"
+              onClick={() => openQuickCreate('task')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Task
+            </button>
+          )}
+          {canAddFollowup && (
+            <button
+              type="button"
+              onClick={() => openQuickCreate('followup')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+            >
+              <PhoneCall className="h-3.5 w-3.5" />
+              Add Follow-up
+            </button>
+          )}
           <a
             href={icsUrl}
             download
@@ -384,7 +468,7 @@ export const CalendarPage: React.FC = () => {
     >
       {/* Toolbar & Filters */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => shiftRange(-1)}
@@ -410,24 +494,32 @@ export const CalendarPage: React.FC = () => {
           </button>
           <input
             type="date"
+            aria-label="Select anchor date"
             value={anchorDate}
             onChange={(e) => e.target.value && setAnchorDate(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-800"
           />
-          <span className="hidden sm:inline font-mono-tabular text-xs text-slate-500">
+          <span className="hidden sm:inline text-xs font-semibold text-slate-700 dark:text-slate-200">
+            {view === 'month' ? formatMonthYearTitle(anchorDate) : ''}
+          </span>
+          <span className="hidden md:inline font-mono-tabular text-xs text-slate-500">
             {range.from} to {range.to} (IST)
           </span>
           {overdueCount > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === 'Overdue' ? 'all' : 'Overdue')}
+              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+            >
               <AlertTriangle className="h-3.5 w-3.5" />
               <span className="font-mono-tabular">{overdueCount}</span> Overdue
-            </span>
+            </button>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
-            {(['day', 'week', 'month'] as CalView[]).map((v) => (
+            {(['day', 'week', 'month'] as CalendarViewMode[]).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -444,6 +536,7 @@ export const CalendarPage: React.FC = () => {
           </div>
 
           <select
+            aria-label="Filter by event type"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
@@ -451,17 +544,19 @@ export const CalendarPage: React.FC = () => {
             <option value="all">All Event Types</option>
             <option value="followup">Follow-ups</option>
             <option value="meeting">Google Meets</option>
-            <option value="task">Tasks & Reminders</option>
+            <option value="task">Tasks &amp; Reminders</option>
           </select>
 
           <select
+            aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
           >
             <option value="all">All Statuses</option>
-            <option value="Pending">Pending</option>
-            <option value="Scheduled">Scheduled</option>
+            <option value="Pending">Pending / Open</option>
+            <option value="Overdue">Overdue</option>
+            <option value="Scheduled">Scheduled (Meets)</option>
             <option value="Completed">Completed</option>
             <option value="Rescheduled">Rescheduled</option>
             <option value="Cancelled">Cancelled</option>
@@ -469,6 +564,7 @@ export const CalendarPage: React.FC = () => {
 
           {counsellors.length > 0 && (
             <select
+              aria-label="Filter by counsellor"
               value={counsellorFilter}
               onChange={(e) => setCounsellorFilter(e.target.value)}
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
@@ -498,45 +594,81 @@ export const CalendarPage: React.FC = () => {
         <div className="xl:col-span-3">
           {view === 'day' ? (
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-              <div className="mb-4 flex items-center justify-between">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <CalendarIcon className="h-4 w-4 text-[var(--crm-primary)]" />
-                  Schedule for {anchorDate} ({(eventsByDate[anchorDate] || []).length} events)
+                  Schedule for <span className="font-mono-tabular">{anchorDate}</span> ({selectedDateFilteredEvents.length} events)
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => openQuickCreate('meeting', anchorDate)}
-                  className="text-xs font-semibold text-[var(--crm-primary)] hover:underline"
-                >
-                  + Schedule on this day
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canScheduleMeet && (
+                    <button
+                      type="button"
+                      onClick={() => openQuickCreate('meeting', anchorDate)}
+                      className="text-xs font-semibold text-[var(--crm-primary)] hover:underline"
+                    >
+                      + Schedule Meet
+                    </button>
+                  )}
+                  {canAddTask && (
+                    <button
+                      type="button"
+                      onClick={() => openQuickCreate('task', anchorDate)}
+                      className="text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                    >
+                      + Add Task
+                    </button>
+                  )}
+                  {canAddFollowup && (
+                    <button
+                      type="button"
+                      onClick={() => openQuickCreate('followup', anchorDate)}
+                      className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                    >
+                      + Add Follow-up
+                    </button>
+                  )}
+                </div>
               </div>
-              {(eventsByDate[anchorDate] || []).length === 0 ? (
-                <div className="py-10 text-center">
+
+              {selectedDateFilteredEvents.length === 0 ? (
+                <div className="py-8 text-center">
                   <p className="text-sm text-slate-500 dark:text-slate-400">
                     No follow-ups, meetings, or tasks scheduled for {anchorDate}.
                   </p>
                   <div className="mt-3 flex flex-wrap justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openQuickCreate('meeting', anchorDate)}
-                      className="rounded-lg bg-[var(--crm-primary)] px-3 py-2 text-xs font-semibold text-white"
-                    >
-                      + Schedule Meet
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openQuickCreate('task', anchorDate)}
-                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                    >
-                      + Add Task
-                    </button>
+                    {canScheduleMeet && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickCreate('meeting', anchorDate)}
+                        className="rounded-lg bg-[var(--crm-primary)] px-3 py-2 text-xs font-semibold text-white"
+                      >
+                        + Schedule Meet
+                      </button>
+                    )}
+                    {canAddTask && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickCreate('task', anchorDate)}
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                      >
+                        + Add Task
+                      </button>
+                    )}
+                    {canAddFollowup && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickCreate('followup', anchorDate)}
+                        className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                      >
+                        + Add Follow-up
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {(eventsByDate[anchorDate] || []).map((ev) => {
-                    const overdue = isEventOverdue(ev);
+                  {selectedDateFilteredEvents.map((ev) => {
+                    const overdue = isCalendarEventOverdue(ev);
                     return (
                       <button
                         key={ev.uid}
@@ -546,7 +678,9 @@ export const CalendarPage: React.FC = () => {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono-tabular text-xs font-bold">{ev.time?.slice(0, 5)}</span>
+                            <span className="font-mono-tabular text-xs font-bold">
+                              {ev.time ? ev.time.slice(0, 5) : 'All Day'}
+                            </span>
                             <span className="text-sm font-semibold">{ev.title}</span>
                             <span className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase bg-white/70 dark:bg-black/25">
                               {ev.source_type}
@@ -558,17 +692,47 @@ export const CalendarPage: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <span className="text-xs font-medium">{ev.status} · {ev.duration_minutes}m</span>
+                          <span className="font-mono-tabular text-xs font-medium">
+                            {overdue ? 'Overdue' : ev.display_status || ev.status} · {ev.duration_minutes}m
+                          </span>
                         </div>
                         {(ev.learner_name || ev.counsellor_name) && (
                           <div className="mt-1 text-xs opacity-85">
-                            {ev.learner_name ? `Learner: ${ev.learner_name}` : ''}{' '}
-                            {ev.counsellor_name ? `· Counsellor: ${ev.counsellor_name}` : ''}
+                            {ev.learner_name ? `Learner: ${ev.learner_name}` : ''}
+                            {ev.course_name ? ` · ${ev.course_name}` : ''}
+                            {ev.counsellor_name ? ` · Counsellor: ${ev.counsellor_name}` : ''}
                           </div>
                         )}
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Quick Time Slots Strip in Day View */}
+              {(canScheduleMeet || canAddTask || canAddFollowup) && (
+                <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
+                  <div className="mb-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Click a time slot to quick-schedule on {anchorDate} (IST):
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                    {DAY_TIME_SLOTS.map((slotTime) => (
+                      <button
+                        key={slotTime}
+                        type="button"
+                        onClick={() =>
+                          openQuickCreate(
+                            canScheduleMeet ? 'meeting' : canAddTask ? 'task' : 'followup',
+                            anchorDate,
+                            slotTime
+                          )
+                        }
+                        className="rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5 font-mono-tabular text-xs font-medium text-slate-700 hover:border-[var(--crm-primary)] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200"
+                      >
+                        + {slotTime}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -584,58 +748,91 @@ export const CalendarPage: React.FC = () => {
               <div className="grid min-w-[720px] grid-cols-7 divide-x divide-y divide-slate-200 dark:divide-slate-800">
                 {range.days.map((day) => {
                   const dayEvents = eventsByDate[day] || [];
-                  const isToday = day === todayIsoDate();
+                  const isToday = day === today;
                   const isSelected = day === anchorDate;
+                  const isOtherMonth = view === 'month' && day.slice(0, 7) !== anchorDate.slice(0, 7);
                   return (
                     <div
                       key={day}
-                      className={`min-h-[120px] p-2 ${
-                        isSelected ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''
+                      onClick={() => setAnchorDate(day)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setAnchorDate(day);
+                        }
+                      }}
+                      aria-label={`Select date ${day}`}
+                      aria-pressed={isSelected}
+                      className={`min-h-[124px] cursor-pointer p-2 transition-colors ${
+                        isSelected
+                          ? 'bg-blue-50/70 ring-1 ring-inset ring-[var(--crm-primary)]/60 dark:bg-blue-950/30'
+                          : isOtherMonth
+                            ? 'bg-slate-50/60 hover:bg-slate-100/60 dark:bg-slate-950/30 dark:hover:bg-slate-800/40'
+                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/30'
                       }`}
                     >
                       <div className="mb-1.5 flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => setAnchorDate(day)}
-                          className={`rounded-md px-1.5 py-0.5 text-xs font-bold ${
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-mono-tabular text-xs font-bold ${
                             isToday
                               ? 'bg-[var(--crm-primary)] text-white'
-                              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                              : isSelected
+                                ? 'bg-blue-100 text-blue-900 dark:bg-blue-900/60 dark:text-blue-100'
+                                : isOtherMonth
+                                  ? 'text-slate-400 dark:text-slate-500'
+                                  : 'text-slate-700 dark:text-slate-200'
                           }`}
                         >
                           {day.slice(8)}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openQuickCreate('meeting', day)}
-                          title={`Schedule on ${day}`}
-                          className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
-                        >
-                          <CalendarPlus className="h-3.5 w-3.5" />
-                        </button>
+                        </span>
+                        {(canScheduleMeet || canAddTask || canAddFollowup) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAnchorDate(day);
+                              openQuickCreate(
+                                canScheduleMeet ? 'meeting' : canAddTask ? 'task' : 'followup',
+                                day
+                              );
+                            }}
+                            title={`Schedule on ${day}`}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                       <div className="space-y-1">
                         {dayEvents.slice(0, 4).map((ev) => {
-                          const overdue = isEventOverdue(ev);
+                          const overdue = isCalendarEventOverdue(ev);
+                          const timeLabel = ev.time ? ev.time.slice(0, 5) : 'All Day';
                           return (
                             <button
                               key={ev.uid}
                               type="button"
-                              onClick={() => openEventModal(ev)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAnchorDate(day);
+                                openEventModal(ev);
+                              }}
                               className={`block w-full truncate rounded border px-1.5 py-1 text-left text-[11px] font-medium ${badgeStyle(ev)}`}
-                              title={`${overdue ? '[OVERDUE] ' : ''}${ev.time?.slice(0, 5)} ${ev.title}`}
+                              title={`${overdue ? '[OVERDUE] ' : ''}${timeLabel} ${ev.title}`}
                             >
                               {overdue && <span className="mr-1 font-bold text-red-700 dark:text-red-300">!</span>}
-                              <span className="font-mono-tabular">{ev.time?.slice(0, 5)}</span> {ev.title}
+                              <span className="font-mono-tabular">{timeLabel}</span> {ev.title}
                             </button>
                           );
                         })}
                         {dayEvents.length > 4 && (
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setAnchorDate(day);
-                              setView('day');
+                              scrollToDailySchedule();
                             }}
                             className="w-full text-left text-[11px] font-semibold text-[var(--crm-primary)] hover:underline"
                           >
@@ -656,10 +853,10 @@ export const CalendarPage: React.FC = () => {
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Clock className="h-4 w-4 text-emerald-600" />
-              Free 30+ min Slots ({anchorDate})
+              Free 30+ min Slots (<span className="font-mono-tabular">{anchorDate}</span>)
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Working window: 09:00 – 21:00 IST. Click a slot to schedule a Meet.
+              Working window: 09:00 – 21:00 IST. Click a slot to schedule.
             </p>
             <div className="mt-3 space-y-2">
               {freeSlots.length === 0 ? (
@@ -669,13 +866,20 @@ export const CalendarPage: React.FC = () => {
                   <button
                     key={i}
                     type="button"
-                    onClick={() => openQuickCreate('meeting', anchorDate, slot.start)}
-                    className="flex w-full items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
+                    disabled={!canScheduleMeet && !canAddTask && !canAddFollowup}
+                    onClick={() =>
+                      openQuickCreate(
+                        canScheduleMeet ? 'meeting' : canAddTask ? 'task' : 'followup',
+                        anchorDate,
+                        slot.start
+                      )
+                    }
+                    className="flex w-full items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
                   >
-                    <span>
+                    <span className="font-mono-tabular">
                       {slot.start} – {slot.end}
                     </span>
-                    <span>{slot.duration_minutes}m free</span>
+                    <span className="font-mono-tabular">{slot.duration_minutes}m free</span>
                   </button>
                 ))
               )}
@@ -692,18 +896,48 @@ export const CalendarPage: React.FC = () => {
                 <span className="h-3 w-3 rounded bg-purple-500" /> Google Meets
               </div>
               <div className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded bg-emerald-500" /> Tasks & Reminders
+                <span className="h-3 w-3 rounded bg-emerald-500" /> Tasks &amp; Reminders
               </div>
               <div className="flex items-center gap-2">
                 <span className="h-3 w-3 rounded bg-red-600" /> Overdue Event
               </div>
             </div>
             <p className="mt-3 text-[11px] text-slate-500">
-              Click any calendar item to view details, reschedule date/time, or mark it completed directly.
+              Click any date cell to inspect its full schedule below, or click any event to edit, reschedule, or complete it.
             </p>
           </div>
         </div>
       </div>
+
+      {/* Selected Date – Daily Schedule & Events Panel */}
+      <SelectedDateSchedulePanel
+        selectedDate={anchorDate}
+        rawDayEventsCount={rawDayEvents.length}
+        filteredDayEvents={selectedDateFilteredEvents}
+        summary={selectedDateSummary}
+        loading={loading}
+        typeFilter={typeFilter}
+        statusFilter={statusFilter}
+        counsellorFilter={counsellorFilter}
+        counsellors={counsellors}
+        canScheduleMeet={canScheduleMeet}
+        canAddTask={canAddTask}
+        canAddFollowup={canAddFollowup}
+        busyEventUid={busyEventUid}
+        onTypeFilterChange={setTypeFilter}
+        onStatusFilterChange={setStatusFilter}
+        onCounsellorFilterChange={setCounsellorFilter}
+        onResetFilters={() => {
+          setTypeFilter('all');
+          setStatusFilter('all');
+          setCounsellorFilter('');
+        }}
+        onQuickCreate={openQuickCreate}
+        onOpenEvent={openEventModal}
+        onQuickComplete={(ev) => handleMarkEventCompleted(ev)}
+        onCancelMeeting={handleCancelMeeting}
+        onOpenProfile={(eid) => navigate(`/enquiries/${eid}`)}
+      />
 
       {/* Inline View / Edit / Reschedule Event Modal */}
       {selectedEvent && (
@@ -721,9 +955,9 @@ export const CalendarPage: React.FC = () => {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    {selectedEvent.source_type} · {selectedEvent.status}
+                    {selectedEvent.source_type} · {selectedEvent.display_status || selectedEvent.status}
                   </span>
-                  {isEventOverdue(selectedEvent) && (
+                  {isCalendarEventOverdue(selectedEvent) && (
                     <span className="inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
                       <AlertTriangle className="h-2.5 w-2.5" />
                       Overdue
@@ -737,6 +971,7 @@ export const CalendarPage: React.FC = () => {
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     {selectedEvent.learner_name ? `${selectedEvent.learner_name}` : ''}
                     {selectedEvent.enquiry_code ? ` (${selectedEvent.enquiry_code})` : ''}
+                    {selectedEvent.course_name ? ` · ${selectedEvent.course_name}` : ''}
                     {selectedEvent.counsellor_name ? ` · ${selectedEvent.counsellor_name}` : ''}
                   </p>
                 )}
@@ -781,11 +1016,11 @@ export const CalendarPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Time *
+                  Time {selectedEvent.source_type === 'meeting' ? '*' : '(optional)'}
                 </label>
                 <input
                   type="time"
-                  required
+                  required={selectedEvent.source_type === 'meeting'}
                   value={editTime}
                   onChange={(e) => setEditTime(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-mono-tabular dark:border-slate-700 dark:bg-slate-800"
@@ -804,8 +1039,8 @@ export const CalendarPage: React.FC = () => {
                     <>
                       <option value="Scheduled">Scheduled</option>
                       <option value="Rescheduled">Rescheduled</option>
+                      <option value="In Progress">In Progress</option>
                       <option value="Completed">Completed</option>
-                      <option value="No Show">No Show</option>
                       <option value="Cancelled">Cancelled</option>
                     </>
                   ) : (
@@ -826,35 +1061,68 @@ export const CalendarPage: React.FC = () => {
               <span className="text-slate-500 dark:text-slate-400">Quick reschedule:</span>
               <button
                 type="button"
-                onClick={() => setEditDate(addDays(todayIsoDate(), 1))}
+                onClick={() => setEditDate(addDaysIso(todayIsoDate(), 1))}
                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 Tomorrow
               </button>
               <button
                 type="button"
-                onClick={() => setEditDate(addDays(editDate || todayIsoDate(), 1))}
+                onClick={() => setEditDate(addDaysIso(editDate || todayIsoDate(), 1))}
                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 +1 Day
               </button>
               <button
                 type="button"
-                onClick={() => setEditDate(addDays(editDate || todayIsoDate(), 3))}
+                onClick={() => setEditDate(addDaysIso(editDate || todayIsoDate(), 3))}
                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 +3 Days
               </button>
               <button
                 type="button"
-                onClick={() => setEditDate(addDays(editDate || todayIsoDate(), 7))}
+                onClick={() => setEditDate(addDaysIso(editDate || todayIsoDate(), 7))}
                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 +1 Week
               </button>
             </div>
 
-            {selectedEvent.source_type !== 'followup' && (
+            {selectedEvent.source_type === 'followup' ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Follow-up Channel
+                  </label>
+                  <select
+                    value={editFollowupType}
+                    onChange={(e) => setEditFollowupType(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="Call">Call</option>
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Email">Email</option>
+                    <option value="In-Person">In-Person</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Priority
+                  </label>
+                  <select
+                    value={editPriority}
+                    onChange={(e) => setEditPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+            ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -869,7 +1137,7 @@ export const CalendarPage: React.FC = () => {
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono-tabular dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
-                {selectedEvent.source_type === 'meeting' && (
+                {selectedEvent.source_type === 'meeting' ? (
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                       Google Meet URL
@@ -881,6 +1149,21 @@ export const CalendarPage: React.FC = () => {
                       placeholder="https://meet.google.com/..."
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                     />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Priority
+                    </label>
+                    <select
+                      value={editPriority}
+                      onChange={(e) => setEditPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      <option value="High">High</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Low">Low</option>
+                    </select>
                   </div>
                 )}
               </div>
@@ -906,7 +1189,7 @@ export const CalendarPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      const eid = selectedEvent.enquiry_id;
+                      const eid = selectedEvent.enquiry_id!;
                       setSelectedEvent(null);
                       navigate(`/enquiries/${eid}`);
                     }}
@@ -929,41 +1212,52 @@ export const CalendarPage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {selectedEvent.status !== 'Completed' && (
+                {selectedEvent.status !== 'Completed' && !isReadOnly && (
                   <button
                     type="button"
-                    disabled={savingEdit}
-                    onClick={handleMarkEventCompleted}
+                    disabled={savingEdit || busyEventUid === selectedEvent.uid}
+                    onClick={() => handleMarkEventCompleted(selectedEvent, editNotes)}
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Mark Done
                   </button>
                 )}
-                <button
-                  type="submit"
-                  disabled={savingEdit}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {savingEdit ? 'Saving...' : 'Save Changes'}
-                </button>
+                {!isReadOnly && (
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[var(--crm-primary)] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingEdit ? 'Saving...' : 'Save Changes'}
+                  </button>
+                )}
               </div>
             </div>
           </form>
         </div>
       )}
 
-      {/* Quick Schedule Meeting / Add Task Modal */}
+      {/* Quick Schedule Meeting / Add Task / Add Follow-up Modal */}
       {quickMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick schedule event"
+        >
           <form
             onSubmit={handleSaveQuick}
             className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-3"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {quickMode === 'meeting' ? 'Schedule Google Meet' : 'Add Task / Reminder'}
+                {quickMode === 'meeting'
+                  ? 'Schedule Google Meet'
+                  : quickMode === 'followup'
+                    ? 'Schedule Follow-up'
+                    : 'Add Task / Reminder'}
               </h3>
               <button
                 type="button"
@@ -973,14 +1267,61 @@ export const CalendarPage: React.FC = () => {
                 Cancel
               </button>
             </div>
+
+            {/* Quick Mode Switcher */}
+            <div className="inline-flex w-full rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              {canScheduleMeet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickMode('meeting');
+                    if (!quickTime) setQuickTime('11:00');
+                  }}
+                  className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold ${
+                    quickMode === 'meeting'
+                      ? 'bg-white text-purple-700 shadow-sm dark:bg-slate-900 dark:text-purple-300'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Google Meet
+                </button>
+              )}
+              {canAddTask && (
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('task')}
+                  className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold ${
+                    quickMode === 'task'
+                      ? 'bg-white text-emerald-700 shadow-sm dark:bg-slate-900 dark:text-emerald-300'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Task / Reminder
+                </button>
+              )}
+              {canAddFollowup && (
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('followup')}
+                  className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold ${
+                    quickMode === 'followup'
+                      ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-blue-300'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Follow-up
+                </button>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                {quickMode === 'meeting' ? 'Select Learner Enquiry *' : 'Link Enquiry (Optional)'}
+                {quickMode === 'task' ? 'Link Enquiry (Optional)' : 'Select Learner Enquiry *'}
               </label>
               <select
                 value={quickEnquiryId}
                 onChange={(e) => setQuickEnquiryId(e.target.value)}
-                required={quickMode === 'meeting'}
+                required={quickMode !== 'task'}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               >
                 {quickMode === 'task' && <option value="">— No linked enquiry —</option>}
@@ -991,18 +1332,89 @@ export const CalendarPage: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Title *</label>
-              <input
-                type="text"
-                required
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder={quickMode === 'meeting' ? 'Course Counselling Meet' : 'Send revised fee quote'}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
+
+            {quickMode === 'task' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Type
+                  </label>
+                  <select
+                    value={quickTaskType}
+                    onChange={(e) => setQuickTaskType(e.target.value as 'Task' | 'Reminder')}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="Task">Task</option>
+                    <option value="Reminder">Reminder</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Priority
+                  </label>
+                  <select
+                    value={quickPriority}
+                    onChange={(e) => setQuickPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {quickMode === 'followup' ? (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Follow-up Channel
+                  </label>
+                  <select
+                    value={quickFollowupType}
+                    onChange={(e) => setQuickFollowupType(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="Call">Call</option>
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Email">Email</option>
+                    <option value="In-Person">In-Person</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Priority
+                  </label>
+                  <select
+                    value={quickPriority}
+                    onChange={(e) => setQuickPriority(e.target.value as 'High' | 'Medium' | 'Low')}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickTitle}
+                  onChange={(e) => setQuickTitle(e.target.value)}
+                  placeholder={quickMode === 'meeting' ? 'Course Counselling Meet' : 'Send revised fee quote'}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            )}
+
+            <div className={`grid gap-2 ${quickMode === 'followup' ? 'grid-cols-2' : 'grid-cols-3'}`}>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Date</label>
                 <input
@@ -1010,31 +1422,58 @@ export const CalendarPage: React.FC = () => {
                   required
                   value={quickDate}
                   onChange={(e) => setQuickDate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Time</label>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Time {quickMode === 'meeting' ? '*' : '(optional)'}
+                </label>
                 <input
                   type="time"
-                  required
+                  required={quickMode === 'meeting'}
                   value={quickTime}
                   onChange={(e) => setQuickTime(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Duration (m)</label>
-                <input
-                  type="number"
-                  min={5}
-                  max={240}
-                  value={quickDuration}
-                  onChange={(e) => setQuickDuration(Number(e.target.value) || 30)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
+              {quickMode !== 'followup' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Duration (m)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={quickDuration}
+                    onChange={(e) => setQuickDuration(Number(e.target.value) || 30)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-tabular text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+              )}
             </div>
+
+            {counsellors.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Assign Counsellor (Optional)
+                </label>
+                <select
+                  value={quickCounsellorId}
+                  onChange={(e) => setQuickCounsellorId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="">Default / Self</option>
+                  {counsellors.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {quickMode === 'meeting' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
