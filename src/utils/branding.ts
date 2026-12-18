@@ -169,6 +169,9 @@ export function buildRouteTitle(route: string, branding: ResolvedBranding, login
   if (clean === '/admin/reports' || clean === '/reports') {
     return `Reports | ${branding.browserTabTitle}`;
   }
+  if (clean === '/admin/staff-profiles' || clean === '/staff-profiles') {
+    return `Multi-User Profile | ${branding.browserTabTitle}`;
+  }
   if (clean === '/admin/settings' || clean === '/settings' || clean === '/admin/counsellors' || clean === '/counsellors') {
     return `Settings | ${branding.browserTabTitle}`;
   }

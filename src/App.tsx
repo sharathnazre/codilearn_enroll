@@ -54,6 +54,9 @@ const FeesPage = lazy(() =>
 const CouponsReferralsPage = lazy(() =>
   import('./pages/admin/CouponsReferralsPage').then((m) => ({ default: m.CouponsReferralsPage }))
 );
+const MultiUserProfilePage = lazy(() =>
+  import('./pages/admin/MultiUserProfilePage').then((m) => ({ default: m.MultiUserProfilePage }))
+);
 const StudentRegistrationPage = lazy(() =>
   import('./pages/StudentRegistrationPage').then((m) => ({ default: m.StudentRegistrationPage }))
 );
@@ -84,6 +87,7 @@ const PROTECTED_SHORT_PREFIXES = [
   '/courses',
   '/counsellors',
   '/reports',
+  '/staff-profiles',
   '/settings',
   '/diagnostics',
 ];
@@ -200,6 +204,8 @@ const RouterView: React.FC = () => {
       content = <SettingsPage initialTab="users" />;
     } else if (route === '/admin/reports' || route === '/reports') {
       content = <ReportsImportPage />;
+    } else if (route === '/admin/staff-profiles' || route === '/staff-profiles') {
+      content = <MultiUserProfilePage />;
     } else if (route === '/admin/settings' || route === '/settings') {
       content = <SettingsPage />;
     } else if (route === '/admin/diagnostics' || route === '/diagnostics') {

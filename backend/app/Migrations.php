@@ -76,6 +76,8 @@ final class Migrations
         'crm_referral_attributions',
         'crm_coupon_audit_logs',
         'crm_coupon_invitations',
+        'crm_referral_visits',
+        'crm_staff_targets',
     ];
 
     public static function getExistingTables(PDO $pdo): array
@@ -1176,6 +1178,95 @@ final class Migrations
                     $db->exec(
                         "ALTER TABLE `crm_coupons`
                          ADD COLUMN `max_usage_per_student` INT UNSIGNED NULL DEFAULT NULL AFTER `usage_limit`"
+                    );
+                }
+            }
+        );
+
+        // Step 16: Admin-Only Multi-User Profile, Lead Assignment History, Junk Status & Staff Targets (v2026_12_18_0016)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_18_0016_multi_user_profile_targets',
+            'Add Junk status, crm_staff_targets table, assignment transition history columns, attribution policy, and Admin-only Multi-User Profile permissions',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_18_multi_user_profile_targets.sql';
+                if (!is_file($migrationPath)) {
+                    throw new \RuntimeException('database/migrations/2026_12_18_multi_user_profile_targets.sql is missing.');
+                }
+                $sql = (string)file_get_contents($migrationPath);
+                $lines = preg_split('/\R/', $sql) ?: [];
+                $buffer = '';
+                foreach ($lines as $line) {
+                    $trimmed = trim($line);
+                    if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                        continue;
+                    }
+                    $buffer .= $line . "\n";
+                    if (str_ends_with($trimmed, ';')) {
+                        $stmtSql = trim($buffer);
+                        $buffer = '';
+                        if ($stmtSql !== '') {
+                            $db->exec($stmtSql);
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    $db->exec(trim($buffer));
+                }
+
+                $colChk = $db->prepare(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c"
+                );
+                $hasCol = static function (string $tbl, string $col) use ($colChk): bool {
+                    $colChk->execute([':t' => $tbl, ':c' => $col]);
+                    return (int)$colChk->fetchColumn() > 0;
+                };
+
+                if (!$hasCol('crm_enquiry_assignments', 'previous_counsellor_admin_id')) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enquiry_assignments`
+                         ADD COLUMN `previous_counsellor_admin_id` INT UNSIGNED NULL AFTER `enquiry_id`"
+                    );
+                }
+                if (!$hasCol('crm_enquiry_assignments', 'assignment_type')) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enquiry_assignments`
+                         ADD COLUMN `assignment_type` ENUM('assign','reassign','bulk_assign') NOT NULL DEFAULT 'assign' AFTER `assigned_by_admin_id`"
+                    );
+                }
+                if (!$hasCol('crm_enquiry_assignments', 'assignment_date')) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enquiry_assignments`
+                         ADD COLUMN `assignment_date` DATE NULL AFTER `assignment_type`"
+                    );
+                }
+                if (!$hasCol('crm_admins', 'avatar_url')) {
+                    $db->exec(
+                        "ALTER TABLE `crm_admins`
+                         ADD COLUMN `avatar_url` VARCHAR(500) NULL AFTER `phone`"
+                    );
+                }
+
+                $idxChk = $db->prepare(
+                    "SELECT COUNT(*) FROM information_schema.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND INDEX_NAME = :idx"
+                );
+                $hasIdx = static function (string $tbl, string $idx) use ($idxChk): bool {
+                    $idxChk->execute([':t' => $tbl, ':idx' => $idx]);
+                    return (int)$idxChk->fetchColumn() > 0;
+                };
+
+                if (!$hasIdx('crm_enquiry_assignments', 'idx_crm_ea_counsellor_at')) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enquiry_assignments`
+                         ADD INDEX `idx_crm_ea_counsellor_at` (`counsellor_admin_id`, `assigned_at`)"
+                    );
+                }
+                if (!$hasIdx('crm_enquiries', 'idx_crm_enq_assigned_status')) {
+                    $db->exec(
+                        "ALTER TABLE `crm_enquiries`
+                         ADD INDEX `idx_crm_enq_assigned_status` (`assigned_counsellor_id`, `status_name`, `created_at`)"
                     );
                 }
             }

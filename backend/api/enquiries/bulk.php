@@ -2,11 +2,13 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/app/Bootstrap.php';
+require_once dirname(__DIR__, 2) . '/app/StaffProfileHelper.php';
 
 use App\Auth;
 use App\Response;
 use App\SchemaCompat;
 use App\Security;
+use App\StaffProfileHelper;
 use App\Validator;
 
 Security::requireMethod('POST');
@@ -86,6 +88,9 @@ if ($action === 'status') {
 
 if ($action === 'assign') {
     Auth::requirePermission($pdo, 'enquiries.assign');
+    if (Auth::isReadOnlyRole($user)) {
+        Response::error('Read-only accounts cannot assign or reassign leads.', 403);
+    }
     $counsellorId = isset($body['counsellor_id']) && is_numeric($body['counsellor_id']) ? (int)$body['counsellor_id'] : 0;
     if ($counsellorId <= 0) {
         Response::error('Valid counsellor ID is required.', 422);
@@ -97,14 +102,20 @@ if ($action === 'assign') {
         Response::error('Selected counsellor was not found or is inactive.', 422);
     }
 
-    $params = array_merge($idParams, [':cid' => $counsellorId]);
-    $upd = $pdo->prepare("UPDATE crm_enquiries SET assigned_counsellor_id = :cid WHERE id IN ({$inClause}) AND deleted_at IS NULL");
-    $upd->execute($params);
-    $affected = $upd->rowCount();
-    $histStmt = $pdo->prepare("INSERT INTO crm_enquiry_assignments (enquiry_id, counsellor_admin_id, assigned_by_admin_id, remarks) VALUES (:eid, :cid, :aid, 'Bulk assignment')");
-    foreach ($ids as $eid) {
-        $histStmt->execute([':eid' => $eid, ':cid' => $counsellorId, ':aid' => (int)$user['id']]);
-        Auth::logActivity($pdo, $eid, (int)$user['id'], 'bulk_assigned', "Bulk assigned to {$counsellor['full_name']}");
+    $remarks = Validator::cleanString($body['remarks'] ?? 'Bulk assignment', 255) ?: 'Bulk assignment';
+    $affected = 0;
+    $pdo->beginTransaction();
+    try {
+        foreach ($ids as $eid) {
+            StaffProfileHelper::assignOrReassignLead($pdo, $eid, $counsellorId, (int)$user['id'], $remarks);
+            $affected++;
+        }
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        Response::error($e->getMessage(), 422);
     }
     Response::ok(['affected' => $affected], "Assigned {$affected} enquiries to {$counsellor['full_name']}.");
 }

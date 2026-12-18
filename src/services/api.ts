@@ -146,6 +146,7 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/courses',
   '/counsellors',
   '/reports',
+  '/staff-profiles',
   '/settings',
   '/diagnostics',
   '/admin/dashboard',
@@ -161,6 +162,7 @@ const CANONICAL_DIRECTORY_ROUTES = new Set([
   '/admin/courses',
   '/admin/counsellors',
   '/admin/reports',
+  '/admin/staff-profiles',
   '/admin/settings',
   '/admin/diagnostics',
 ]);
@@ -1121,6 +1123,28 @@ export const api = {
     });
     return `${buildApiUrl('reports/export-entity.php')}?${sp.toString()}`;
   },
+
+  // Multi-User Profile & Staff Lead Performance (Admin-Only)
+  getStaffProfilesDirectory: (query: Record<string, any> = {}) =>
+    request<any>('staff-profiles/directory.php', { query }),
+  getStaffProfileDetail: (query: Record<string, any>) =>
+    request<any>('staff-profiles/profile.php', { query }),
+  listAssignableLeads: (query: Record<string, any> = {}) =>
+    request<{ items: any[] }>('staff-profiles/leads.php', { query }),
+  assignStaffLeads: (payload: {
+    enquiry_id?: number;
+    enquiry_ids?: number[];
+    counsellor_id: number;
+    remarks?: string;
+    assignment_date?: string;
+  }) => request<any>('staff-profiles/assign.php', { method: 'POST', body: payload }),
+  saveStaffTarget: (payload: Record<string, any>) =>
+    request<any>('staff-profiles/targets.php', { method: 'POST', body: payload }),
+  updateStaffAttributionPolicy: (policy: string) =>
+    request<{ attribution_policy: string }>('staff-profiles/targets.php', {
+      method: 'POST',
+      body: { action: 'save_attribution_policy', policy },
+    }),
 
   // Diagnostics
   getDiagnosticsStatus: () => request<any>('diagnostics/status.php'),

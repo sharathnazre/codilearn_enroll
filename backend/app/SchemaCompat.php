@@ -82,7 +82,7 @@ final class SchemaCompat
         if ($status === 'converted') {
             return 100;
         }
-        if ($status === 'lost' || $status === 'not interested') {
+        if ($status === 'lost' || $status === 'not interested' || $status === 'junk') {
             return 5;
         }
 

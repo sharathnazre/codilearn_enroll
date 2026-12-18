@@ -94,6 +94,10 @@ final class SchemaInspector
         'crm_referral_visits',
     ];
 
+    public const STAFF_PROFILE_TABLES = [
+        'crm_staff_targets',
+    ];
+
     public const RUNTIME_PRIVILEGES = [
         'SELECT',
         'INSERT',
@@ -391,6 +395,24 @@ final class SchemaInspector
                 ['name' => 'visitor_hash', 'expected_type' => 'char(64)'],
                 ['name' => 'created_at', 'expected_type' => 'datetime'],
             ],
+            'crm_enquiry_assignments' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'enquiry_id', 'expected_type' => 'bigint unsigned FK'],
+                ['name' => 'previous_counsellor_admin_id', 'expected_type' => 'int unsigned NULL', 'sql_add' => 'ALTER TABLE `crm_enquiry_assignments` ADD COLUMN `previous_counsellor_admin_id` INT UNSIGNED NULL AFTER `enquiry_id`;'],
+                ['name' => 'counsellor_admin_id', 'expected_type' => 'int unsigned FK'],
+                ['name' => 'assignment_type', 'expected_type' => "enum('assign','reassign','bulk_assign')", 'sql_add' => "ALTER TABLE `crm_enquiry_assignments` ADD COLUMN `assignment_type` ENUM('assign','reassign','bulk_assign') NOT NULL DEFAULT 'assign' AFTER `assigned_by_admin_id`;"],
+                ['name' => 'assignment_date', 'expected_type' => 'date NULL', 'sql_add' => 'ALTER TABLE `crm_enquiry_assignments` ADD COLUMN `assignment_date` DATE NULL AFTER `assignment_type`;'],
+                ['name' => 'assigned_at', 'expected_type' => 'datetime'],
+            ],
+            'crm_staff_targets' => [
+                ['name' => 'id', 'expected_type' => 'bigint unsigned PK'],
+                ['name' => 'admin_id', 'expected_type' => 'int unsigned FK'],
+                ['name' => 'period_type', 'expected_type' => "enum('monthly','custom')"],
+                ['name' => 'period_label', 'expected_type' => 'varchar(80)'],
+                ['name' => 'start_date', 'expected_type' => 'date'],
+                ['name' => 'end_date', 'expected_type' => 'date'],
+                ['name' => 'is_enabled', 'expected_type' => 'tinyint(1)'],
+            ],
         ];
     }
 
@@ -422,6 +444,8 @@ final class SchemaInspector
             ['table' => 'crm_audit_logs', 'name' => 'idx_crm_audit_module_rec', 'columns' => ['module', 'record_id'], 'sql' => 'ALTER TABLE `crm_audit_logs` ADD INDEX `idx_crm_audit_module_rec` (`module`, `record_id`);'],
             ['table' => 'crm_coupon_invitations', 'name' => 'idx_crm_ci_coupon_status', 'columns' => ['coupon_id', 'status'], 'sql' => 'ALTER TABLE `crm_coupon_invitations` ADD INDEX `idx_crm_ci_coupon_status` (`coupon_id`, `status`);'],
             ['table' => 'crm_coupon_invitations', 'name' => 'idx_crm_ci_enquiry', 'columns' => ['enquiry_id'], 'sql' => 'ALTER TABLE `crm_coupon_invitations` ADD INDEX `idx_crm_ci_enquiry` (`enquiry_id`);'],
+            ['table' => 'crm_enquiry_assignments', 'name' => 'idx_crm_ea_counsellor_at', 'columns' => ['counsellor_admin_id', 'assigned_at'], 'sql' => 'ALTER TABLE `crm_enquiry_assignments` ADD INDEX `idx_crm_ea_counsellor_at` (`counsellor_admin_id`, `assigned_at`);'],
+            ['table' => 'crm_enquiries', 'name' => 'idx_crm_enq_assigned_status', 'columns' => ['assigned_counsellor_id', 'status_name', 'created_at'], 'sql' => 'ALTER TABLE `crm_enquiries` ADD INDEX `idx_crm_enq_assigned_status` (`assigned_counsellor_id`, `status_name`, `created_at`);'],
         ];
     }
 
@@ -452,7 +476,7 @@ final class SchemaInspector
 
     public static function getAllRequiredTables(): array
     {
-        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES, self::STUDENT_PORTAL_TABLES, self::COUPON_REFERRAL_TABLES));
+        return array_values(array_merge(self::CORE_TABLES, self::ADVANCED_TABLES, self::ENROLMENT_FEE_TABLES, self::STUDENT_PORTAL_TABLES, self::COUPON_REFERRAL_TABLES, self::STAFF_PROFILE_TABLES));
     }
 
     /**
@@ -1372,6 +1396,28 @@ final class SchemaInspector
             }
         }
 
+        foreach (self::STAFF_PROFILE_TABLES as $tbl) {
+            $exists = isset($tableLookup[$tbl]);
+            $tableInventory[] = [
+                'table' => $tbl,
+                'group' => 'staff_profiles',
+                'exists' => $exists,
+                'engine' => $exists ? $tableMeta[$tbl]['engine'] : null,
+                'column_count' => isset($columnsByTable[$tbl]) ? count($columnsByTable[$tbl]) : 0,
+                'index_count' => isset($indexesByTable[$tbl]) ? count($indexesByTable[$tbl]) : 0,
+            ];
+            if (!$exists) {
+                $missingEnrolmentFeeTables[] = $tbl;
+                $tableIssues[] = [
+                    'table' => $tbl,
+                    'missing' => "Table `{$tbl}`",
+                    'expected' => 'InnoDB utf8mb4 staff performance target table (v2026_12_18_0016)',
+                    'actual' => 'Table does not exist in database',
+                    'recommended_action' => 'Run additive migration v2026_12_18_0016 (CREATE TABLE IF NOT EXISTS).',
+                ];
+            }
+        }
+
         $extraTables = array_values(array_diff($existingTables, $allRequiredTables));
 
         // Validate Columns (honoring aliases so equivalent names are never falsely flagged)
@@ -1543,6 +1589,9 @@ final class SchemaInspector
             '2026_12_16_0011_student_information_portal' => 'Add Student Information Collection Portal tables, settings, and verification permissions',
             '2026_12_16_0012_coupon_discount_referral' => 'Add Coupon, Discount, Scholarship Offer, Referral tracking tables, and RBAC permissions',
             '2026_12_17_0013_coupon_invitations_and_otp' => 'Add crm_coupon_invitations table, mobile OTP tracking, and 7 coupon lifecycle communication templates',
+            '2026_12_17_0014_coupon_manual_application_workflow' => 'Extend coupon assignment and invitation lifecycle statuses and manual application columns',
+            '2026_12_17_0015_referral_workflow_enhancements' => 'Add crm_referral_visits table, extended referral owner types, and max_usage_per_student limit',
+            '2026_12_18_0016_multi_user_profile_targets' => 'Add Junk status, crm_staff_targets, assignment transition history columns, attribution policy, and Admin-only Multi-User Profile permissions',
         ];
 
         $pendingVersions = [];

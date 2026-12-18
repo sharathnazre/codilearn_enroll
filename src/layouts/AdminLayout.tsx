@@ -20,6 +20,7 @@ import {
   Settings,
   Sun,
   Ticket,
+  Users,
   Video,
   Wallet,
   X,
@@ -341,6 +342,39 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
             ].filter((c) => c.show),
           },
           {
+            id: 'staff_profiles',
+            label: 'Multi-User Profile',
+            path: '/staff-profiles/',
+            icon: Users,
+            show: hasPermission('staff_profiles.view'),
+            children: [
+              {
+                id: 'staff-profiles-directory',
+                label: 'Staff Directory & Compare',
+                path: '/staff-profiles/?tab=directory',
+                show: hasPermission('staff_profiles.view'),
+                isMatch: (r: string, q: URLSearchParams) =>
+                  matchRoutePrefix(r, '/staff-profiles/', dashboardPath) && (q.get('tab') || 'directory') === 'directory',
+              },
+              {
+                id: 'staff-profiles-profile',
+                label: 'Staff Lead Workflow',
+                path: '/staff-profiles/?tab=profile',
+                show: hasPermission('staff_profiles.view'),
+                isMatch: (r: string, q: URLSearchParams) =>
+                  matchRoutePrefix(r, '/staff-profiles/', dashboardPath) && q.get('tab') === 'profile',
+              },
+              {
+                id: 'staff-profiles-assign',
+                label: 'Lead Assignment Queue',
+                path: '/staff-profiles/?tab=assign',
+                show: hasPermission('staff_profiles.view') && hasPermission('enquiries.assign') && !isReadOnly,
+                isMatch: (r: string, q: URLSearchParams) =>
+                  matchRoutePrefix(r, '/staff-profiles/', dashboardPath) && q.get('tab') === 'assign',
+              },
+            ].filter((c) => c.show),
+          },
+          {
             id: 'settings',
             label: 'Settings',
             path: '/settings/',
@@ -377,6 +411,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
     if (matchRoutePrefix(route, '/fees/', dashboardPath)) init.fees = true;
     if (matchRoutePrefix(route, '/coupons/', dashboardPath)) init.coupons = true;
     if (matchRoutePrefix(route, '/reports/', dashboardPath)) init.reports = true;
+    if (matchRoutePrefix(route, '/staff-profiles/', dashboardPath)) init.staff_profiles = true;
     return init;
   });
 
@@ -386,6 +421,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, breadcrumb, act
     if (matchRoutePrefix(route, '/fees/', dashboardPath)) updates.fees = true;
     if (matchRoutePrefix(route, '/coupons/', dashboardPath)) updates.coupons = true;
     if (matchRoutePrefix(route, '/reports/', dashboardPath)) updates.reports = true;
+    if (matchRoutePrefix(route, '/staff-profiles/', dashboardPath)) updates.staff_profiles = true;
     if (Object.keys(updates).length > 0) {
       setExpandedMenus((prev) => ({ ...prev, ...updates }));
     }

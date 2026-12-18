@@ -55,20 +55,20 @@ $upd->execute([
 ]);
 
 if (\App\SchemaCompat::hasColumn($pdo, 'crm_enquiries', 'lost_reason_id')) {
-    $isLostStage = in_array(strtolower((string)$targetStatus['name']), ['lost', 'not interested'], true);
+    $isLostOrJunkStage = in_array(strtolower((string)$targetStatus['name']), ['lost', 'not interested', 'junk'], true);
     $lostReasonId = isset($body['lost_reason_id']) && is_numeric($body['lost_reason_id']) && (int)$body['lost_reason_id'] > 0
         ? (int)$body['lost_reason_id']
         : null;
     $lostReasonNote = Validator::cleanString($body['lost_reason_note'] ?? '', 255);
 
-    if ($isLostStage && ($lostReasonId !== null || $lostReasonNote !== '')) {
+    if ($isLostOrJunkStage && ($lostReasonId !== null || $lostReasonNote !== '')) {
         $pdo->prepare("UPDATE crm_enquiries SET lost_reason_id = :lrid, lost_reason_note = :lrn WHERE id = :id")
             ->execute([
                 ':lrid' => $lostReasonId,
                 ':lrn' => $lostReasonNote !== '' ? $lostReasonNote : null,
                 ':id' => $id,
             ]);
-    } elseif (!$isLostStage) {
+    } elseif (!$isLostOrJunkStage) {
         $pdo->prepare("UPDATE crm_enquiries SET lost_reason_id = NULL, lost_reason_note = NULL WHERE id = :id")
             ->execute([':id' => $id]);
     }

@@ -1371,6 +1371,198 @@ export interface ToastMessage {
   description?: string;
 }
 
+export type StaffDatePreset =
+  | 'today'
+  | 'yesterday'
+  | 'this_week'
+  | 'this_month'
+  | 'last_month'
+  | 'custom'
+  | 'all_time';
+
+export type CollectionAttributionPolicy =
+  | 'current_enrolment_counsellor'
+  | 'original_enrolment_counsellor'
+  | 'payment_collector';
+
+export type StaffLeadBucketKey =
+  | 'new_assigned'
+  | 'attempted'
+  | 'followups'
+  | 'enrolled'
+  | 'lost'
+  | 'junk';
+
+export interface StaffMetrics {
+  total_assigned_leads: number;
+  new_leads: number;
+  attempted_leads: number;
+  followups_completed: number;
+  followups_pending: number;
+  overdue_followups: number;
+  today_followups?: number;
+  upcoming_followups?: number;
+  enrolled_students: number;
+  pending_enrolments?: number;
+  lost_leads: number;
+  junk_leads: number;
+  conversion_rate: number;
+  eligible_leads_denominator?: number;
+  total_collected_amount: number;
+  advance_collected_amount: number;
+  subsequent_collected_amount: number;
+  total_refunded_amount: number;
+  outstanding_amount: number;
+  gross_enrolment_value: number;
+  total_discount_granted: number;
+  final_payable_total: number;
+}
+
+export interface StaffTargetConfig {
+  id: number;
+  admin_id: number;
+  period_type: 'monthly' | 'custom';
+  period_label: string;
+  start_date: string;
+  end_date: string;
+  lead_assignment_target: number | null;
+  enrolment_target: number | null;
+  collection_target: number | null;
+  followup_completion_target: number | null;
+  is_enabled: boolean;
+  notes?: string | null;
+  created_by_name?: string | null;
+  updated_by_name?: string | null;
+}
+
+export interface StaffTargetMetricProgress {
+  target: number | null;
+  actual: number;
+  percent: number | null;
+}
+
+export interface StaffTargetAchievement {
+  target_id: number;
+  period_type: 'monthly' | 'custom';
+  period_label: string;
+  start_date: string;
+  end_date: string;
+  lead_assignment: StaffTargetMetricProgress;
+  enrolment: StaffTargetMetricProgress;
+  collection: StaffTargetMetricProgress;
+  followup_completion: StaffTargetMetricProgress;
+}
+
+export interface StaffDirectoryEntry {
+  id: number;
+  full_name: string;
+  username: string;
+  email: string;
+  phone?: string | null;
+  avatar_url?: string | null;
+  is_active: boolean;
+  last_login_at?: string | null;
+  created_at?: string;
+  role_id: number;
+  role_slug: RoleSlug;
+  role_name: string;
+  specialization?: string | null;
+  max_active_leads?: number | null;
+  is_available?: boolean;
+  metrics: StaffMetrics;
+  active_target: StaffTargetConfig | null;
+  target_achievement: StaffTargetAchievement | null;
+}
+
+export interface StaffDirectoryResponse {
+  migration_required?: boolean;
+  date_range: {
+    preset: StaffDatePreset;
+    date_from: string | null;
+    date_to: string | null;
+    label: string;
+  };
+  attribution_policy: CollectionAttributionPolicy;
+  roles: Array<{ id: number; slug: string; name: string }>;
+  staff: StaffDirectoryEntry[];
+  team_summary: {
+    total_staff: number;
+    active_staff: number;
+    total_leads: number;
+    unassigned_leads_all_time: number;
+    unassigned_in_range: number;
+    enrolled_students: number;
+    lost_leads: number;
+    junk_leads: number;
+    team_conversion_rate: number;
+    total_collected: number;
+    total_outstanding: number;
+  };
+  permissions_context: {
+    can_assign: boolean;
+    can_manage_targets: boolean;
+  };
+}
+
+export interface StaffAssignmentHistoryItem {
+  id: number;
+  enquiry_id: number;
+  previous_counsellor_admin_id?: number | null;
+  previous_counsellor_name?: string | null;
+  counsellor_admin_id: number;
+  new_counsellor_name?: string | null;
+  assigned_by_admin_id?: number | null;
+  assigned_by_name?: string | null;
+  assignment_type: 'assign' | 'reassign' | 'bulk_assign';
+  assignment_date?: string | null;
+  remarks?: string | null;
+  assigned_at: string;
+  enquiry_code: string;
+  student_name: string;
+  mobile_number: string;
+  status_name: string;
+}
+
+export interface StaffProfileResponse {
+  migration_required?: boolean;
+  date_range: {
+    preset: StaffDatePreset;
+    date_from: string | null;
+    date_to: string | null;
+    label: string;
+  };
+  attribution_policy: CollectionAttributionPolicy;
+  staff: Omit<StaffDirectoryEntry, 'metrics' | 'active_target' | 'target_achievement'>;
+  kpis: StaffMetrics;
+  bucket_counts: Record<StaffLeadBucketKey, number>;
+  active_bucket: {
+    bucket: StaffLeadBucketKey;
+    items: any[];
+    sub_counts?: {
+      all: number;
+      today: number;
+      upcoming: number;
+      overdue: number;
+      completed: number;
+      missed: number;
+    };
+  };
+  targets: StaffTargetConfig[];
+  active_target: StaffTargetConfig | null;
+  target_achievement: StaffTargetAchievement | null;
+  assignment_history: StaffAssignmentHistoryItem[];
+  active_staff_options: Array<{
+    id: number;
+    full_name: string;
+    role_name: string;
+    role_slug: string;
+  }>;
+  permissions_context: {
+    can_assign: boolean;
+    can_manage_targets: boolean;
+  };
+}
+
 declare global {
   interface Window {
     __CRM_CONFIG__?: {
