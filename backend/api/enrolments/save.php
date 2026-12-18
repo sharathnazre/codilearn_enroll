@@ -314,19 +314,20 @@ if ($action === 'create' || $action === 'convert') {
                 Response::error('Selected coupon or offer was not found.', 404);
             }
             $selectedCouponId = (int)$selectedCouponRow['id'];
+            $discountBaseEst = max(0.0, FeeHelper::roundMoney($grossFeeEst - $manualDiscount));
             $cpCheck = CouponHelper::validateCouponForEnrolment($pdo, $selectedCouponRow, [
                 'course_id' => $courseId,
                 'mobile_number' => $mobile,
                 'email' => $email,
                 'enquiry_id' => $enquiryId,
-                'gross_fee' => $grossFeeEst,
+                'gross_fee' => $discountBaseEst,
                 'manual_discount_amount' => $manualDiscount,
+                'other_discount_amount' => $manualDiscount,
             ]);
             if (empty($cpCheck['ok'])) {
                 Response::error((string)($cpCheck['error'] ?? 'Selected coupon is not eligible for this enrolment.'), 422);
             }
-            $remainingHeadroom = max(0.0, FeeHelper::roundMoney($grossFeeEst - $manualDiscount));
-            $couponDiscount = min($remainingHeadroom, FeeHelper::roundMoney((float)$cpCheck['discount_amount']));
+            $couponDiscount = min($discountBaseEst, FeeHelper::roundMoney((float)$cpCheck['discount_amount']));
             $appliedCouponMeta = [
                 'coupon_code' => (string)$selectedCouponRow['coupon_code'],
                 'coupon_name' => (string)$selectedCouponRow['coupon_name'],
@@ -368,18 +369,18 @@ if ($action === 'create' || $action === 'convert') {
                     Response::error("Coupon code {$inCode} already exists.", 409);
                 }
             }
+            $discountBaseEst = max(0.0, FeeHelper::roundMoney($grossFeeEst - $manualDiscount));
             $tmpCoupon = [
                 'discount_type' => $inType,
                 'discount_value' => $inVal,
                 'max_discount_amount' => $inMaxCap,
                 'min_eligible_fee' => 0,
             ];
-            $inCalc = CouponHelper::calculateDiscountForFee($tmpCoupon, $grossFeeEst);
+            $inCalc = CouponHelper::calculateDiscountForFee($tmpCoupon, $discountBaseEst);
             if (empty($inCalc['ok'])) {
                 Response::error((string)($inCalc['error'] ?? 'Unable to compute individual coupon discount.'), 422);
             }
-            $remainingHeadroom = max(0.0, FeeHelper::roundMoney($grossFeeEst - $manualDiscount));
-            $couponDiscount = min($remainingHeadroom, FeeHelper::roundMoney((float)$inCalc['discount_amount']));
+            $couponDiscount = min($discountBaseEst, FeeHelper::roundMoney((float)$inCalc['discount_amount']));
             $validatedInlineCoupon = [
                 'coupon_code' => $inCode,
                 'coupon_name' => $inName !== '' ? $inName : 'Individual Admission Offer',
@@ -846,18 +847,33 @@ if ($action === 'update') {
             if (in_array($newStatus, CouponHelper::CONFIRMED_ENROLMENT_STATUSES, true)) {
                 CouponHelper::onEnrolmentConfirmedInTx($pdo, $id, (int)$user['id']);
             } elseif (in_array($newStatus, ['Cancelled', 'Dropped Out'], true) && CouponHelper::tablesReady($pdo)) {
-                $pdo->prepare(
-                    "UPDATE crm_coupon_assignments
-                     SET status = 'Revoked',
-                         revoked_by_admin_id = :aid,
-                         revoked_at = NOW(),
-                         revoke_reason = :rsn
+                $autoReason = "Enrolment marked {$newStatus}";
+                $pendingAssStmt = $pdo->prepare(
+                    "SELECT id FROM crm_coupon_assignments
                      WHERE enrolment_id = :enid AND status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment')"
-                )->execute([
-                    ':aid' => (int)$user['id'],
-                    ':rsn' => "Auto-revoked on enrolment status change to {$newStatus}",
-                    ':enid' => $id,
-                ]);
+                );
+                $pendingAssStmt->execute([':enid' => $id]);
+                foreach ($pendingAssStmt->fetchAll(\PDO::FETCH_COLUMN) as $pendingAid) {
+                    CouponHelper::revokeAssignmentInTx($pdo, (int)$pendingAid, (int)$user['id'], $autoReason, $id);
+                }
+                if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+                    $pdo->prepare(
+                        "UPDATE crm_coupon_invitations
+                         SET status = 'Revoked',
+                             revoked_by_admin_id = :aid,
+                             revoked_at = NOW(),
+                             revoke_reason = :rsn,
+                             discount_applied = 0,
+                             discount_amount_snapshot = 0.00,
+                             final_payable_snapshot = original_fee_snapshot
+                         WHERE enrolment_id = :enid
+                           AND status IN ('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Accepted','Pending Enrolment','Reserved')"
+                    )->execute([
+                        ':aid' => (int)$user['id'],
+                        ':rsn' => $autoReason,
+                        ':enid' => $id,
+                    ]);
+                }
                 if (SchemaCompat::hasTable($pdo, 'crm_referral_attributions')) {
                     $pdo->prepare(
                         "UPDATE crm_referral_attributions

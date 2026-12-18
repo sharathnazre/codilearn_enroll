@@ -39,7 +39,12 @@ import type {
   PaymentType,
   RefundRecord,
 } from '../../types/crm';
-import { formatDateOnly, formatDateTime } from '../../utils/validation';
+import {
+  cleanModerationReasonDisplay,
+  formatDateOnly,
+  formatDateTime,
+  validateModerationReason,
+} from '../../utils/validation';
 import {
   INSTALLMENT_PLAN_OPTIONS,
   addMonthsIso,
@@ -156,10 +161,24 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
 
   // Discount / Adjustment Form
   const [adjType, setAdjType] = useState<'Fixed Discount' | 'Percentage Discount' | 'Scholarship' | 'Concession'>('Fixed Discount');
+  const [adjCalcMode, setAdjCalcMode] = useState<'Fixed' | 'Percentage'>('Fixed');
   const [adjValue, setAdjValue] = useState('');
   const [adjReason, setAdjReason] = useState('');
   const [adjAutoApprove, setAdjAutoApprove] = useState(true);
   const [savingAdj, setSavingAdj] = useState(false);
+
+  // Adjustment Edit / Revoke / Remove Modals
+  const [editingAdj, setEditingAdj] = useState<FeeAdjustment | null>(null);
+  const [editAdjCalcMode, setEditAdjCalcMode] = useState<'Fixed' | 'Percentage'>('Fixed');
+  const [editAdjValue, setEditAdjValue] = useState('');
+  const [editAdjReason, setEditAdjReason] = useState('');
+  const [savingEditAdj, setSavingEditAdj] = useState(false);
+  const [revokeAdjTarget, setRevokeAdjTarget] = useState<FeeAdjustment | null>(null);
+  const [revokeAdjReason, setRevokeAdjReason] = useState('');
+  const [revokeAdjError, setRevokeAdjError] = useState<string | null>(null);
+  const [revokingAdj, setRevokingAdj] = useState(false);
+  const [removeAdjTarget, setRemoveAdjTarget] = useState<FeeAdjustment | null>(null);
+  const [removingAdj, setRemovingAdj] = useState(false);
 
   // Refund Form
   const [refAmount, setRefAmount] = useState('');
@@ -203,7 +222,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [inlineOfferTerms, setInlineOfferTerms] = useState('');
   const [savingAssignOffer, setSavingAssignOffer] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<CouponAssignment | null>(null);
+  const [revokeActionMode, setRevokeActionMode] = useState<'revoke' | 'reverse_redeemed'>('revoke');
   const [revokeReason, setRevokeReason] = useState('');
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revokingOffer, setRevokingOffer] = useState(false);
   const [notifyingOffer, setNotifyingOffer] = useState(false);
   const [copiedValKey, setCopiedValKey] = useState<string | null>(null);
@@ -376,20 +397,41 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const handleRevokeOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!en || !revokeTarget) return;
+    const label = revokeActionMode === 'reverse_redeemed' ? 'Reversal reason' : 'Revocation reason';
+    const check = validateModerationReason(revokeReason, label);
+    if (!check.valid) {
+      setRevokeError(check.error);
+      return;
+    }
+    setRevokeError(null);
     setRevokingOffer(true);
     try {
       await api.assignCouponToEnrolment({
-        action: 'revoke',
+        action: revokeActionMode,
         enrolment_id: en.id,
         assignment_id: revokeTarget.id,
-        reason: revokeReason.trim(),
+        reason: check.reason,
       });
-      toast('success', 'Offer Revoked', 'Coupon assignment revoked and any unredeemed adjustment cleared.');
+      toast(
+        'success',
+        revokeActionMode === 'reverse_redeemed' ? 'Redemption Reversed' : 'Offer Revoked',
+        revokeActionMode === 'reverse_redeemed'
+          ? 'Redeemed coupon reversed, usage quota restored, and student fee recalculated.'
+          : 'Coupon assignment revoked and any unredeemed adjustment cleared.'
+      );
       setRevokeTarget(null);
       setRevokeReason('');
+      setRevokeError(null);
       loadProfile();
     } catch (err) {
-      toast('error', 'Revoke Failed', err instanceof ApiError ? err.message : 'Could not revoke coupon offer.');
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : revokeActionMode === 'reverse_redeemed'
+          ? 'Could not reverse coupon redemption.'
+          : 'Could not revoke coupon offer.';
+      setRevokeError(msg);
+      toast('error', revokeActionMode === 'reverse_redeemed' ? 'Reversal Failed' : 'Revoke Failed', msg);
     } finally {
       setRevokingOffer(false);
     }
@@ -657,18 +699,25 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
     e.preventDefault();
     if (!fee) return;
     setSavingAdj(true);
+    const effectiveMode: 'Fixed' | 'Percentage' =
+      adjType === 'Percentage Discount'
+        ? 'Percentage'
+        : adjType === 'Scholarship'
+        ? adjCalcMode
+        : 'Fixed';
     try {
       await api.saveFeeAdjustment({
         action: 'request',
         student_fee_id: fee.id,
         adjustment_type: adjType,
+        calculation_mode: effectiveMode,
         input_value: Number(adjValue),
         reason: adjReason.trim(),
         auto_approve: adjAutoApprove,
       });
       setAdjValue('');
       setAdjReason('');
-      toast('success', adjAutoApprove ? 'Discount Applied' : 'Discount Submitted for Approval');
+      toast('success', adjAutoApprove ? 'Discount / Scholarship Applied' : 'Discount Submitted for Approval');
       loadProfile();
     } catch (err) {
       toast('error', 'Discount Failed', err instanceof ApiError ? err.message : 'Could not save discount.');
@@ -684,6 +733,86 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
       loadProfile();
     } catch (err) {
       toast('error', 'Action Failed', err instanceof ApiError ? err.message : 'Unable to update adjustment.');
+    }
+  };
+
+  const openEditAdjustmentModal = (adj: FeeAdjustment) => {
+    setEditingAdj(adj);
+    setEditAdjCalcMode(
+      adj.calculation_mode || (adj.adjustment_type === 'Percentage Discount' ? 'Percentage' : 'Fixed')
+    );
+    setEditAdjValue(String(adj.input_value ?? adj.calculated_amount ?? ''));
+    setEditAdjReason(adj.reason || '');
+  };
+
+  const handleSaveEditAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAdj) return;
+    setSavingEditAdj(true);
+    try {
+      await api.saveFeeAdjustment({
+        action: 'edit',
+        id: editingAdj.id,
+        calculation_mode:
+          editingAdj.adjustment_type === 'Scholarship'
+            ? editAdjCalcMode
+            : editingAdj.adjustment_type === 'Percentage Discount'
+            ? 'Percentage'
+            : 'Fixed',
+        input_value: Number(editAdjValue),
+        reason: editAdjReason.trim(),
+      });
+      toast('success', 'Adjustment Updated', 'Discount recalculated and fee schedule synchronized.');
+      setEditingAdj(null);
+      loadProfile();
+    } catch (err) {
+      toast('error', 'Update Failed', err instanceof ApiError ? err.message : 'Could not update adjustment.');
+    } finally {
+      setSavingEditAdj(false);
+    }
+  };
+
+  const handleConfirmRemoveAdjustment = async () => {
+    if (!removeAdjTarget) return;
+    setRemovingAdj(true);
+    try {
+      await api.saveFeeAdjustment({ action: 'remove', id: removeAdjTarget.id });
+      toast('success', 'Request Removed', 'Pending scholarship / discount request removed.');
+      setRemoveAdjTarget(null);
+      loadProfile();
+    } catch (err) {
+      toast('error', 'Remove Failed', err instanceof ApiError ? err.message : 'Could not remove pending item.');
+    } finally {
+      setRemovingAdj(false);
+    }
+  };
+
+  const handleConfirmRevokeAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revokeAdjTarget) return;
+    const check = validateModerationReason(revokeAdjReason, 'Revocation reason');
+    if (!check.valid) {
+      setRevokeAdjError(check.error);
+      return;
+    }
+    setRevokeAdjError(null);
+    setRevokingAdj(true);
+    try {
+      await api.saveFeeAdjustment({
+        action: 'revoke',
+        id: revokeAdjTarget.id,
+        reason: check.reason,
+      });
+      toast('success', 'Scholarship / Discount Revoked', 'Fee balance and installments recalculated cleanly.');
+      setRevokeAdjTarget(null);
+      setRevokeAdjReason('');
+      loadProfile();
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Could not revoke approved adjustment.';
+      setRevokeAdjError(msg);
+      toast('error', 'Revoke Failed', msg);
+    } finally {
+      setRevokingAdj(false);
     }
   };
 
@@ -1146,11 +1275,16 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     );
                     const displayedDiscount = isApplied ? Number(offer.discount_amount || 0) : 0;
                     const displayedFinal = isApplied
-                      ? Number(offer.accepted_final_fee ?? offer.final_payable_snapshot ?? offer.original_total_fee ?? 0)
+                      ? Number(offer.final_payable_snapshot ?? offer.original_total_fee ?? 0)
                       : Number(offer.original_total_fee || 0);
                     const portalLink = bundle.student_info?.active_token?.portal_url || '';
                     const waText = `Hello ${en.full_name}, we have assigned coupon code ${offer.coupon_code_snapshot} (${offer.coupon_name_snapshot}) to your admission account. Enter this code on your student portal and click Apply Coupon to calculate your discounted payable fee.${portalLink ? ` Open your portal: ${portalLink}` : ''}`;
                     const waUrl = en.mobile_number ? buildWhatsAppUrl(en.mobile_number, waText) : '#';
+                    const canRevoke =
+                      ctx.can_assign_coupons &&
+                      !['Redeemed', 'Revoked', 'Reversed', 'Expired'].includes(offer.status);
+                    const canReverseRedeemed =
+                      (ctx.can_manage_coupons || ctx.can_assign_coupons) && offer.status === 'Redeemed';
                     return (
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1170,10 +1304,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                     : 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                                 }`}
                               >
-                                Applied: {isApplied ? 'Yes' : 'No'}
+                                {isApplied ? 'Coupon Applied' : 'Assigned Only (Not Applied)'}
                               </span>
                               <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                                Redemption: {offer.redemption_status || (offer.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}
+                                Redemption: {offer.redemption_status || (offer.status === 'Redeemed' ? 'Redeemed' : offer.status === 'Reversed' ? 'Reversed' : 'Not Redeemed')}
                               </span>
                             </div>
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -1228,16 +1362,32 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                     <MessageCircle className="h-3.5 w-3.5" /> Share WhatsApp
                                   </a>
                                 )}
-                                {ctx.can_assign_coupons && offer.status !== 'Redeemed' && offer.status !== 'Revoked' && (
+                                {canRevoke && (
                                   <button
                                     type="button"
                                     onClick={() => {
                                       setRevokeTarget(offer);
+                                      setRevokeActionMode('revoke');
                                       setRevokeReason('');
+                                      setRevokeError(null);
                                     }}
                                     className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-slate-800 dark:text-red-300"
                                   >
                                     Revoke Offer
+                                  </button>
+                                )}
+                                {canReverseRedeemed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRevokeTarget(offer);
+                                      setRevokeActionMode('reverse_redeemed');
+                                      setRevokeReason('');
+                                      setRevokeError(null);
+                                    }}
+                                    className="rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800 dark:text-rose-300"
+                                  >
+                                    Reverse Redemption
                                   </button>
                                 )}
                               </>
@@ -1251,7 +1401,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                             <div className="font-mono-tabular font-semibold">₹{Number(offer.original_total_fee).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
                           </div>
                           <div>
-                            <div className="text-emerald-700">Applied Discount</div>
+                            <div className="text-emerald-700">Applied Coupon Discount</div>
                             <div className="font-mono-tabular font-bold text-emerald-700">
                               {isApplied
                                 ? `-₹${displayedDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
@@ -1278,40 +1428,92 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     <p className="text-xs text-slate-500">No active coupon or special admission offer is currently assigned to this enrolment.</p>
                   )}
 
-                  {(bundle.offer_bundle?.assignments || []).length > 0 && (
-                    <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-2">
-                        Offer Assignment History
-                      </div>
-                      <div className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
-                        {(bundle.offer_bundle?.assignments || []).map((a) => {
-                          const rowApplied = Boolean(
-                            a.coupon_applied ?? ['Applied', 'Pending Enrolment', 'Accepted', 'Redeemed'].includes(a.status)
-                          );
-                          return (
-                            <div key={a.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}{' '}
-                                <span className="text-slate-500">
-                                  · Applied: <strong>{rowApplied ? 'Yes' : 'No'}</strong>
-                                </span>
-                                {rowApplied && (
-                                  <span className="ml-1.5 text-emerald-700 font-semibold">
-                                    (-₹{Number(a.discount_amount).toLocaleString('en-IN')})
-                                  </span>
-                                )}
-                                {a.rejection_reason && <span className="ml-2 text-rose-600">Reason: {a.rejection_reason}</span>}
-                                {a.revoke_reason && <span className="ml-2 text-rose-600">Revoked: {a.revoke_reason}</span>}
-                              </div>
-                              <div className="text-slate-500">
-                                <span className="font-semibold">{a.application_status || a.status}</span> ·{' '}
-                                <span>{a.redemption_status || (a.status === 'Redeemed' ? 'Redeemed' : 'Not Redeemed')}</span> ·{' '}
-                                {formatDateTime(a.assigned_at)}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                  {((bundle.offer_bundle?.offer_history && bundle.offer_bundle.offer_history.length > 0) ||
+                    (bundle.offer_bundle?.assignments || []).length > 0) && (
+                    <div className="border-t border-slate-100 pt-3 dark:border-slate-800 space-y-3">
+                      {bundle.offer_bundle?.offer_history && bundle.offer_bundle.offer_history.length > 0 ? (
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                            Offer Activity &amp; Audit Timeline
+                          </div>
+                          <div className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                            {bundle.offer_bundle.offer_history.map((ev) => {
+                              const cleanReason = cleanModerationReasonDisplay(ev.reason);
+                              return (
+                                <div key={ev.key} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">{ev.coupon_code}</span>{' '}
+                                    <span className="text-slate-700 dark:text-slate-300">· {ev.title}</span>
+                                    {ev.amount !== null && ev.amount !== undefined && Number(ev.amount) > 0 && (
+                                      <span className="ml-1.5 font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
+                                        (-₹{Number(ev.amount).toLocaleString('en-IN')})
+                                      </span>
+                                    )}
+                                    {cleanReason && (
+                                      <span className="ml-2 text-rose-600 dark:text-rose-400">· {cleanReason}</span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 text-slate-500">
+                                    <span
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        ev.status === 'Redeemed' || ev.status === 'Applied'
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                          : ev.status === 'Revoked' || ev.status === 'Reversed' || ev.status === 'Rejected'
+                                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                                      }`}
+                                    >
+                                      {ev.status}
+                                    </span>
+                                    <span>
+                                      {ev.actor_name ? `${ev.actor_name} · ` : ''}
+                                      {formatDateTime(ev.timestamp)}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                            Offer Assignment History
+                          </div>
+                          <div className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                            {(bundle.offer_bundle?.assignments || []).map((a) => {
+                              const rowApplied = Boolean(
+                                a.coupon_applied ?? ['Applied', 'Pending Enrolment', 'Accepted', 'Redeemed'].includes(a.status)
+                              );
+                              const cleanRevoke = a.revoke_reason_clean ?? cleanModerationReasonDisplay(a.revoke_reason);
+                              const cleanReversal = a.reversal_reason_clean ?? cleanModerationReasonDisplay(a.reversal_reason);
+                              const cleanReject = cleanModerationReasonDisplay(a.rejection_reason);
+                              return (
+                                <div key={a.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="font-mono-tabular font-bold">{a.coupon_code_snapshot}</span> · {a.coupon_name_snapshot}{' '}
+                                    {rowApplied ? (
+                                      <span className="ml-1.5 text-emerald-700 font-semibold">
+                                        · Applied (-₹{Number(a.discount_amount).toLocaleString('en-IN')})
+                                      </span>
+                                    ) : (
+                                      <span className="ml-1 text-slate-500">· Not Applied</span>
+                                    )}
+                                    {cleanReject && <span className="ml-2 text-rose-600">· {cleanReject}</span>}
+                                    {cleanRevoke && <span className="ml-2 text-rose-600">· Revoked: {cleanRevoke}</span>}
+                                    {cleanReversal && <span className="ml-2 text-rose-600">· Reversed: {cleanReversal}</span>}
+                                  </div>
+                                  <div className="text-slate-500">
+                                    <span className="font-semibold">{a.application_status || a.status}</span> ·{' '}
+                                    <span>{a.redemption_status || (a.status === 'Redeemed' ? 'Redeemed' : a.status === 'Reversed' ? 'Reversed' : 'Not Redeemed')}</span> ·{' '}
+                                    {formatDateTime(a.assigned_at)}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1407,7 +1609,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   {/* Itemized Course Fee Breakdown */}
                   <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                     <div className="text-xs font-bold text-slate-900 dark:text-white mb-2.5">Itemized Course Fee Structure</div>
-                    <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-6">
+                    <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4 lg:grid-cols-7">
                       <div>
                         <div className="text-[11px] text-slate-500">Course Fee</div>
                         <div className="font-mono-tabular font-semibold">₹{Number(fee.course_fee).toLocaleString('en-IN')}</div>
@@ -1425,12 +1627,26 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                         <div className="font-mono-tabular font-semibold">₹{Number(fee.additional_charges).toLocaleString('en-IN')}</div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-500">Discount</div>
-                        <div className="font-mono-tabular font-semibold text-emerald-600">-₹{Number(fee.discount_amount).toLocaleString('en-IN')}</div>
+                        <div className="text-[11px] text-slate-500">Scholarship</div>
+                        <div className="font-mono-tabular font-semibold text-emerald-600">
+                          -₹{Number(fee.scholarship_discount ?? 0).toLocaleString('en-IN')}
+                        </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-slate-500">Tax ({Number(fee.tax_percent || 0)}%)</div>
-                        <div className="font-mono-tabular font-semibold">+₹{Number(fee.tax_amount).toLocaleString('en-IN')}</div>
+                        <div className="text-[11px] text-slate-500">Applied Coupon</div>
+                        <div className="font-mono-tabular font-semibold text-emerald-600">
+                          -₹{Number(fee.coupon_discount ?? 0).toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">
+                          {Number(fee.other_discount ?? 0) > 0 ? 'Other / Tax' : `Tax (${Number(fee.tax_percent || 0)}%)`}
+                        </div>
+                        <div className="font-mono-tabular font-semibold">
+                          {Number(fee.other_discount ?? 0) > 0
+                            ? `-₹${Number(fee.other_discount).toLocaleString('en-IN')} / +₹${Number(fee.tax_amount).toLocaleString('en-IN')}`
+                            : `+₹${Number(fee.tax_amount).toLocaleString('en-IN')}`}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1631,25 +1847,45 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Discounts, Scholarships &amp; Concessions</h3>
                 {ctx.can_manage_discounts && fee && (
                   <form onSubmit={handleCreateAdjustment} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className={`grid grid-cols-1 gap-2.5 ${adjType === 'Scholarship' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                       <select
                         value={adjType}
-                        onChange={(e) => setAdjType(e.target.value as any)}
+                        onChange={(e) => {
+                          const next = e.target.value as any;
+                          setAdjType(next);
+                          if (next === 'Percentage Discount') setAdjCalcMode('Percentage');
+                          else if (next !== 'Scholarship') setAdjCalcMode('Fixed');
+                        }}
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900"
                       >
                         <option value="Fixed Discount">Fixed Discount (INR)</option>
                         <option value="Percentage Discount">Percentage Discount (%)</option>
-                        <option value="Scholarship">Scholarship (INR)</option>
+                        <option value="Scholarship">Scholarship</option>
                         <option value="Concession">Concession (INR)</option>
                       </select>
+                      {adjType === 'Scholarship' && (
+                        <select
+                          value={adjCalcMode}
+                          onChange={(e) => setAdjCalcMode(e.target.value as 'Fixed' | 'Percentage')}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <option value="Fixed">Fixed Amount (INR)</option>
+                          <option value="Percentage">Percentage (%)</option>
+                        </select>
+                      )}
                       <input
                         type="number"
                         required
                         min="0.01"
                         step="0.01"
+                        max={adjType === 'Percentage Discount' || (adjType === 'Scholarship' && adjCalcMode === 'Percentage') ? '100' : undefined}
                         value={adjValue}
                         onChange={(e) => setAdjValue(e.target.value)}
-                        placeholder={adjType === 'Percentage Discount' ? 'Percent %' : 'Amount INR'}
+                        placeholder={
+                          adjType === 'Percentage Discount' || (adjType === 'Scholarship' && adjCalcMode === 'Percentage')
+                            ? 'Percent %'
+                            : 'Amount INR'
+                        }
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-900"
                       />
                     </div>
@@ -1684,50 +1920,104 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   {bundle.adjustments.length === 0 ? (
                     <p className="py-6 text-center text-slate-400">No discounts or scholarships recorded.</p>
                   ) : (
-                    bundle.adjustments.map((adj) => (
-                      <div key={adj.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            {adj.adjustment_type} · ₹{Number(adj.calculated_amount).toLocaleString('en-IN')}
-                          </div>
-                          <div className="text-slate-600 dark:text-slate-300">{adj.reason}</div>
-                          <div className="text-[11px] text-slate-400">
-                            Requested by {adj.requested_by_name || 'Admin'} · {formatDateTime(adj.created_at)}
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                              adj.status === 'Approved'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : adj.status === 'Rejected'
-                                ? 'bg-red-50 text-red-700'
-                                : 'bg-amber-50 text-amber-700'
-                            }`}
-                          >
-                            {adj.status}
-                          </span>
-                          {ctx.can_manage_discounts && adj.status === 'Pending' && (
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleAdjustmentDecision(adj, 'approve')}
-                                className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleAdjustmentDecision(adj, 'reject')}
-                                className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white"
-                              >
-                                Reject
-                              </button>
+                    bundle.adjustments.map((adj) => {
+                      const isCouponEntry = adj.source_type === 'coupon' || String(adj.reason || '').startsWith('[Coupon ');
+                      const cleanRevoke = adj.revoke_reason_clean ?? cleanModerationReasonDisplay(adj.revoke_reason);
+                      const modeTag =
+                        adj.calculation_mode === 'Percentage' || adj.adjustment_type === 'Percentage Discount'
+                          ? `${Number(adj.input_value || 0)}%`
+                          : 'Fixed';
+                      return (
+                        <div key={adj.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {adj.adjustment_type} ({modeTag}) · ₹{Number(adj.calculated_amount).toLocaleString('en-IN')}
                             </div>
-                          )}
+                            <div className="text-slate-600 dark:text-slate-300">{adj.reason}</div>
+                            {cleanRevoke && (
+                              <div className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">
+                                Revocation reason: {cleanRevoke}
+                              </div>
+                            )}
+                            <div className="text-[11px] text-slate-400">
+                              Requested by {adj.requested_by_name || 'Admin'} · {formatDateTime(adj.created_at)}
+                              {adj.approved_by_name && ` · Approved by ${adj.approved_by_name}`}
+                              {adj.revoked_by_name && ` · Revoked by ${adj.revoked_by_name}`}
+                              {adj.removed_by_name && ` · Removed by ${adj.removed_by_name}`}
+                            </div>
+                          </div>
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                                adj.status === 'Approved'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : adj.status === 'Rejected' || adj.status === 'Revoked'
+                                  ? 'bg-red-50 text-red-700'
+                                  : adj.status === 'Removed'
+                                  ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                  : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {adj.status}
+                            </span>
+                            {ctx.can_manage_discounts && !isCouponEntry && adj.status === 'Pending' && (
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustmentDecision(adj, 'approve')}
+                                  className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustmentDecision(adj, 'reject')}
+                                  className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white"
+                                >
+                                  Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditAdjustmentModal(adj)}
+                                  className="rounded border border-slate-300 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRemoveAdjTarget(adj)}
+                                  className="rounded border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900 dark:text-rose-300"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            )}
+                            {ctx.can_manage_discounts && !isCouponEntry && adj.status === 'Approved' && (
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditAdjustmentModal(adj)}
+                                  className="rounded border border-slate-300 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRevokeAdjTarget(adj);
+                                    setRevokeAdjReason('');
+                                    setRevokeAdjError(null);
+                                  }}
+                                  className="rounded border border-red-200 px-2 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300"
+                                >
+                                  Revoke
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -2939,29 +3229,49 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
         </div>
       )}
 
-      {/* REVOKE OFFER MODAL */}
+      {/* REVOKE / REVERSE REDEMPTION OFFER MODAL */}
       {revokeTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Revoke Offer {revokeTarget.coupon_code_snapshot}
+              {revokeActionMode === 'reverse_redeemed'
+                ? `Reverse Redeemed Coupon ${revokeTarget.coupon_code_snapshot}`
+                : `Revoke Offer ${revokeTarget.coupon_code_snapshot}`}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Revoking withdraws this assigned coupon from the student&apos;s portal and clears any unredeemed discount.
+              {revokeActionMode === 'reverse_redeemed'
+                ? 'Reversing removes this redeemed coupon from the student fee account, restores coupon usage quota, recalculates remaining balance and unpaid installments, and keeps any valid scholarship intact.'
+                : 'Revoking withdraws this assigned coupon from the student portal, blocks future apply/redemption, and clears any unredeemed coupon adjustment.'}
             </p>
             <form onSubmit={handleRevokeOffer} className="mt-4 space-y-3 text-xs">
-              <textarea
-                rows={2}
-                required
-                value={revokeReason}
-                onChange={(e) => setRevokeReason(e.target.value)}
-                placeholder="Reason for revoking this offer (required)..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
-              />
+              <div>
+                <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                  {revokeActionMode === 'reverse_redeemed' ? 'Reversal Reason *' : 'Revocation Reason *'}
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={revokeReason}
+                  onChange={(e) => {
+                    setRevokeReason(e.target.value);
+                    if (revokeError) setRevokeError(null);
+                  }}
+                  placeholder={
+                    revokeActionMode === 'reverse_redeemed'
+                      ? 'Provide a clear audit reason (min 5 characters)...'
+                      : 'Provide a clear revocation reason (min 5 characters)...'
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+                {revokeError && <p className="mt-1 text-[11px] font-medium text-rose-600">{revokeError}</p>}
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setRevokeTarget(null)}
+                  onClick={() => {
+                    setRevokeTarget(null);
+                    setRevokeError(null);
+                  }}
                   className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700"
                 >
                   Cancel
@@ -2971,10 +3281,164 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   disabled={revokingOffer}
                   className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50"
                 >
-                  {revokingOffer ? 'Revoking...' : 'Confirm Revoke'}
+                  {revokingOffer
+                    ? 'Processing...'
+                    : revokeActionMode === 'reverse_redeemed'
+                    ? 'Confirm Reversal'
+                    : 'Confirm Revoke'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT SCHOLARSHIP / DISCOUNT MODAL */}
+      {editingAdj && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Edit {editingAdj.adjustment_type}
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Updating recalculates Final Payable and Remaining Balance while keeping any applied coupon intact.
+            </p>
+            <form onSubmit={handleSaveEditAdjustment} className="mt-4 space-y-3 text-xs">
+              {editingAdj.adjustment_type === 'Scholarship' && (
+                <div>
+                  <label className="mb-1 block font-medium">Calculation Mode</label>
+                  <select
+                    value={editAdjCalcMode}
+                    onChange={(e) => setEditAdjCalcMode(e.target.value as 'Fixed' | 'Percentage')}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="Fixed">Fixed Amount (INR)</option>
+                    <option value="Percentage">Percentage (%)</option>
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block font-medium">
+                  {editAdjCalcMode === 'Percentage' ? 'Discount Percentage (%) *' : 'Discount Amount (INR) *'}
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  max={editAdjCalcMode === 'Percentage' ? '100' : undefined}
+                  value={editAdjValue}
+                  onChange={(e) => setEditAdjValue(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono-tabular dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">Reason *</label>
+                <input
+                  required
+                  value={editAdjReason}
+                  onChange={(e) => setEditAdjReason(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingAdj(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEditAdj}
+                  className="rounded-lg bg-[var(--crm-btn-bg)] px-4 py-2 font-semibold text-white disabled:opacity-50"
+                >
+                  {savingEditAdj ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* REVOKE APPROVED SCHOLARSHIP / DISCOUNT MODAL */}
+      {revokeAdjTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Revoke Approved {revokeAdjTarget.adjustment_type}
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Revoking ₹{Number(revokeAdjTarget.calculated_amount).toLocaleString('en-IN')} restores the pre-adjustment fee while preserving any valid applied coupon.
+            </p>
+            <form onSubmit={handleConfirmRevokeAdjustment} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-medium">Revocation Reason *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={revokeAdjReason}
+                  onChange={(e) => {
+                    setRevokeAdjReason(e.target.value);
+                    if (revokeAdjError) setRevokeAdjError(null);
+                  }}
+                  placeholder="Provide a meaningful reason (min 5 characters)..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+                {revokeAdjError && <p className="mt-1 text-[11px] font-medium text-rose-600">{revokeAdjError}</p>}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRevokeAdjTarget(null);
+                    setRevokeAdjError(null);
+                  }}
+                  className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={revokingAdj}
+                  className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50"
+                >
+                  {revokingAdj ? 'Revoking...' : 'Confirm Revoke'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* REMOVE PENDING SCHOLARSHIP / DISCOUNT MODAL */}
+      {removeAdjTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Remove Pending {removeAdjTarget.adjustment_type}?
+            </h3>
+            <p className="mt-1.5 text-xs text-slate-500">
+              This removes the unapproved request of ₹{Number(removeAdjTarget.calculated_amount).toLocaleString('en-IN')} from active consideration.
+            </p>
+            <div className="mt-5 flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setRemoveAdjTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removingAdj}
+                onClick={handleConfirmRemoveAdjustment}
+                className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50"
+              >
+                {removingAdj ? 'Removing...' : 'Confirm Remove'}
+              </button>
+            </div>
           </div>
         </div>
       )}

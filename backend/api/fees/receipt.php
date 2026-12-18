@@ -120,7 +120,10 @@ if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
     $caStmt = $pdo->prepare(
         "SELECT coupon_code_snapshot, coupon_name_snapshot, discount_amount, status
          FROM crm_coupon_assignments
-         WHERE enrolment_id = :enid AND status IN ('Redeemed','Accepted','Assigned','Viewed')
+         WHERE enrolment_id = :enid
+           AND status IN ('Redeemed','Accepted','Pending Enrolment','Applied')
+           AND fee_adjustment_applied = 1
+           AND discount_amount > 0
          ORDER BY id DESC
          LIMIT 1"
     );
@@ -134,6 +137,17 @@ if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
         ];
     }
 }
+
+$feeBd = FeeHelper::resolveDiscountsBreakdownInTx($pdo, [
+    'id' => (int)$row['student_fee_id'],
+    'enrolment_id' => (int)$row['enrolment_id'],
+    'course_fee' => (float)$row['course_fee'],
+    'registration_fee' => (float)$row['registration_fee'],
+    'admission_fee' => (float)$row['admission_fee'],
+    'additional_charges' => (float)$row['additional_charges'],
+    'discount_amount' => (float)$row['discount_amount'],
+    'tax_percent' => (float)$row['tax_percent'],
+]);
 
 $receipt = [
     'payment_id' => (int)$row['id'],
@@ -171,6 +185,9 @@ $receipt = [
         'additional_charges' => (float)$row['additional_charges'],
         'gross_fee' => $grossFee,
         'discount_amount' => (float)$row['discount_amount'],
+        'scholarship_discount' => (float)$feeBd['scholarship_discount'],
+        'coupon_discount' => (float)$feeBd['coupon_discount'],
+        'other_discount' => (float)$feeBd['other_discount'],
         'tax_percent' => (float)$row['tax_percent'],
         'tax_amount' => (float)$row['tax_amount'],
         'final_payable' => (float)$row['final_payable'],
@@ -279,7 +296,21 @@ if (($_GET['format'] ?? '') === 'html') {
     if ((float)$receipt['fee_summary']['additional_charges'] > 0) {
         echo '<tr><td class="muted">Additional Charges</td><td class="right">₹ ' . $addFmt . '</td></tr>';
     }
-    if ((float)$receipt['fee_summary']['discount_amount'] > 0) {
+    $schDiscVal = (float)($receipt['fee_summary']['scholarship_discount'] ?? 0);
+    $cpnDiscVal = (float)($receipt['fee_summary']['coupon_discount'] ?? 0);
+    $othDiscVal = (float)($receipt['fee_summary']['other_discount'] ?? 0);
+    if ($schDiscVal > 0 || $cpnDiscVal > 0 || $othDiscVal > 0) {
+        if ($schDiscVal > 0) {
+            echo '<tr><td class="muted">Scholarship Discount</td><td class="right" style="color:#047857;">- ₹ ' . number_format($schDiscVal, 2) . '</td></tr>';
+        }
+        if ($cpnDiscVal > 0) {
+            $cpnLbl = 'Applied Coupon Discount' . (!empty($receipt['applied_coupon']['coupon_code']) ? ' (' . $receipt['applied_coupon']['coupon_code'] . ')' : '');
+            echo '<tr><td class="muted">' . $esc($cpnLbl) . '</td><td class="right" style="color:#047857;">- ₹ ' . number_format($cpnDiscVal, 2) . '</td></tr>';
+        }
+        if ($othDiscVal > 0) {
+            echo '<tr><td class="muted">Other Authorized Discount</td><td class="right" style="color:#047857;">- ₹ ' . number_format($othDiscVal, 2) . '</td></tr>';
+        }
+    } elseif ((float)$receipt['fee_summary']['discount_amount'] > 0) {
         $discLabel = 'Discount';
         if (!empty($receipt['applied_coupon']['coupon_code'])) {
             $discLabel .= ' (Coupon: ' . $receipt['applied_coupon']['coupon_code'] . ')';

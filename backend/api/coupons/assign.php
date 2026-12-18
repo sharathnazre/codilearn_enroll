@@ -134,117 +134,61 @@ if ($action === 'log_whatsapp') {
 
 // 3. Revoke an unredeemed assigned offer
 if ($action === 'revoke') {
-    Auth::requireAnyPermission($pdo, ['coupons.manage', 'coupons.assign']);
+    Auth::requireAnyPermission($pdo, ['coupons.manage', 'coupons.assign', 'coupons.revoke']);
     $assignmentId = isset($body['assignment_id']) && is_numeric($body['assignment_id']) ? (int)$body['assignment_id'] : 0;
-    $reason = Validator::cleanString((string)($body['reason'] ?? 'Revoked by admissions administrator'), 500);
     if ($assignmentId <= 0) {
         Response::error('Valid assignment_id is required.', 422);
     }
 
     $pdo->beginTransaction();
     try {
-        $aStmt = $pdo->prepare(
-            "SELECT * FROM crm_coupon_assignments WHERE id = :aid AND enrolment_id = :enid LIMIT 1 FOR UPDATE"
-        );
-        $aStmt->execute([':aid' => $assignmentId, ':enid' => $enrolmentId]);
-        $assignment = $aStmt->fetch();
-        if (!$assignment) {
-            $pdo->rollBack();
-            Response::error('Coupon assignment not found for this enrolment.', 404);
-        }
-        if ((string)$assignment['status'] === 'Redeemed') {
-            $pdo->rollBack();
-            Response::error('This coupon has already been redeemed on a confirmed enrolment and cannot be revoked directly.', 409);
-        }
-        if ((string)$assignment['status'] === 'Revoked') {
-            $pdo->rollBack();
-            Response::ok(['revoked' => true], 'Offer is already revoked.');
-        }
-
-        // Revert fee account discount cleanly if it was applied
-        if (!empty($assignment['fee_adjustment_applied']) && !empty($assignment['student_fee_id']) && SchemaCompat::hasTable($pdo, 'crm_student_fees')) {
-            $sfId = (int)$assignment['student_fee_id'];
-            $sfStmt = $pdo->prepare("SELECT * FROM crm_student_fees WHERE id = :sfid LIMIT 1 FOR UPDATE");
-            $sfStmt->execute([':sfid' => $sfId]);
-            $sf = $sfStmt->fetch();
-            if ($sf) {
-                $newDiscount = max(0.0, FeeHelper::roundMoney((float)$sf['discount_amount'] - (float)$assignment['discount_amount']));
-                $calc = FeeHelper::computeBreakdown(
-                    (float)$sf['course_fee'],
-                    (float)$sf['registration_fee'],
-                    (float)$sf['admission_fee'],
-                    (float)$sf['additional_charges'],
-                    $newDiscount,
-                    (float)$sf['tax_percent']
-                );
-                $pdo->prepare("UPDATE crm_student_fees SET discount_amount = :d, tax_amount = :ta, final_payable = :fp WHERE id = :id")
-                    ->execute([
-                        ':d' => $calc['discount_amount'],
-                        ':ta' => $calc['tax_amount'],
-                        ':fp' => $calc['final_payable'],
-                        ':id' => $sfId,
-                    ]);
-
-                if (SchemaCompat::hasTable($pdo, 'crm_fee_adjustments')) {
-                    $pdo->prepare(
-                        "INSERT INTO crm_fee_adjustments (
-                            student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
-                            reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
-                         ) VALUES (:sfid, :enid, 'Fixed Discount', :iv, :ca, :rsn, 'Rejected', :req, :app, NOW())"
-                    )->execute([
-                        ':sfid' => $sfId,
-                        ':enid' => $enrolmentId,
-                        ':iv' => (float)$assignment['discount_amount'],
-                        ':ca' => (float)$assignment['discount_amount'],
-                        ':rsn' => "[Coupon Revoked: {$assignment['coupon_code_snapshot']}] {$reason}",
-                        ':req' => (int)$user['id'],
-                        ':app' => (int)$user['id'],
-                    ]);
-                }
-
-                CouponHelper::syncInstallmentsAfterDiscountChangeInTx($pdo, $sfId);
-                FeeHelper::recalculateStudentFee($pdo, $sfId);
-            }
-        }
-
-        $pdo->prepare(
-            "UPDATE crm_coupon_assignments
-             SET status = 'Revoked',
-                 revoked_by_admin_id = :aid,
-                 revoked_at = NOW(),
-                 revoke_reason = :rsn,
-                 fee_adjustment_applied = 0
-             WHERE id = :id"
-        )->execute([
-            ':aid' => (int)$user['id'],
-            ':rsn' => $reason !== '' ? $reason : 'Revoked by administrator',
-            ':id' => $assignmentId,
-        ]);
-
-        CouponHelper::logAudit(
-            $pdo,
-            (int)$assignment['coupon_id'],
-            $assignmentId,
-            null,
-            $enrolmentId,
-            'admin',
-            (int)$user['id'],
-            'revoked',
-            "Revoked coupon offer {$assignment['coupon_code_snapshot']} from enrolment #{$enrolmentId}. Reason: {$reason}",
-            ['status' => $assignment['status']],
-            ['status' => 'Revoked']
-        );
-        Auth::auditLog($pdo, (int)$user['id'], 'coupons', 'offer_revoked', $assignmentId, ['status' => $assignment['status']], ['status' => 'Revoked', 'reason' => $reason]);
-
+        $revRes = CouponHelper::revokeAssignmentInTx($pdo, $assignmentId, (int)$user['id'], (string)($body['reason'] ?? ''), $enrolmentId);
         $pdo->commit();
     } catch (\Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
+        if ($e instanceof \RuntimeException) {
+            Response::error($e->getMessage(), 422);
+        }
         throw $e;
     }
 
-    Response::ok(['revoked' => true, 'offer_bundle' => CouponHelper::getEnrolmentOfferBundle($pdo, $enrolmentId, !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null)], 'Assigned coupon offer revoked and fee balance updated.');
+    Response::ok([
+        'revoked' => true,
+        'already_revoked' => !empty($revRes['already_revoked']),
+        'fee_summary' => $revRes['fee_summary'] ?? null,
+        'offer_bundle' => CouponHelper::getEnrolmentOfferBundle($pdo, $enrolmentId, !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null),
+    ], !empty($revRes['already_revoked']) ? 'Offer is already revoked.' : 'Assigned coupon offer revoked and fee balance updated.');
+}
+
+// 3b. Controlled Reversal of an already-Redeemed coupon offer
+if ($action === 'reverse_redeemed') {
+    Auth::requireAnyPermission($pdo, ['coupons.revoke', 'coupons.manage']);
+    $assignmentId = isset($body['assignment_id']) && is_numeric($body['assignment_id']) ? (int)$body['assignment_id'] : 0;
+    if ($assignmentId <= 0) {
+        Response::error('Valid assignment_id is required.', 422);
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $revRes = CouponHelper::reverseRedeemedAssignmentInTx($pdo, $assignmentId, (int)$user['id'], (string)($body['reason'] ?? ''), $enrolmentId);
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($e instanceof \RuntimeException) {
+            Response::error($e->getMessage(), 422);
+        }
+        throw $e;
+    }
+
+    Response::ok([
+        'reversed' => true,
+        'fee_summary' => $revRes['fee_summary'] ?? null,
+        'offer_bundle' => CouponHelper::getEnrolmentOfferBundle($pdo, $enrolmentId, !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null),
+    ], 'Redeemed coupon reversed, usage count restored, and student fee balance updated.');
 }
 
 // 4. Assign an existing coupon OR create + assign an Individual coupon to an existing enrolment
@@ -280,13 +224,12 @@ try {
         Response::error('No fee account exists for this student enrolment.', 404);
     }
 
-    $grossFee = FeeHelper::roundMoney(
-        (float)$sf['course_fee']
-        + (float)$sf['registration_fee']
-        + (float)$sf['admission_fee']
-        + (float)$sf['additional_charges']
-    );
-    $existingManualDiscount = max(0.0, FeeHelper::roundMoney((float)$sf['discount_amount']));
+    $ctx = CouponHelper::getEnrolmentFeeContextForCoupon($pdo, $enrolmentId);
+    $grossFee = (float)$ctx['gross_fee'];
+    $scholarshipDiscount = (float)$ctx['scholarship_discount'];
+    $otherDiscount = (float)$ctx['other_discount'];
+    $existingManualDiscount = (float)$ctx['manual_discount'];
+    $discountBaseFee = (float)$ctx['discount_base_fee'];
 
     if ($couponId !== null) {
         $cStmt = $pdo->prepare("SELECT * FROM crm_coupons WHERE id = :id LIMIT 1 FOR UPDATE");
@@ -302,8 +245,9 @@ try {
             'mobile_number' => (string)$enrolment['mobile_number'],
             'email' => (string)($enrolment['email'] ?? ''),
             'enquiry_id' => !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : 0,
-            'gross_fee' => $grossFee,
+            'gross_fee' => $discountBaseFee,
             'manual_discount_amount' => $existingManualDiscount,
+            'other_discount_amount' => $otherDiscount,
         ]);
         if (empty($chk['ok'])) {
             $pdo->rollBack();
@@ -331,9 +275,9 @@ try {
             $pdo->rollBack();
             Response::error('Percentage discount cannot exceed 100%.', 422);
         }
-        if ($existingManualDiscount > 0.009 && $inComb === 0) {
+        if ($otherDiscount > 0.009 && $inComb === 0) {
             $pdo->rollBack();
-            Response::error('This student already has an existing discount and this coupon is not combinable.', 422);
+            Response::error('This student already has a non-scholarship manual discount and this coupon is not combinable.', 422);
         }
         if ($inCode === '') {
             $inCode = CouponHelper::generateUniqueCouponCode($pdo, 'IND');
@@ -350,7 +294,7 @@ try {
             'discount_value' => $inVal,
             'max_discount_amount' => $inMaxCap,
             'min_eligible_fee' => 0,
-        ], $grossFee);
+        ], $discountBaseFee);
         if (empty($calcTmp['ok'])) {
             $pdo->rollBack();
             Response::error((string)($calcTmp['error'] ?? 'Unable to compute discount.'), 422);
@@ -389,7 +333,7 @@ try {
         $couponId = (int)$pdo->lastInsertId();
     }
 
-    $potentialCouponDiscount = min(max(0.0, $grossFee - $existingManualDiscount), $couponDiscount);
+    $potentialCouponDiscount = min($discountBaseFee, $couponDiscount);
     if ($potentialCouponDiscount <= 0) {
         $pdo->rollBack();
         Response::error('Calculated coupon discount is zero or fee is already fully discounted.', 422);

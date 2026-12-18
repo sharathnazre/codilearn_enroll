@@ -1272,6 +1272,207 @@ final class Migrations
             }
         );
 
+        // Step 17: Coupon, Scholarship & Fee Calculation Repair (v2026_12_18_0017)
+        $report[] = self::runStep(
+            $pdo,
+            '2026_12_18_0017_coupon_scholarship_fee_repair',
+            'Add itemized discount columns, scholarship edit/remove/revoke audit columns, Reversed coupon status, and repair fee/offer snapshots',
+            static function (PDO $db): void {
+                $colInfoStmt = $db->prepare(
+                    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c
+                     LIMIT 1"
+                );
+                $getColType = static function (string $table, string $col) use ($colInfoStmt): ?string {
+                    $colInfoStmt->execute([':t' => $table, ':c' => $col]);
+                    $val = $colInfoStmt->fetchColumn();
+                    return $val === false ? null : (string)$val;
+                };
+
+                // 1. crm_fee_adjustments schema extensions
+                $faStatus = $getColType('crm_fee_adjustments', 'status');
+                if ($faStatus !== null && (stripos($faStatus, "'Removed'") === false || stripos($faStatus, "'Revoked'") === false)) {
+                    $db->exec(
+                        "ALTER TABLE `crm_fee_adjustments`
+                         MODIFY COLUMN `status` ENUM('Pending','Approved','Rejected','Removed','Revoked') NOT NULL DEFAULT 'Pending'"
+                    );
+                }
+                if ($getColType('crm_fee_adjustments', 'id') !== null) {
+                    if ($getColType('crm_fee_adjustments', 'calculation_mode') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `calculation_mode` ENUM('Fixed','Percentage') NOT NULL DEFAULT 'Fixed' AFTER `adjustment_type`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'source_type') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `source_type` ENUM('manual','scholarship','coupon') NOT NULL DEFAULT 'manual' AFTER `status`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'source_ref_id') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `source_ref_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `source_type`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'updated_by_admin_id') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `updated_by_admin_id` INT UNSIGNED NULL DEFAULT NULL AFTER `approved_at`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'updated_at') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `updated_at` DATETIME NULL DEFAULT NULL AFTER `updated_by_admin_id`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'removed_by_admin_id') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `removed_by_admin_id` INT UNSIGNED NULL DEFAULT NULL AFTER `updated_at`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'removed_at') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `removed_at` DATETIME NULL DEFAULT NULL AFTER `removed_by_admin_id`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'revoked_by_admin_id') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `revoked_by_admin_id` INT UNSIGNED NULL DEFAULT NULL AFTER `removed_at`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'revoked_at') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `revoked_at` DATETIME NULL DEFAULT NULL AFTER `revoked_by_admin_id`"
+                        );
+                    }
+                    if ($getColType('crm_fee_adjustments', 'revoke_reason') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_fee_adjustments`
+                             ADD COLUMN `revoke_reason` VARCHAR(500) NULL DEFAULT NULL AFTER `revoked_at`"
+                        );
+                    }
+                }
+
+                // 2. crm_student_fees itemized discount columns
+                if ($getColType('crm_student_fees', 'id') !== null) {
+                    if ($getColType('crm_student_fees', 'scholarship_discount') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_student_fees`
+                             ADD COLUMN `scholarship_discount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `discount_amount`"
+                        );
+                    }
+                    if ($getColType('crm_student_fees', 'coupon_discount') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_student_fees`
+                             ADD COLUMN `coupon_discount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `scholarship_discount`"
+                        );
+                    }
+                    if ($getColType('crm_student_fees', 'other_discount') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_student_fees`
+                             ADD COLUMN `other_discount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER `coupon_discount`"
+                        );
+                    }
+                }
+
+                // 3. crm_coupon_assignments Reversed status & reversal audit columns
+                $caStatus = $getColType('crm_coupon_assignments', 'status');
+                if ($caStatus !== null && stripos($caStatus, "'Reversed'") === false) {
+                    $db->exec(
+                        "ALTER TABLE `crm_coupon_assignments`
+                         MODIFY COLUMN `status` ENUM('Assigned','Viewed','Applied','Removed','Accepted','Pending Enrolment','Rejected','Redeemed','Expired','Revoked','Reversed') NOT NULL DEFAULT 'Assigned'"
+                    );
+                }
+                if ($getColType('crm_coupon_assignments', 'id') !== null) {
+                    if ($getColType('crm_coupon_assignments', 'reversed_by_admin_id') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_coupon_assignments`
+                             ADD COLUMN `reversed_by_admin_id` INT UNSIGNED NULL DEFAULT NULL AFTER `revoke_reason`"
+                        );
+                    }
+                    if ($getColType('crm_coupon_assignments', 'reversed_at') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_coupon_assignments`
+                             ADD COLUMN `reversed_at` DATETIME NULL DEFAULT NULL AFTER `reversed_by_admin_id`"
+                        );
+                    }
+                    if ($getColType('crm_coupon_assignments', 'reversal_reason') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_coupon_assignments`
+                             ADD COLUMN `reversal_reason` VARCHAR(500) NULL DEFAULT NULL AFTER `reversed_at`"
+                        );
+                    }
+                }
+
+                // 4. crm_coupon_invitations Reversed status & reversal audit columns
+                $ciStatus = $getColType('crm_coupon_invitations', 'status');
+                if ($ciStatus !== null && stripos($ciStatus, "'Reversed'") === false) {
+                    $db->exec(
+                        "ALTER TABLE `crm_coupon_invitations`
+                         MODIFY COLUMN `status` ENUM('Assigned','Link Generated','Link Sent','Viewed','Pending Application','Applied','Removed','Accepted','Pending Enrolment','Rejected','Reserved','Redeemed','Expired','Revoked','Reversed') NOT NULL DEFAULT 'Link Generated'"
+                    );
+                }
+                if ($getColType('crm_coupon_invitations', 'id') !== null) {
+                    if ($getColType('crm_coupon_invitations', 'reversed_by_admin_id') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_coupon_invitations`
+                             ADD COLUMN `reversed_by_admin_id` INT UNSIGNED NULL DEFAULT NULL AFTER `revoke_reason`"
+                        );
+                    }
+                    if ($getColType('crm_coupon_invitations', 'reversed_at') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_coupon_invitations`
+                             ADD COLUMN `reversed_at` DATETIME NULL DEFAULT NULL AFTER `reversed_by_admin_id`"
+                        );
+                    }
+                    if ($getColType('crm_coupon_invitations', 'reversal_reason') === null) {
+                        $db->exec(
+                            "ALTER TABLE `crm_coupon_invitations`
+                             ADD COLUMN `reversal_reason` VARCHAR(500) NULL DEFAULT NULL AFTER `reversed_at`"
+                        );
+                    }
+                }
+
+                // 5. Run idempotent SQL data repair
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_18_coupon_scholarship_fee_repair.sql';
+                if (is_file($migrationPath)) {
+                    $sql = (string)file_get_contents($migrationPath);
+                    $lines = preg_split('/\R/', $sql) ?: [];
+                    $buffer = '';
+                    foreach ($lines as $line) {
+                        $trimmed = trim($line);
+                        if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                            continue;
+                        }
+                        $buffer .= $line . "\n";
+                        if (str_ends_with($trimmed, ';')) {
+                            $stmtSql = trim($buffer);
+                            $buffer = '';
+                            if ($stmtSql !== '') {
+                                $db->exec($stmtSql);
+                            }
+                        }
+                    }
+                    if (trim($buffer) !== '') {
+                        $db->exec(trim($buffer));
+                    }
+                }
+
+                // 6. Authoritative recalculation across existing student fee accounts
+                $sfIds = $db->query("SELECT id FROM crm_student_fees ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN);
+                foreach ($sfIds as $sfId) {
+                    FeeHelper::recalculateStudentFee($db, (int)$sfId);
+                }
+            }
+        );
+
         return $report;
     }
 

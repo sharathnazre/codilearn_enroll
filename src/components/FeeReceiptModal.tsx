@@ -250,14 +250,48 @@ export const FeeReceiptModal: React.FC<FeeReceiptModalProps> = ({ paymentId, onC
                   <span className="font-mono-tabular">{fmtInr(receipt.fee_summary?.additional_charges)}</span>
                 </div>
               )}
-              {Number(receipt.fee_summary?.discount_amount || 0) > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-slate-500">
-                    Discount
-                    {receipt.applied_coupon?.coupon_code ? ` (Coupon: ${receipt.applied_coupon.coupon_code})` : ''}
-                  </span>
-                  <span className="font-mono-tabular text-emerald-600">- {fmtInr(receipt.fee_summary?.discount_amount)}</span>
-                </div>
+              {(Number(receipt.fee_summary?.scholarship_discount || 0) > 0 ||
+                Number(receipt.fee_summary?.coupon_discount || 0) > 0 ||
+                Number(receipt.fee_summary?.other_discount || 0) > 0) ? (
+                <>
+                  {Number(receipt.fee_summary?.scholarship_discount || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Scholarship Discount</span>
+                      <span className="font-mono-tabular text-emerald-600">
+                        - {fmtInr(receipt.fee_summary?.scholarship_discount)}
+                      </span>
+                    </div>
+                  )}
+                  {Number(receipt.fee_summary?.coupon_discount || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">
+                        Coupon Discount
+                        {receipt.applied_coupon?.coupon_code ? ` (${receipt.applied_coupon.coupon_code})` : ''}
+                      </span>
+                      <span className="font-mono-tabular text-emerald-600">
+                        - {fmtInr(receipt.fee_summary?.coupon_discount)}
+                      </span>
+                    </div>
+                  )}
+                  {Number(receipt.fee_summary?.other_discount || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Other Authorized Discount</span>
+                      <span className="font-mono-tabular text-emerald-600">
+                        - {fmtInr(receipt.fee_summary?.other_discount)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                Number(receipt.fee_summary?.discount_amount || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">
+                      Discount
+                      {receipt.applied_coupon?.coupon_code ? ` (Coupon: ${receipt.applied_coupon.coupon_code})` : ''}
+                    </span>
+                    <span className="font-mono-tabular text-emerald-600">- {fmtInr(receipt.fee_summary?.discount_amount)}</span>
+                  </div>
+                )
               )}
               {Number(receipt.fee_summary?.tax_amount || 0) > 0 && (
                 <div className="flex justify-between">

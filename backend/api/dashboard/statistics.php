@@ -226,8 +226,8 @@ if (Auth::hasAnyPermission($user, ['coupons.view', 'coupons.reports']) && Coupon
     $aRow = $pdo->query(
         "SELECT
             SUM(CASE WHEN status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_cnt,
-            SUM(CASE WHEN status IN ('Assigned','Viewed','Accepted') THEN 1 ELSE 0 END) AS pending_cnt,
-            COALESCE(SUM(CASE WHEN status IN ('Accepted','Redeemed') THEN discount_amount ELSE 0 END), 0) AS discount_tot
+            SUM(CASE WHEN status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment') THEN 1 ELSE 0 END) AS pending_cnt,
+            COALESCE(SUM(CASE WHEN status = 'Redeemed' THEN discount_amount ELSE 0 END), 0) AS discount_tot
          FROM crm_coupon_assignments"
     )->fetch() ?: [];
     $stats['coupons_active'] = (int)($cRow['active_cnt'] ?? 0);

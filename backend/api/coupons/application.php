@@ -44,11 +44,11 @@ $resolveInvitation = static function (PDO $db, string $rawToken): array {
     if (!$row) {
         return ['valid' => false, 'reason' => 'not_found', 'message' => 'This admission application link does not exist or has been replaced by a newer link.'];
     }
-    if ((string)$row['status'] === 'Revoked') {
-        return ['valid' => false, 'reason' => 'revoked', 'message' => 'This admission offer link has been revoked by the admissions office.'];
+    if (in_array((string)$row['status'], ['Revoked', 'Reversed'], true)) {
+        return ['valid' => false, 'reason' => strtolower((string)$row['status']), 'message' => 'This admission offer link has been revoked or reversed by the admissions office.'];
     }
     if (!empty($row['expires_at']) && strtotime((string)$row['expires_at']) < time()) {
-        if (!in_array((string)$row['status'], ['Redeemed', 'Expired', 'Revoked'], true)) {
+        if (!in_array((string)$row['status'], ['Redeemed', 'Expired', 'Revoked', 'Reversed'], true)) {
             $db->prepare("UPDATE crm_coupon_invitations SET status = 'Expired' WHERE id = :id")
                 ->execute([':id' => (int)$row['id']]);
             $row['status'] = 'Expired';
@@ -148,7 +148,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             'require_otp' => !empty($inv['require_otp']),
             'otp_verified' => $otpVerified,
             'has_delivery_email' => Validator::isValidEmail((string)($inv['email'] ?? $inv['enquiry_email'] ?? '')),
-            'has_assigned_coupon' => !in_array((string)$inv['status'], ['Revoked', 'Expired', 'Rejected'], true),
+            'has_assigned_coupon' => !in_array((string)$inv['status'], ['Revoked', 'Reversed', 'Expired', 'Rejected'], true),
             'coupon_applied' => $isApplied,
             'original_fee' => $resolvedOrigFee,
             'assigned_coupon_code_hint' => $otpVerified ? (string)$inv['coupon_code_snapshot'] : null,
@@ -330,7 +330,7 @@ if (!empty($inv['require_otp']) && empty($inv['otp_verified_at'])) {
 
 // 3. Explicit Manual Apply Coupon Action & Revalidation on Course Change (Never Auto-Applied on Load)
 if ($action === 'apply_coupon') {
-    if (in_array((string)$inv['status'], ['Redeemed', 'Rejected'], true)) {
+    if (in_array((string)$inv['status'], ['Redeemed', 'Rejected', 'Revoked', 'Reversed'], true)) {
         Response::error("Offer cannot be applied because this application is already marked {$inv['status']}.", 409);
     }
 

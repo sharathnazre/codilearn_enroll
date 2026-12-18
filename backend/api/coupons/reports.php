@@ -270,10 +270,12 @@ try {
                 ca.category_snapshot AS category,
                 COUNT(*) AS assigned_count,
                 SUM(CASE WHEN ca.status IN ('Applied','Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS applied_count,
-                SUM(CASE WHEN ca.status IN ('Accepted','Pending Enrolment','Redeemed') OR ca.accepted_at IS NOT NULL THEN 1 ELSE 0 END) AS accepted_count,
+                SUM(CASE WHEN ca.status IN ('Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS accepted_count,
                 SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
                 SUM(CASE WHEN ca.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                 SUM(CASE WHEN ca.status = 'Removed' THEN 1 ELSE 0 END) AS removed_count,
+                SUM(CASE WHEN ca.status = 'Revoked' THEN 1 ELSE 0 END) AS revoked_count,
+                SUM(CASE WHEN ca.status = 'Reversed' THEN 1 ELSE 0 END) AS reversed_count,
                 COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS total_discount,
                 COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.final_payable_snapshot ELSE 0 END), 0) AS total_revenue
          FROM crm_coupon_assignments ca
@@ -480,7 +482,9 @@ try {
         $ar['application_status'] = $st;
         $ar['redemption_status'] = $st === 'Redeemed'
             ? 'Redeemed'
-            : (in_array($st, ['Revoked', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+            : (in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+        $ar['revoke_reason_clean'] = CouponHelper::formatCleanReason($ar['revoke_reason'] ?? null);
+        $ar['reversal_reason_clean'] = CouponHelper::formatCleanReason($ar['reversal_reason'] ?? null);
         $assignments[] = $ar;
     }
 
@@ -490,6 +494,8 @@ try {
     $totAccepted = 0;
     $totRejected = 0;
     $totRemoved = 0;
+    $totRevoked = 0;
+    $totReversed = 0;
     $totDisc = 0.0;
     $totRev = 0.0;
     foreach ($byCampaign as $c) {
@@ -499,6 +505,8 @@ try {
         $totAccepted += (int)$c['accepted_count'];
         $totRejected += (int)$c['rejected_count'];
         $totRemoved += (int)($c['removed_count'] ?? 0);
+        $totRevoked += (int)($c['revoked_count'] ?? 0);
+        $totReversed += (int)($c['reversed_count'] ?? 0);
         $totDisc += (float)$c['total_discount'];
         $totRev += (float)$c['total_revenue'];
     }
@@ -512,6 +520,8 @@ try {
             'redeemed_count' => $totRedeemed,
             'rejected_count' => $totRejected,
             'removed_count' => $totRemoved,
+            'revoked_count' => $totRevoked,
+            'reversed_count' => $totReversed,
             'total_discount_given' => round($totDisc, 2),
             'total_revenue_with_coupons' => round($totRev, 2),
         ],

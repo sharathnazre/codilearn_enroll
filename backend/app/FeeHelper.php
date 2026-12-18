@@ -521,36 +521,89 @@ final class FeeHelper
             );
         }
 
-        $ins = $pdo->prepare(
-            "INSERT INTO crm_student_fees (
-                enrolment_id, fee_structure_id, course_fee, registration_fee, admission_fee,
-                additional_charges, discount_amount, tax_percent, tax_amount, final_payable,
-                total_paid, total_refunded, outstanding_balance, fee_status, installment_plan,
-                notes, created_by_admin_id
-             ) VALUES (
-                :enid, :fsid, :cf, :rf, :af,
-                :addf, :disc, :tp, :ta, :fp,
-                0.00, 0.00, :ob, :st, :plan,
-                :notes, :aid
-             )"
-        );
-        $ins->execute([
-            ':enid' => $enrolmentId,
-            ':fsid' => $structure['id'] ?? null,
-            ':cf' => $calc['course_fee'],
-            ':rf' => $calc['registration_fee'],
-            ':af' => $calc['admission_fee'],
-            ':addf' => $calc['additional_charges'],
-            ':disc' => $calc['discount_amount'],
-            ':tp' => $calc['tax_percent'],
-            ':ta' => $calc['tax_amount'],
-            ':fp' => $calc['final_payable'],
-            ':ob' => $calc['final_payable'],
-            ':st' => $calc['final_payable'] <= 0 ? 'Paid' : 'Unpaid',
-            ':plan' => $plan,
-            ':notes' => $notes !== '' ? $notes : null,
-            ':aid' => $actorId > 0 ? $actorId : null,
-        ]);
+        $hasDiscountBreakdownCols = SchemaCompat::hasColumn($pdo, 'crm_student_fees', 'scholarship_discount')
+            && SchemaCompat::hasColumn($pdo, 'crm_student_fees', 'coupon_discount')
+            && SchemaCompat::hasColumn($pdo, 'crm_student_fees', 'other_discount');
+
+        $couponAdj = isset($input['coupon_adjustment']) && is_array($input['coupon_adjustment'])
+            ? $input['coupon_adjustment']
+            : null;
+        $couponAdjAmt = $couponAdj !== null
+            ? min($calc['discount_amount'], max(0.0, self::roundMoney((float)($couponAdj['discount_amount'] ?? 0.0))))
+            : 0.0;
+        $scholarshipOnlyAmt = isset($input['scholarship_discount']) && is_numeric($input['scholarship_discount'])
+            ? min($calc['discount_amount'], max(0.0, self::roundMoney((float)$input['scholarship_discount'])))
+            : 0.0;
+        $manualOnlyAmt = max(0.0, self::roundMoney($calc['discount_amount'] - $couponAdjAmt - $scholarshipOnlyAmt));
+
+        if ($hasDiscountBreakdownCols) {
+            $ins = $pdo->prepare(
+                "INSERT INTO crm_student_fees (
+                    enrolment_id, fee_structure_id, course_fee, registration_fee, admission_fee,
+                    additional_charges, discount_amount, scholarship_discount, coupon_discount, other_discount,
+                    tax_percent, tax_amount, final_payable,
+                    total_paid, total_refunded, outstanding_balance, fee_status, installment_plan,
+                    notes, created_by_admin_id
+                 ) VALUES (
+                    :enid, :fsid, :cf, :rf, :af,
+                    :addf, :disc, :schd, :cpnd, :othd,
+                    :tp, :ta, :fp,
+                    0.00, 0.00, :ob, :st, :plan,
+                    :notes, :aid
+                 )"
+            );
+            $ins->execute([
+                ':enid' => $enrolmentId,
+                ':fsid' => $structure['id'] ?? null,
+                ':cf' => $calc['course_fee'],
+                ':rf' => $calc['registration_fee'],
+                ':af' => $calc['admission_fee'],
+                ':addf' => $calc['additional_charges'],
+                ':disc' => $calc['discount_amount'],
+                ':schd' => $scholarshipOnlyAmt,
+                ':cpnd' => $couponAdjAmt,
+                ':othd' => $manualOnlyAmt,
+                ':tp' => $calc['tax_percent'],
+                ':ta' => $calc['tax_amount'],
+                ':fp' => $calc['final_payable'],
+                ':ob' => $calc['final_payable'],
+                ':st' => $calc['final_payable'] <= 0 ? 'Paid' : 'Unpaid',
+                ':plan' => $plan,
+                ':notes' => $notes !== '' ? $notes : null,
+                ':aid' => $actorId > 0 ? $actorId : null,
+            ]);
+        } else {
+            $ins = $pdo->prepare(
+                "INSERT INTO crm_student_fees (
+                    enrolment_id, fee_structure_id, course_fee, registration_fee, admission_fee,
+                    additional_charges, discount_amount, tax_percent, tax_amount, final_payable,
+                    total_paid, total_refunded, outstanding_balance, fee_status, installment_plan,
+                    notes, created_by_admin_id
+                 ) VALUES (
+                    :enid, :fsid, :cf, :rf, :af,
+                    :addf, :disc, :tp, :ta, :fp,
+                    0.00, 0.00, :ob, :st, :plan,
+                    :notes, :aid
+                 )"
+            );
+            $ins->execute([
+                ':enid' => $enrolmentId,
+                ':fsid' => $structure['id'] ?? null,
+                ':cf' => $calc['course_fee'],
+                ':rf' => $calc['registration_fee'],
+                ':af' => $calc['admission_fee'],
+                ':addf' => $calc['additional_charges'],
+                ':disc' => $calc['discount_amount'],
+                ':tp' => $calc['tax_percent'],
+                ':ta' => $calc['tax_amount'],
+                ':fp' => $calc['final_payable'],
+                ':ob' => $calc['final_payable'],
+                ':st' => $calc['final_payable'] <= 0 ? 'Paid' : 'Unpaid',
+                ':plan' => $plan,
+                ':notes' => $notes !== '' ? $notes : null,
+                ':aid' => $actorId > 0 ? $actorId : null,
+            ]);
+        }
         $studentFeeId = (int)$pdo->lastInsertId();
 
         // Sync summary columns back onto crm_enrolments
@@ -569,21 +622,25 @@ final class FeeHelper
 
         // Approved adjustment audit entries for manual admission discount and/or coupon discount
         if ($calc['discount_amount'] > 0 && SchemaCompat::hasTable($pdo, 'crm_fee_adjustments')) {
-            $couponAdj = isset($input['coupon_adjustment']) && is_array($input['coupon_adjustment'])
-                ? $input['coupon_adjustment']
-                : null;
-            $couponAdjAmt = $couponAdj !== null
-                ? min($calc['discount_amount'], max(0.0, self::roundMoney((float)($couponAdj['discount_amount'] ?? 0.0))))
-                : 0.0;
-            $manualOnlyAmt = max(0.0, self::roundMoney($calc['discount_amount'] - $couponAdjAmt));
+            $hasAdjMetaCols = SchemaCompat::hasColumn($pdo, 'crm_fee_adjustments', 'source_type')
+                && SchemaCompat::hasColumn($pdo, 'crm_fee_adjustments', 'calculation_mode');
 
             if ($manualOnlyAmt > 0.009) {
-                $adj = $pdo->prepare(
-                    "INSERT INTO crm_fee_adjustments (
-                        student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
-                        reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
-                     ) VALUES (:sfid, :enid, 'Fixed Discount', :iv, :ca, 'Admission discount applied at enrolment', 'Approved', :req, :app, NOW())"
-                );
+                if ($hasAdjMetaCols) {
+                    $adj = $pdo->prepare(
+                        "INSERT INTO crm_fee_adjustments (
+                            student_fee_id, enrolment_id, adjustment_type, calculation_mode, input_value, calculated_amount,
+                            reason, status, source_type, requested_by_admin_id, approved_by_admin_id, approved_at
+                         ) VALUES (:sfid, :enid, 'Fixed Discount', 'Fixed', :iv, :ca, 'Admission discount applied at enrolment', 'Approved', 'manual', :req, :app, NOW())"
+                    );
+                } else {
+                    $adj = $pdo->prepare(
+                        "INSERT INTO crm_fee_adjustments (
+                            student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
+                            reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
+                         ) VALUES (:sfid, :enid, 'Fixed Discount', :iv, :ca, 'Admission discount applied at enrolment', 'Approved', :req, :app, NOW())"
+                    );
+                }
                 $adj->execute([
                     ':sfid' => $studentFeeId,
                     ':enid' => $enrolmentId,
@@ -595,32 +652,53 @@ final class FeeHelper
             }
 
             if ($couponAdjAmt > 0.009 && $couponAdj !== null) {
-                $cType = (($couponAdj['discount_type'] ?? 'Fixed Amount') === 'Percentage')
-                    ? 'Percentage Discount'
-                    : 'Fixed Discount';
+                $cMode = (($couponAdj['discount_type'] ?? 'Fixed Amount') === 'Percentage') ? 'Percentage' : 'Fixed';
+                $cType = $cMode === 'Percentage' ? 'Percentage Discount' : 'Fixed Discount';
                 $cInputVal = isset($couponAdj['discount_value']) && is_numeric($couponAdj['discount_value'])
                     ? self::roundMoney((float)$couponAdj['discount_value'])
                     : $couponAdjAmt;
                 $cCode = Validator::cleanString((string)($couponAdj['coupon_code'] ?? ''), 40);
                 $cName = Validator::cleanString((string)($couponAdj['coupon_name'] ?? ''), 120);
                 $cReason = trim(sprintf('[Coupon Applied: %s] %s', $cCode !== '' ? $cCode : 'OFFER', $cName));
+                $cRefId = isset($couponAdj['coupon_id']) && is_numeric($couponAdj['coupon_id']) ? (int)$couponAdj['coupon_id'] : null;
 
-                $cAdj = $pdo->prepare(
-                    "INSERT INTO crm_fee_adjustments (
-                        student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
-                        reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
-                     ) VALUES (:sfid, :enid, :atype, :iv, :ca, :rsn, 'Approved', :req, :app, NOW())"
-                );
-                $cAdj->execute([
-                    ':sfid' => $studentFeeId,
-                    ':enid' => $enrolmentId,
-                    ':atype' => $cType,
-                    ':iv' => $cInputVal,
-                    ':ca' => $couponAdjAmt,
-                    ':rsn' => substr($cReason, 0, 500),
-                    ':req' => $actorId > 0 ? $actorId : null,
-                    ':app' => $actorId > 0 ? $actorId : null,
-                ]);
+                if ($hasAdjMetaCols) {
+                    $cAdj = $pdo->prepare(
+                        "INSERT INTO crm_fee_adjustments (
+                            student_fee_id, enrolment_id, adjustment_type, calculation_mode, input_value, calculated_amount,
+                            reason, status, source_type, source_ref_id, requested_by_admin_id, approved_by_admin_id, approved_at
+                         ) VALUES (:sfid, :enid, :atype, :cmode, :iv, :ca, :rsn, 'Approved', 'coupon', :sref, :req, :app, NOW())"
+                    );
+                    $cAdj->execute([
+                        ':sfid' => $studentFeeId,
+                        ':enid' => $enrolmentId,
+                        ':atype' => $cType,
+                        ':cmode' => $cMode,
+                        ':iv' => $cInputVal,
+                        ':ca' => $couponAdjAmt,
+                        ':rsn' => substr($cReason, 0, 500),
+                        ':sref' => $cRefId,
+                        ':req' => $actorId > 0 ? $actorId : null,
+                        ':app' => $actorId > 0 ? $actorId : null,
+                    ]);
+                } else {
+                    $cAdj = $pdo->prepare(
+                        "INSERT INTO crm_fee_adjustments (
+                            student_fee_id, enrolment_id, adjustment_type, input_value, calculated_amount,
+                            reason, status, requested_by_admin_id, approved_by_admin_id, approved_at
+                         ) VALUES (:sfid, :enid, :atype, :iv, :ca, :rsn, 'Approved', :req, :app, NOW())"
+                    );
+                    $cAdj->execute([
+                        ':sfid' => $studentFeeId,
+                        ':enid' => $enrolmentId,
+                        ':atype' => $cType,
+                        ':iv' => $cInputVal,
+                        ':ca' => $couponAdjAmt,
+                        ':rsn' => substr($cReason, 0, 500),
+                        ':req' => $actorId > 0 ? $actorId : null,
+                        ':app' => $actorId > 0 ? $actorId : null,
+                    ]);
+                }
             }
         }
 
@@ -830,8 +908,295 @@ final class FeeHelper
     }
 
     /**
-     * Authoritative recalculation of verified advance/subsequent collections, refunds,
-     * remaining balance, targeted + sequential installment allocations,
+     * Computes authoritative Scholarship, Coupon, and Other approved discounts for a student fee account
+     * without double-counting coupon adjustments vs applied coupon assignments, and never allowing
+     * revoked/removed/rejected/pending items or negative totals.
+     */
+    public static function resolveDiscountsBreakdownInTx(PDO $pdo, array $sf): array
+    {
+        $studentFeeId = (int)$sf['id'];
+        $enrolmentId = (int)$sf['enrolment_id'];
+        $grossFee = self::roundMoney(
+            max(0.0, (float)($sf['course_fee'] ?? 0))
+            + max(0.0, (float)($sf['registration_fee'] ?? 0))
+            + max(0.0, (float)($sf['admission_fee'] ?? 0))
+            + max(0.0, (float)($sf['additional_charges'] ?? 0))
+        );
+
+        $rawScholarship = 0.0;
+        $rawOther = 0.0;
+        $rawAdjCoupon = 0.0;
+        $hasAnyAdjRow = false;
+
+        if (SchemaCompat::hasTable($pdo, 'crm_fee_adjustments')) {
+            $hasSourceType = SchemaCompat::hasColumn($pdo, 'crm_fee_adjustments', 'source_type');
+            $adjStmt = $pdo->prepare(
+                "SELECT id, adjustment_type, calculated_amount, reason, status"
+                . ($hasSourceType ? ", source_type" : "") . "
+                 FROM crm_fee_adjustments
+                 WHERE student_fee_id = :sfid"
+            );
+            $adjStmt->execute([':sfid' => $studentFeeId]);
+            foreach ($adjStmt->fetchAll() as $row) {
+                $hasAnyAdjRow = true;
+                if ((string)($row['status'] ?? '') !== 'Approved') {
+                    continue;
+                }
+                $amt = max(0.0, self::roundMoney((float)($row['calculated_amount'] ?? 0)));
+                if ($amt <= 0.0) {
+                    continue;
+                }
+                $type = (string)($row['adjustment_type'] ?? '');
+                $reason = trim((string)($row['reason'] ?? ''));
+                $sourceType = $hasSourceType ? (string)($row['source_type'] ?? '') : '';
+
+                $isCouponRow = $sourceType === 'coupon'
+                    || str_starts_with($reason, '[Coupon Applied:')
+                    || str_starts_with($reason, '[Coupon Redeemed:')
+                    || str_starts_with($reason, '[Coupon Revoked:')
+                    || str_starts_with($reason, '[Coupon Reversed:');
+
+                if ($isCouponRow) {
+                    $rawAdjCoupon = self::roundMoney($rawAdjCoupon + $amt);
+                } elseif ($sourceType === 'scholarship' || $type === 'Scholarship') {
+                    $rawScholarship = self::roundMoney($rawScholarship + $amt);
+                } else {
+                    $rawOther = self::roundMoney($rawOther + $amt);
+                }
+            }
+        }
+
+        $rawAssignmentCoupon = 0.0;
+        $hasAnyAssignmentRow = false;
+        if (SchemaCompat::hasTable($pdo, 'crm_coupon_assignments')) {
+            $caStmt = $pdo->prepare(
+                "SELECT id, status, fee_adjustment_applied, discount_amount
+                 FROM crm_coupon_assignments
+                 WHERE enrolment_id = :enid"
+            );
+            $caStmt->execute([':enid' => $enrolmentId]);
+            foreach ($caStmt->fetchAll() as $ca) {
+                $hasAnyAssignmentRow = true;
+                $caStatus = (string)($ca['status'] ?? '');
+                $isFeeApplied = (int)($ca['fee_adjustment_applied'] ?? 0) === 1;
+                if ($isFeeApplied && in_array($caStatus, ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true)) {
+                    $rawAssignmentCoupon = self::roundMoney(
+                        $rawAssignmentCoupon + max(0.0, self::roundMoney((float)($ca['discount_amount'] ?? 0)))
+                    );
+                }
+            }
+        }
+
+        if ($rawAssignmentCoupon > 0.009) {
+            // Authoritative applied coupon assignment takes precedence over adjustment row to avoid double-counting
+            $rawCoupon = $rawAssignmentCoupon;
+        } elseif ($hasAnyAssignmentRow) {
+            // Coupon assignments exist on this enrolment and none are currently applied/redeemed -> zero coupon discount
+            $rawCoupon = 0.0;
+        } else {
+            // No coupon assignment rows yet (e.g. mid-enrolment creation right before assignCouponInTx)
+            $rawCoupon = $rawAdjCoupon;
+        }
+
+        // Preserve legacy stored discount_amount ONLY when zero ledger or assignment rows exist at all
+        if (!$hasAnyAdjRow && !$hasAnyAssignmentRow && $rawScholarship <= 0.0 && $rawCoupon <= 0.0 && $rawOther <= 0.0) {
+            $legacyStored = max(0.0, self::roundMoney((float)($sf['discount_amount'] ?? 0)));
+            if ($legacyStored > 0.009) {
+                $rawOther = $legacyStored;
+            }
+        }
+
+        // Clamp strictly within grossFee without ever letting total discount exceed gross or go negative
+        $rem = $grossFee;
+        $scholarship = min($rem, $rawScholarship);
+        $rem = max(0.0, self::roundMoney($rem - $scholarship));
+
+        $coupon = min($rem, $rawCoupon);
+        $rem = max(0.0, self::roundMoney($rem - $coupon));
+
+        $other = min($rem, $rawOther);
+        $totalDiscount = min($grossFee, self::roundMoney($scholarship + $coupon + $other));
+
+        $taxPercent = max(0.0, min(100.0, self::roundMoney((float)($sf['tax_percent'] ?? 0))));
+        $taxable = max(0.0, self::roundMoney($grossFee - $totalDiscount));
+        $taxAmount = self::roundMoney($taxable * ($taxPercent / 100.0));
+        $finalPayable = self::roundMoney($taxable + $taxAmount);
+
+        return [
+            'gross_fee' => $grossFee,
+            'scholarship_discount' => self::roundMoney($scholarship),
+            'coupon_discount' => self::roundMoney($coupon),
+            'other_discount' => self::roundMoney($other),
+            'discount_amount' => $totalDiscount,
+            'taxable_amount' => $taxable,
+            'tax_percent' => $taxPercent,
+            'tax_amount' => $taxAmount,
+            'final_payable' => $finalPayable,
+        ];
+    }
+
+    /**
+     * Synchronizes remaining unpaid installment rows (or creates a balance installment when all prior
+     * installments are already paid and balance increased) so sum of active installments equals
+     * Remaining Balance cleanly.
+     */
+    public static function syncInstallmentsToRemainingBalance(PDO $pdo, int $studentFeeId, string $adjustmentNote = 'Updated after fee adjustment'): void
+    {
+        $sfStmt = $pdo->prepare(
+            "SELECT sf.id, sf.final_payable, en.admission_date
+             FROM crm_student_fees sf
+             INNER JOIN crm_enrolments en ON en.id = sf.enrolment_id
+             WHERE sf.id = :id
+             LIMIT 1"
+        );
+        $sfStmt->execute([':id' => $studentFeeId]);
+        $sf = $sfStmt->fetch();
+        if (!$sf) {
+            return;
+        }
+
+        $finalPayable = self::roundMoney((float)$sf['final_payable']);
+
+        $hasPaymentType = SchemaCompat::hasColumn($pdo, 'crm_payments', 'payment_type');
+        $payStmt = $pdo->prepare(
+            "SELECT amount" . ($hasPaymentType ? ", payment_type" : "") . "
+             FROM crm_payments
+             WHERE student_fee_id = :sfid AND verification_status = 'Verified' AND is_reversed = 0"
+        );
+        $payStmt->execute([':sfid' => $studentFeeId]);
+        $grossPaid = 0.0;
+        $advancePaid = 0.0;
+        foreach ($payStmt->fetchAll() as $p) {
+            $amt = self::roundMoney((float)$p['amount']);
+            $grossPaid = self::roundMoney($grossPaid + $amt);
+            if ($hasPaymentType && (($p['payment_type'] ?? '') === 'Advance')) {
+                $advancePaid = self::roundMoney($advancePaid + $amt);
+            }
+        }
+
+        $refStmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount), 0) FROM crm_refunds WHERE student_fee_id = :sfid AND status = 'Processed'"
+        );
+        $refStmt->execute([':sfid' => $studentFeeId]);
+        $refunded = self::roundMoney((float)$refStmt->fetchColumn());
+        $netPaid = max(0.0, self::roundMoney($grossPaid - $refunded));
+
+        $instStmt = $pdo->prepare(
+            "SELECT * FROM crm_fee_installments
+             WHERE student_fee_id = :sfid AND status NOT IN ('Cancelled','Waived')
+             ORDER BY installment_number ASC, id ASC"
+        );
+        $instStmt->execute([':sfid' => $studentFeeId]);
+        $allInst = $instStmt->fetchAll();
+        if (empty($allInst)) {
+            return;
+        }
+
+        $paidInstTotal = 0.0;
+        $unpaidRows = [];
+        $maxNum = 0;
+        foreach ($allInst as $inst) {
+            $maxNum = max($maxNum, (int)$inst['installment_number']);
+            if ((string)$inst['status'] === 'Paid') {
+                $paidInstTotal = self::roundMoney($paidInstTotal + (float)$inst['amount_due']);
+            } else {
+                $unpaidRows[] = $inst;
+            }
+        }
+
+        $subsequentPaid = max(0.0, self::roundMoney($netPaid - $advancePaid));
+        $coveredPreSchedule = $advancePaid > 0.0 ? $advancePaid : 0.0;
+        if ($paidInstTotal > 0.009) {
+            // Paid installments represent portion of netPaid already mapped to Paid rows
+            $remainingUnpaidTarget = max(0.0, self::roundMoney($finalPayable - $coveredPreSchedule - max($paidInstTotal, $subsequentPaid)));
+            // Fallback exact reconciliation: outstanding_balance minus any unallocated remaining unpaid rows' net
+            $exactOutstanding = max(0.0, self::roundMoney($finalPayable - $netPaid));
+            $unpaidPaidSoFar = 0.0;
+            foreach ($unpaidRows as $ur) {
+                $unpaidPaidSoFar = self::roundMoney($unpaidPaidSoFar + (float)$ur['amount_paid']);
+            }
+            $remainingUnpaidTarget = self::roundMoney($exactOutstanding + $unpaidPaidSoFar);
+        } else {
+            $exactOutstanding = max(0.0, self::roundMoney($finalPayable - $netPaid));
+            $unpaidPaidSoFar = 0.0;
+            foreach ($unpaidRows as $ur) {
+                $unpaidPaidSoFar = self::roundMoney($unpaidPaidSoFar + (float)$ur['amount_paid']);
+            }
+            $remainingUnpaidTarget = self::roundMoney($exactOutstanding + $unpaidPaidSoFar);
+        }
+
+        if (empty($unpaidRows)) {
+            $exactOutstanding = max(0.0, self::roundMoney($finalPayable - $netPaid));
+            if ($exactOutstanding > 0.02) {
+                $dueDate = date('Y-m-d', strtotime('+7 days'));
+                $pdo->prepare(
+                    "INSERT INTO crm_fee_installments (
+                        student_fee_id, installment_number, title, amount_due, due_date, amount_paid, status, notes
+                     ) VALUES (:sfid, :num, 'Balance Adjustment Installment', :amt, :due, 0.00, 'Pending', :notes)"
+                )->execute([
+                    ':sfid' => $studentFeeId,
+                    ':num' => $maxNum + 1,
+                    ':amt' => $exactOutstanding,
+                    ':due' => $dueDate,
+                    ':notes' => substr($adjustmentNote, 0, 500),
+                ]);
+            }
+            return;
+        }
+
+        $currentUnpaidDue = 0.0;
+        foreach ($unpaidRows as $ur) {
+            $currentUnpaidDue = self::roundMoney($currentUnpaidDue + (float)$ur['amount_due']);
+        }
+        $diff = self::roundMoney($remainingUnpaidTarget - $currentUnpaidDue);
+        if (abs($diff) <= 0.02) {
+            return;
+        }
+
+        $updStmt = $pdo->prepare("UPDATE crm_fee_installments SET amount_due = :amt, status = :st WHERE id = :id");
+        if ($diff < 0) {
+            // Fee decreased (discount applied/increased) -> reduce from last unpaid installment backwards down to amount_paid
+            $toReduce = abs($diff);
+            for ($i = count($unpaidRows) - 1; $i >= 0 && $toReduce > 0.009; $i--) {
+                $row = $unpaidRows[$i];
+                $due = self::roundMoney((float)$row['amount_due']);
+                $paid = self::roundMoney((float)$row['amount_paid']);
+                $reducible = max(0.0, self::roundMoney($due - $paid));
+                if ($reducible <= 0.009) {
+                    continue;
+                }
+                $cut = min($reducible, $toReduce);
+                $newDue = max($paid, self::roundMoney($due - $cut));
+                $toReduce = max(0.0, self::roundMoney($toReduce - $cut));
+
+                $newStatus = (string)$row['status'];
+                if ($newDue <= 0.009 && $paid <= 0.009) {
+                    $newStatus = 'Waived';
+                } elseif ($paid >= $newDue - 0.009 && $newDue > 0) {
+                    $newStatus = 'Paid';
+                }
+                $updStmt->execute([
+                    ':amt' => $newDue,
+                    ':st' => $newStatus,
+                    ':id' => (int)$row['id'],
+                ]);
+            }
+        } else {
+            // Fee increased (coupon/scholarship revoked/removed or edited down) -> add difference to last unpaid installment
+            $lastRow = $unpaidRows[count($unpaidRows) - 1];
+            $newDue = self::roundMoney((float)$lastRow['amount_due'] + $diff);
+            $newStatus = ((string)$lastRow['due_date'] < date('Y-m-d')) ? 'Overdue' : ((float)$lastRow['amount_paid'] > 0 ? 'Partially Paid' : 'Pending');
+            $updStmt->execute([
+                ':amt' => $newDue,
+                ':st' => $newStatus,
+                ':id' => (int)$lastRow['id'],
+            ]);
+        }
+    }
+
+    /**
+     * Authoritative recalculation of discounts, final_payable, verified advance/subsequent collections,
+     * refunds, remaining balance, targeted + sequential installment allocations,
      * and synchronized fee_status + crm_enrolments.payment_status.
      */
     public static function recalculateStudentFee(PDO $pdo, int $studentFeeId): array
@@ -848,6 +1213,15 @@ final class FeeHelper
         if (!$sf) {
             return [];
         }
+
+        $discBreakdown = self::resolveDiscountsBreakdownInTx($pdo, $sf);
+        $grossFee = $discBreakdown['gross_fee'];
+        $scholarshipDiscount = $discBreakdown['scholarship_discount'];
+        $couponDiscount = $discBreakdown['coupon_discount'];
+        $otherDiscount = $discBreakdown['other_discount'];
+        $totalDiscount = $discBreakdown['discount_amount'];
+        $taxAmount = $discBreakdown['tax_amount'];
+        $finalPayable = $discBreakdown['final_payable'];
 
         $hasPaymentType = SchemaCompat::hasColumn($pdo, 'crm_payments', 'payment_type');
         $payStmt = $pdo->prepare(
@@ -884,7 +1258,6 @@ final class FeeHelper
         $pendingRefundStmt->execute([':sfid' => $studentFeeId]);
         $pendingRefundAmount = self::roundMoney((float)$pendingRefundStmt->fetchColumn());
 
-        $finalPayable = self::roundMoney((float)$sf['final_payable']);
         $netPaid = max(0.0, self::roundMoney($grossPaid - $totalRefunded));
         $outstanding = max(0.0, self::roundMoney($finalPayable - $netPaid));
 
@@ -1031,25 +1404,61 @@ final class FeeHelper
         $dbFeeStatus = self::normalizeFeeStatusForTable($pdo, 'crm_student_fees', 'fee_status', $feeStatus, $outstanding);
         $dbEnrolPayStatus = self::normalizeFeeStatusForTable($pdo, 'crm_enrolments', 'payment_status', $feeStatus, $outstanding);
 
-        $updSf = $pdo->prepare(
-            "UPDATE crm_student_fees
-             SET total_paid = :tp, total_refunded = :tr, outstanding_balance = :ob, fee_status = :fs
-             WHERE id = :id"
-        );
-        $updSf->execute([
-            ':tp' => $grossPaid,
-            ':tr' => $totalRefunded,
-            ':ob' => $outstanding,
-            ':fs' => $dbFeeStatus,
-            ':id' => $studentFeeId,
-        ]);
+        $hasBreakdownCols = SchemaCompat::hasColumn($pdo, 'crm_student_fees', 'scholarship_discount')
+            && SchemaCompat::hasColumn($pdo, 'crm_student_fees', 'coupon_discount')
+            && SchemaCompat::hasColumn($pdo, 'crm_student_fees', 'other_discount');
 
-        $grossFee = self::roundMoney(
-            (float)$sf['course_fee']
-            + (float)$sf['registration_fee']
-            + (float)$sf['admission_fee']
-            + (float)$sf['additional_charges']
-        );
+        if ($hasBreakdownCols) {
+            $updSf = $pdo->prepare(
+                "UPDATE crm_student_fees
+                 SET discount_amount = :disc,
+                     scholarship_discount = :schd,
+                     coupon_discount = :cpnd,
+                     other_discount = :othd,
+                     tax_amount = :ta,
+                     final_payable = :fp,
+                     total_paid = :tp,
+                     total_refunded = :tr,
+                     outstanding_balance = :ob,
+                     fee_status = :fs
+                 WHERE id = :id"
+            );
+            $updSf->execute([
+                ':disc' => $totalDiscount,
+                ':schd' => $scholarshipDiscount,
+                ':cpnd' => $couponDiscount,
+                ':othd' => $otherDiscount,
+                ':ta' => $taxAmount,
+                ':fp' => $finalPayable,
+                ':tp' => $grossPaid,
+                ':tr' => $totalRefunded,
+                ':ob' => $outstanding,
+                ':fs' => $dbFeeStatus,
+                ':id' => $studentFeeId,
+            ]);
+        } else {
+            $updSf = $pdo->prepare(
+                "UPDATE crm_student_fees
+                 SET discount_amount = :disc,
+                     tax_amount = :ta,
+                     final_payable = :fp,
+                     total_paid = :tp,
+                     total_refunded = :tr,
+                     outstanding_balance = :ob,
+                     fee_status = :fs
+                 WHERE id = :id"
+            );
+            $updSf->execute([
+                ':disc' => $totalDiscount,
+                ':ta' => $taxAmount,
+                ':fp' => $finalPayable,
+                ':tp' => $grossPaid,
+                ':tr' => $totalRefunded,
+                ':ob' => $outstanding,
+                ':fs' => $dbFeeStatus,
+                ':id' => $studentFeeId,
+            ]);
+        }
 
         $updEn = $pdo->prepare(
             "UPDATE crm_enrolments
@@ -1058,7 +1467,7 @@ final class FeeHelper
         );
         $updEn->execute([
             ':tot' => $grossFee,
-            ':disc' => (float)$sf['discount_amount'],
+            ':disc' => $totalDiscount,
             ':fin' => $finalPayable,
             ':pst' => $dbEnrolPayStatus,
             ':enid' => (int)$sf['enrolment_id'],
@@ -1066,6 +1475,12 @@ final class FeeHelper
 
         return [
             'student_fee_id' => $studentFeeId,
+            'gross_fee' => $grossFee,
+            'discount_amount' => $totalDiscount,
+            'scholarship_discount' => $scholarshipDiscount,
+            'coupon_discount' => $couponDiscount,
+            'other_discount' => $otherDiscount,
+            'tax_amount' => $taxAmount,
             'total_paid' => $grossPaid,
             'total_advance_paid' => $totalAdvancePaid,
             'subsequent_paid' => $subsequentPaid,

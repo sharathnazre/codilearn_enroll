@@ -2119,7 +2119,13 @@ export const EnrolmentsPage: React.FC = () => {
                     </div>
                     {feePreview.disc > 0 && (
                       <div className="mt-0.5 text-[10px] text-emerald-700 dark:text-emerald-400 font-mono-tabular">
-                        ₹{feePreview.gross.toLocaleString('en-IN', { minimumFractionDigits: 2 })} − ₹{feePreview.disc.toLocaleString('en-IN', { minimumFractionDigits: 2 })} discount
+                        ₹{feePreview.gross.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        {feePreview.manualDisc > 0
+                          ? ` − ₹${feePreview.manualDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 })} adj`
+                          : ''}
+                        {feePreview.couponDisc > 0
+                          ? ` − ₹${feePreview.couponDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 })} cpn`
+                          : ''}
                         {feePreview.tax > 0 ? ` + ₹${feePreview.tax.toLocaleString('en-IN', { minimumFractionDigits: 2 })} tax` : ''}
                       </div>
                     )}

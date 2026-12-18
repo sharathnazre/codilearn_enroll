@@ -223,3 +223,79 @@ export function formatDateOnly(value?: string | null): string {
     year: 'numeric',
   });
 }
+
+const JUNK_REASON_TOKENS = new Set([
+  'n',
+  'na',
+  'n/a',
+  'none',
+  'no',
+  'no reason',
+  'no-reason',
+  'nil',
+  'null',
+  'test',
+  'testing',
+  'reason',
+  'other',
+  'misc',
+  'ok',
+  'okay',
+  'x',
+  'xx',
+  'xxx',
+  'asdf',
+  'qwerty',
+  '.',
+  '..',
+  '...',
+  '-',
+  '--',
+  '---',
+]);
+
+export function validateModerationReason(
+  rawReason: string,
+  label = 'Reason'
+): { valid: boolean; reason: string; error: string | null } {
+  const cleaned = rawReason.trim().replace(/\s+/g, ' ');
+  if (!cleaned) {
+    return { valid: false, reason: '', error: `${label} is required.` };
+  }
+  const normalized = cleaned.toLowerCase();
+  if (JUNK_REASON_TOKENS.has(normalized)) {
+    return {
+      valid: false,
+      reason: cleaned,
+      error: `Please provide a meaningful ${label.toLowerCase()} (at least 5 characters, e.g. "Offer revoked due to fee structure change").`,
+    };
+  }
+  if (cleaned.length < 5) {
+    return {
+      valid: false,
+      reason: cleaned,
+      error: `${label} must be at least 5 characters long.`,
+    };
+  }
+  const alnum = cleaned.replace(/[^a-zA-Z0-9]/g, '');
+  if (alnum.length < 3 || /^([a-zA-Z0-9])\1+$/.test(alnum)) {
+    return {
+      valid: false,
+      reason: cleaned,
+      error: `Please enter a valid ${label.toLowerCase()} rather than placeholder characters.`,
+    };
+  }
+  return { valid: true, reason: cleaned, error: null };
+}
+
+export function cleanModerationReasonDisplay(rawReason?: string | null): string | null {
+  if (!rawReason) return null;
+  const cleaned = String(rawReason).trim().replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+  const normalized = cleaned.toLowerCase();
+  if (JUNK_REASON_TOKENS.has(normalized) || cleaned.length < 3) return null;
+  const alnum = cleaned.replace(/[^a-zA-Z0-9]/g, '');
+  if (alnum.length < 2 || /^([a-zA-Z0-9])\1+$/.test(alnum)) return null;
+  return cleaned;
+}
+

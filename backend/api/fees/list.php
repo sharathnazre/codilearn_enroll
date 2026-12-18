@@ -124,6 +124,13 @@ $stmt->bindValue(':off', $offset, PDO::PARAM_INT);
 $stmt->execute();
 $items = $stmt->fetchAll();
 
+foreach ($items as &$itemRow) {
+    $itemRow['scholarship_discount'] = round((float)($itemRow['scholarship_discount'] ?? 0), 2);
+    $itemRow['coupon_discount'] = round((float)($itemRow['coupon_discount'] ?? 0), 2);
+    $itemRow['other_discount'] = round((float)($itemRow['other_discount'] ?? 0), 2);
+}
+unset($itemRow);
+
 if ($isExportCsv) {
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -144,7 +151,7 @@ if ($isExportCsv) {
         fprintf($out, "\xEF\xBB\xBF");
         fputcsv($out, [
             'Admission #', 'Student Name', 'Mobile', 'Course', 'Admission Date',
-            'Course Fee', 'Reg + Adm + Addl', 'Discount', 'Tax', 'Final Payable',
+            'Course Fee', 'Reg + Adm + Addl', 'Total Discount', 'Scholarship', 'Coupon Discount', 'Tax', 'Final Payable',
             'Total Paid', 'Refunded', 'Outstanding', 'Fee Status', 'Installment Plan', 'Next Due Date'
         ]);
         foreach ($items as $r) {
@@ -158,6 +165,8 @@ if ($isExportCsv) {
                 (string)$r['course_fee'],
                 number_format($extras, 2, '.', ''),
                 (string)$r['discount_amount'],
+                number_format((float)($r['scholarship_discount'] ?? 0), 2, '.', ''),
+                number_format((float)($r['coupon_discount'] ?? 0), 2, '.', ''),
                 (string)$r['tax_amount'],
                 (string)$r['final_payable'],
                 (string)$r['total_paid'],

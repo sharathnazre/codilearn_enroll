@@ -168,12 +168,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $row['application_url'] = $appUrl;
         $row['otp_verified'] = !empty($row['otp_verified_at']);
         $row['require_otp'] = !empty($row['require_otp']);
-        $isAppliedRow = in_array((string)$row['status'], CouponHelper::APPLIED_STATUSES, true) || !empty($row['discount_applied']);
+        $isAppliedRow = in_array((string)$row['status'], CouponHelper::APPLIED_STATUSES, true)
+            && !in_array((string)$row['status'], ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true);
         $row['coupon_applied'] = $isAppliedRow;
         if (!$isAppliedRow) {
             $row['discount_amount_snapshot'] = 0.0;
             $row['final_payable_snapshot'] = (float)$row['original_fee_snapshot'];
         }
+        $row['revoke_reason_clean'] = CouponHelper::formatCleanReason($row['revoke_reason'] ?? null);
+        $row['reversal_reason_clean'] = CouponHelper::formatCleanReason($row['reversal_reason'] ?? null);
         $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $row, $rawTok);
         $row['whatsapp_message'] = $waTpl['body'];
         unset($row['token_hash'], $row['token_ciphertext'], $row['otp_hash']);
@@ -556,43 +559,30 @@ if (!$inv) {
 }
 
 if ($action === 'revoke_link') {
-    Auth::requireAnyPermission($pdo, ['coupons.manage', 'coupons.assign']);
-    $reason = Validator::cleanString((string)($body['reason'] ?? 'Revoked by admissions administrator'), 500);
-    if ((string)$inv['status'] === 'Redeemed') {
-        Response::error('This offer has already been redeemed on a confirmed enrolment and cannot be revoked.', 409);
+    Auth::requireAnyPermission($pdo, ['coupons.manage', 'coupons.assign', 'coupons.revoke']);
+    $pdo->beginTransaction();
+    try {
+        $revRes = CouponHelper::revokeInvitationInTx($pdo, $invitationId, (int)$user['id'], (string)($body['reason'] ?? ''));
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($e instanceof \RuntimeException) {
+            Response::error($e->getMessage(), 422);
+        }
+        throw $e;
     }
-    $pdo->prepare(
-        "UPDATE crm_coupon_invitations
-         SET status = 'Revoked',
-             revoked_at = NOW(),
-             revoked_by_admin_id = :aid,
-             revoke_reason = :rsn
-         WHERE id = :id"
-    )->execute([
-        ':aid' => (int)$user['id'],
-        ':rsn' => $reason !== '' ? $reason : 'Revoked by administrator',
-        ':id' => $invitationId,
-    ]);
-    CouponHelper::logAudit(
-        $pdo,
-        (int)$inv['coupon_id'],
-        $inv['assignment_id'] ? (int)$inv['assignment_id'] : null,
-        null,
-        $inv['enrolment_id'] ? (int)$inv['enrolment_id'] : null,
-        'admin',
-        (int)$user['id'],
-        'invitation_revoked',
-        "Revoked application link #{$invitationId} ({$inv['coupon_code_snapshot']}). Reason: {$reason}",
-        ['status' => $inv['status']],
-        ['status' => 'Revoked'],
-        $invitationId
-    );
-    Response::ok(['revoked' => true], 'Application link revoked cleanly.');
+    Response::ok([
+        'revoked' => true,
+        'already_revoked' => !empty($revRes['already_revoked']),
+        'fee_summary' => $revRes['fee_summary'] ?? null,
+    ], !empty($revRes['already_revoked']) ? 'Application link is already revoked.' : 'Application link and linked offer revoked cleanly.');
 }
 
 if ($action === 'regenerate_link') {
     Auth::requirePermission($pdo, 'coupons.assign');
-    if (in_array((string)$inv['status'], ['Redeemed', 'Revoked'], true)) {
+    if (in_array((string)$inv['status'], ['Redeemed', 'Revoked', 'Reversed'], true)) {
         Response::error("Cannot regenerate a link that is already {$inv['status']}.", 409);
     }
     $expiryDays = isset($body['expiry_days']) && is_numeric($body['expiry_days']) ? max(1, min(90, (int)$body['expiry_days'])) : 7;

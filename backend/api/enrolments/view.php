@@ -105,16 +105,32 @@ if ($canViewFees && SchemaCompat::hasTable($pdo, 'crm_student_fees')) {
         $payStmt->execute([':sfid' => $studentFeeId]);
         $payments = $payStmt->fetchAll();
 
+        $hasAdjAuditCols = SchemaCompat::hasColumn($pdo, 'crm_fee_adjustments', 'revoked_by_admin_id')
+            && SchemaCompat::hasColumn($pdo, 'crm_fee_adjustments', 'updated_by_admin_id')
+            && SchemaCompat::hasColumn($pdo, 'crm_fee_adjustments', 'removed_by_admin_id');
+        $adjExtraSelect = $hasAdjAuditCols
+            ? ", upd.full_name AS updated_by_name, rev.full_name AS revoked_by_name, rem.full_name AS removed_by_name"
+            : ", NULL AS updated_by_name, NULL AS revoked_by_name, NULL AS removed_by_name";
+        $adjExtraJoins = $hasAdjAuditCols
+            ? "\n             LEFT JOIN crm_admins upd ON upd.id = fa.updated_by_admin_id\n             LEFT JOIN crm_admins rev ON rev.id = fa.revoked_by_admin_id\n             LEFT JOIN crm_admins rem ON rem.id = fa.removed_by_admin_id"
+            : "";
+
         $adjStmt = $pdo->prepare(
-            "SELECT fa.*, req.full_name AS requested_by_name, app.full_name AS approved_by_name
+            "SELECT fa.*, req.full_name AS requested_by_name, app.full_name AS approved_by_name{$adjExtraSelect}
              FROM crm_fee_adjustments fa
              LEFT JOIN crm_admins req ON req.id = fa.requested_by_admin_id
-             LEFT JOIN crm_admins app ON app.id = fa.approved_by_admin_id
+             LEFT JOIN crm_admins app ON app.id = fa.approved_by_admin_id{$adjExtraJoins}
              WHERE fa.student_fee_id = :sfid
              ORDER BY fa.created_at DESC"
         );
         $adjStmt->execute([':sfid' => $studentFeeId]);
         $adjustments = $adjStmt->fetchAll();
+        foreach ($adjustments as &$adjItem) {
+            $adjItem['source_type'] = $adjItem['source_type'] ?? FeeHelper::classifyAdjustmentSource($adjItem);
+            $adjItem['calculation_mode'] = $adjItem['calculation_mode'] ?? (($adjItem['adjustment_type'] ?? '') === 'Percentage Discount' ? 'Percentage' : 'Fixed');
+            $adjItem['revoke_reason_clean'] = CouponHelper::formatCleanReason($adjItem['revoke_reason'] ?? null);
+        }
+        unset($adjItem);
 
         $refStmt = $pdo->prepare(
             "SELECT r.*, req.full_name AS requested_by_name, app.full_name AS approved_by_name
@@ -258,6 +274,7 @@ $canManageCoupons = Auth::hasPermission($user, 'coupons.manage') && !Auth::isRea
 $offerBundle = [
     'assignments' => [],
     'active_assignment' => null,
+    'offer_history' => [],
     'referral_attribution' => null,
 ];
 if (CouponHelper::tablesReady($pdo)) {
@@ -266,6 +283,7 @@ if (CouponHelper::tablesReady($pdo)) {
     if ($canViewCoupons) {
         $offerBundle['assignments'] = $rawBundle['assignments'];
         $offerBundle['active_assignment'] = $rawBundle['active_assignment'];
+        $offerBundle['offer_history'] = $rawBundle['offer_history'] ?? [];
     }
 }
 

@@ -35,7 +35,13 @@ import type {
   EnquiryStatus,
   MessageTemplate,
 } from '../../types/crm';
-import { formatDateOnly, formatDateTime, INTERACTION_TYPES } from '../../utils/validation';
+import {
+  cleanModerationReasonDisplay,
+  formatDateOnly,
+  formatDateTime,
+  INTERACTION_TYPES,
+  validateModerationReason,
+} from '../../utils/validation';
 import {
   buildCourseDetailsMessage,
   buildMailtoUrl,
@@ -94,6 +100,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
     inv: CouponInvitation;
   } | null>(null);
   const [revokeReasonInput, setRevokeReasonInput] = useState('');
+  const [revokeReasonError, setRevokeReasonError] = useState<string | null>(null);
 
   // Communication Composer state (WhatsApp & Email)
   const [commChannel, setCommChannel] = useState<'WhatsApp' | 'Email'>('WhatsApp');
@@ -490,12 +497,22 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
   const handleConfirmInvitationAction = async () => {
     if (!confirmInvModal) return;
     const { action, inv } = confirmInvModal;
+    let validatedReason: string | undefined = undefined;
+    if (action === 'revoke_link') {
+      const check = validateModerationReason(revokeReasonInput, 'Revocation reason');
+      if (!check.valid) {
+        setRevokeReasonError(check.error);
+        return;
+      }
+      validatedReason = check.reason;
+      setRevokeReasonError(null);
+    }
     setInvBusyId(inv.id);
     try {
       const res = await api.manageCouponInvitation({
         action,
         invitation_id: inv.id,
-        reason: action === 'revoke_link' ? revokeReasonInput.trim() || 'Revoked by admissions team' : undefined,
+        reason: validatedReason,
       });
       toast(
         'success',
@@ -504,9 +521,12 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
       );
       setConfirmInvModal(null);
       setRevokeReasonInput('');
+      setRevokeReasonError(null);
       loadDetail();
     } catch (err) {
-      toast('error', 'Action Failed', err instanceof ApiError ? err.message : 'Could not update application link.');
+      const msg = err instanceof ApiError ? err.message : 'Could not update application link.';
+      setRevokeReasonError(msg);
+      toast('error', 'Action Failed', msg);
     } finally {
       setInvBusyId(null);
     }
@@ -529,6 +549,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
         return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300';
       case 'Rejected':
       case 'Revoked':
+      case 'Reversed':
       case 'Expired':
         return 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300';
       default:
@@ -983,11 +1004,19 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                             </div>
                           </div>
 
-                          {(inv.rejection_reason || inv.revoke_reason) && (
-                            <div className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                              Reason: {inv.rejection_reason || inv.revoke_reason}
-                            </div>
-                          )}
+                          {(() => {
+                            const displayReason =
+                              inv.reversal_reason_clean ??
+                              inv.revoke_reason_clean ??
+                              cleanModerationReasonDisplay(inv.rejection_reason || inv.revoke_reason || inv.reversal_reason);
+                            if (!displayReason) return null;
+                            return (
+                              <div className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                                {inv.status === 'Reversed' ? 'Reversed: ' : inv.status === 'Revoked' ? 'Revoked: ' : 'Note: '}
+                                {displayReason}
+                              </div>
+                            );
+                          })()}
 
                           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-800">
                             <button
@@ -1039,22 +1068,26 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                                 <MessageCircle className="h-3 w-3" /> Share WhatsApp
                               </a>
                             )}
-                            {canAssignOffer && inv.status !== 'Redeemed' && inv.status !== 'Revoked' && (
+                            {canAssignOffer && !['Redeemed', 'Revoked', 'Reversed'].includes(inv.status) && (
                               <button
                                 type="button"
                                 disabled={invBusyId === inv.id}
-                                onClick={() => setConfirmInvModal({ action: 'regenerate_link', inv })}
+                                onClick={() => {
+                                  setRevokeReasonError(null);
+                                  setConfirmInvModal({ action: 'regenerate_link', inv });
+                                }}
                                 className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900"
                               >
                                 <RefreshCw className="h-3 w-3" /> Regenerate
                               </button>
                             )}
-                            {canRevokeOffer && inv.status !== 'Redeemed' && inv.status !== 'Revoked' && (
+                            {canRevokeOffer && !['Redeemed', 'Revoked', 'Reversed'].includes(inv.status) && (
                               <button
                                 type="button"
                                 disabled={invBusyId === inv.id}
                                 onClick={() => {
                                   setRevokeReasonInput('');
+                                  setRevokeReasonError(null);
                                   setConfirmInvModal({ action: 'revoke_link', inv });
                                 }}
                                 className="inline-flex items-center gap-1 rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:bg-slate-900 dark:text-red-300"
@@ -1740,19 +1773,28 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
             </p>
             {confirmInvModal.action === 'revoke_link' && (
               <div className="mt-3">
-                <label className="block text-xs font-medium mb-1">Revocation Reason (Optional)</label>
+                <label className="block text-xs font-medium mb-1">Revocation Reason *</label>
                 <input
                   value={revokeReasonInput}
-                  onChange={(e) => setRevokeReasonInput(e.target.value)}
-                  placeholder="e.g. Issuing updated scholarship offer"
+                  onChange={(e) => {
+                    setRevokeReasonInput(e.target.value);
+                    if (revokeReasonError) setRevokeReasonError(null);
+                  }}
+                  placeholder="Provide a meaningful reason (min 5 characters)..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
+                {revokeReasonError && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600">{revokeReasonError}</p>
+                )}
               </div>
             )}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmInvModal(null)}
+                onClick={() => {
+                  setConfirmInvModal(null);
+                  setRevokeReasonError(null);
+                }}
                 className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
               >
                 Cancel

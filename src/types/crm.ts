@@ -732,6 +732,9 @@ export interface StudentFeeAccount {
   registration_fee: number | string;
   admission_fee: number | string;
   additional_charges: number | string;
+  scholarship_discount?: number | string;
+  coupon_discount?: number | string;
+  other_discount?: number | string;
   discount_amount: number | string;
   tax_percent: number | string;
   tax_amount: number | string;
@@ -798,13 +801,22 @@ export interface FeeAdjustment {
   student_name?: string;
   course_name?: string;
   adjustment_type: 'Fixed Discount' | 'Percentage Discount' | 'Scholarship' | 'Concession';
+  calculation_mode?: 'Fixed' | 'Percentage';
+  source_type?: 'manual' | 'scholarship' | 'coupon';
   input_value: number | string;
   calculated_amount: number | string;
   reason: string;
-  status: 'Pending' | 'Approved' | 'Rejected';
+  status: 'Pending' | 'Approved' | 'Rejected' | 'Removed' | 'Revoked';
   requested_by_name?: string | null;
   approved_by_name?: string | null;
   approved_at?: string | null;
+  updated_by_name?: string | null;
+  revoked_by_name?: string | null;
+  revoked_at?: string | null;
+  removed_by_name?: string | null;
+  removed_at?: string | null;
+  revoke_reason?: string | null;
+  revoke_reason_clean?: string | null;
   created_at: string;
 }
 
@@ -1015,6 +1027,8 @@ export interface StudentPortalFeeSummary {
   admission_fee: number;
   additional_charges: number;
   sub_total_gross: number;
+  scholarship_discount?: number;
+  other_discount?: number;
   manual_discount: number;
   tax_percent: number;
   tax_amount: number;
@@ -1082,7 +1096,8 @@ export type CouponAssignmentStatus =
   | 'Rejected'
   | 'Redeemed'
   | 'Expired'
-  | 'Revoked';
+  | 'Revoked'
+  | 'Reversed';
 export type ReferralOwnerType = 'Trainer' | 'Counsellor' | 'Employee' | 'Partner' | 'Other';
 export type ReferralStatus = 'Active' | 'Inactive' | 'Expired' | 'Disabled';
 
@@ -1134,7 +1149,7 @@ export interface CouponAssignment {
   discount_value_snapshot: number | string;
   discount_amount: number | string;
   final_payable_snapshot: number | string;
-  accepted_final_fee?: number | string | null;
+  accepted_final_fee?: boolean | number | null;
   offer_terms_snapshot?: string | null;
   status: CouponAssignmentStatus;
   coupon_applied?: boolean;
@@ -1156,6 +1171,11 @@ export interface CouponAssignment {
   revoked_by_name?: string | null;
   revoked_at?: string | null;
   revoke_reason?: string | null;
+  revoke_reason_clean?: string | null;
+  reversed_by_name?: string | null;
+  reversed_at?: string | null;
+  reversal_reason?: string | null;
+  reversal_reason_clean?: string | null;
   admission_number?: string;
   student_name?: string;
   course_name?: string;
@@ -1177,7 +1197,7 @@ export interface StudentPortalOffer {
   discount_value: number;
   discount_amount: number;
   final_payable: number;
-  accepted_final_fee?: number | null;
+  accepted_final_fee?: boolean | number | null;
   offer_terms?: string;
   status: CouponAssignmentStatus;
   valid_from?: string | null;
@@ -1215,7 +1235,8 @@ export type CouponInvitationStatus =
   | 'Reserved'
   | 'Redeemed'
   | 'Expired'
-  | 'Revoked';
+  | 'Revoked'
+  | 'Reversed';
 
 export interface CouponInvitation {
   id: number;
@@ -1259,6 +1280,10 @@ export interface CouponInvitation {
   redeemed_at?: string | null;
   revoked_at?: string | null;
   revoke_reason?: string | null;
+  revoke_reason_clean?: string | null;
+  reversed_at?: string | null;
+  reversal_reason?: string | null;
+  reversal_reason_clean?: string | null;
   last_reminder_sent_at?: string | null;
   application_url?: string;
   whatsapp_message?: string;
@@ -1324,10 +1349,23 @@ export interface ReferralAttribution {
   confirmed_at?: string | null;
 }
 
+export interface OfferHistoryEvent {
+  key: string;
+  timestamp: string;
+  event_type: string;
+  title: string;
+  coupon_code: string;
+  status: string;
+  amount?: number | null;
+  reason?: string | null;
+  actor_name?: string | null;
+}
+
 export interface EnrolmentOfferBundle {
   assignments: CouponAssignment[];
   active_assignment: CouponAssignment | null;
   referral_attribution: ReferralAttribution | null;
+  offer_history?: OfferHistoryEvent[];
 }
 
 export interface EnrolmentDetailBundle {

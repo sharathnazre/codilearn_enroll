@@ -188,9 +188,11 @@ $kpiAssignRow = $pdo->query(
         SUM(CASE WHEN ca.status IN ('Applied','Accepted','Pending Enrolment','Redeemed') THEN 1 ELSE 0 END) AS applied_count,
         SUM(CASE WHEN ca.status IN ('Accepted','Pending Enrolment','Redeemed') OR ca.accepted_at IS NOT NULL THEN 1 ELSE 0 END) AS accepted_count,
         SUM(CASE WHEN ca.status = 'Redeemed' THEN 1 ELSE 0 END) AS redeemed_count,
+        SUM(CASE WHEN ca.status = 'Revoked' THEN 1 ELSE 0 END) AS revoked_assign_count,
+        SUM(CASE WHEN ca.status = 'Reversed' THEN 1 ELSE 0 END) AS reversed_assign_count,
         SUM(CASE WHEN ca.status = 'Expired' THEN 1 ELSE 0 END) AS expired_assign_count,
         SUM(CASE WHEN ca.status IN ('Assigned','Viewed','Applied','Accepted','Pending Enrolment') THEN 1 ELSE 0 END) AS pending_offers,
-        SUM(CASE WHEN ca.enrolment_id IS NOT NULL AND en.enrolment_status IN ('Enrolled','Active','Completed') THEN 1 ELSE 0 END) AS confirmed_enrolments,
+        SUM(CASE WHEN ca.enrolment_id IS NOT NULL AND en.enrolment_status IN ('Enrolled','Active','Completed') AND ca.status NOT IN ('Revoked','Reversed','Removed','Rejected','Expired') THEN 1 ELSE 0 END) AS confirmed_enrolments,
         COALESCE(SUM(CASE WHEN ca.status = 'Redeemed' THEN ca.discount_amount ELSE 0 END), 0) AS total_discount_given
      FROM crm_coupon_assignments ca
      LEFT JOIN crm_enrolments en ON en.id = ca.enrolment_id"
@@ -259,7 +261,9 @@ if (!$forEnrolment) {
         $ar['application_status'] = $st;
         $ar['redemption_status'] = $st === 'Redeemed'
             ? 'Redeemed'
-            : (in_array($st, ['Revoked', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+            : (in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+        $ar['revoke_reason_clean'] = CouponHelper::formatCleanReason($ar['revoke_reason'] ?? null);
+        $ar['reversal_reason_clean'] = CouponHelper::formatCleanReason($ar['reversal_reason'] ?? null);
         $recentAssignments[] = $ar;
     }
 
@@ -285,7 +289,7 @@ if (!$forEnrolment) {
         )->fetchAll();
         foreach ($invRows as $ir) {
             $st = (string)$ir['status'];
-            $isApplied = in_array($st, CouponHelper::APPLIED_STATUSES, true) || !empty($ir['discount_applied']);
+            $isApplied = in_array($st, CouponHelper::APPLIED_STATUSES, true) && !in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true);
             $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
             $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
             $ir['otp_verified'] = !empty($ir['otp_verified_at']);
@@ -298,7 +302,9 @@ if (!$forEnrolment) {
             $ir['application_status'] = $st;
             $ir['redemption_status'] = $st === 'Redeemed'
                 ? 'Redeemed'
-                : (in_array($st, ['Revoked', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+                : (in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
+            $ir['revoke_reason_clean'] = CouponHelper::formatCleanReason($ir['revoke_reason'] ?? null);
+            $ir['reversal_reason_clean'] = CouponHelper::formatCleanReason($ir['reversal_reason'] ?? null);
             $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $ir, $rawTok);
             $ir['whatsapp_message'] = $waTpl['body'];
             unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
@@ -309,7 +315,7 @@ if (!$forEnrolment) {
 
 $auditLogs = [];
 if ($includeAudit && SchemaCompat::hasTable($pdo, 'crm_coupon_audit_logs')) {
-    $auditLogs = $pdo->query(
+    $rawAuditLogs = $pdo->query(
         "SELECT l.*, adm.full_name AS actor_admin_name, c.coupon_code
          FROM crm_coupon_audit_logs l
          LEFT JOIN crm_admins adm ON adm.id = l.actor_admin_id
@@ -317,6 +323,14 @@ if ($includeAudit && SchemaCompat::hasTable($pdo, 'crm_coupon_audit_logs')) {
          ORDER BY l.created_at DESC, l.id DESC
          LIMIT 100"
     )->fetchAll();
+    foreach ($rawAuditLogs as $al) {
+        $desc = (string)($al['description'] ?? '');
+        if (preg_match('/^(.*?\bReason:\s*)(.+)$/i', $desc, $m)) {
+            $cleaned = CouponHelper::formatCleanReason($m[2]);
+            $al['description'] = $cleaned !== null ? ($m[1] . $cleaned) : rtrim((string)$m[1], " .:");
+        }
+        $auditLogs[] = $al;
+    }
 }
 
 $totalCreated = (int)($kpiCouponRow['total_coupons'] ?? 0);
@@ -348,6 +362,8 @@ Response::ok([
         'reserved_count' => (int)($kpiInvRow['reserved'] ?? 0),
         'redeemed_count' => $totalRedeemed,
         'coupons_redeemed' => $totalRedeemed,
+        'revoked_count' => (int)($kpiAssignRow['revoked_assign_count'] ?? 0),
+        'reversed_count' => (int)($kpiAssignRow['reversed_assign_count'] ?? 0),
         'pending_offers' => (int)($kpiAssignRow['pending_offers'] ?? 0),
         'unused_remaining' => (int)($kpiCouponRow['unused_remaining'] ?? 0),
         'total_discount_given' => round((float)($kpiAssignRow['total_discount_given'] ?? 0), 2),

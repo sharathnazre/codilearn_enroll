@@ -932,7 +932,17 @@ export const api = {
       method: 'POST',
       body: { action: 'preview_discount', ...payload },
     }),
-  assignCouponToEnrolment: (payload: Record<string, any>) =>
+  assignCouponToEnrolment: (payload: {
+    action: 'assign' | 'revoke' | 'reverse_redeemed' | 'notify_email' | 'log_whatsapp';
+    enrolment_id: number;
+    assignment_id?: number;
+    coupon_id?: number;
+    inline_individual_coupon?: Record<string, any>;
+    offer_terms?: string;
+    send_offer_email?: boolean;
+    portal_link?: string;
+    reason?: string;
+  } & Record<string, any>) =>
     request<any>('coupons/assign.php', { method: 'POST', body: payload }),
   listReferrals: (query: Record<string, any> = {}) =>
     request<{
@@ -1046,7 +1056,16 @@ export const api = {
     `${buildApiUrl('fees/receipt.php')}?payment_id=${encodeURIComponent(String(payment_id))}&format=html`,
   listFeeAdjustments: (query: Record<string, any> = {}) =>
     request<{ migration_required?: boolean; items: any[] }>('fees/adjustments.php', { query }),
-  saveFeeAdjustment: (payload: Record<string, any>) =>
+  saveFeeAdjustment: (payload: {
+    action: 'request' | 'approve' | 'reject' | 'edit' | 'remove' | 'revoke';
+    id?: number;
+    student_fee_id?: number;
+    adjustment_type?: 'Fixed Discount' | 'Percentage Discount' | 'Scholarship' | 'Concession';
+    calculation_mode?: 'Fixed' | 'Percentage';
+    input_value?: number;
+    reason?: string;
+    auto_approve?: boolean;
+  } & Record<string, any>) =>
     request<any>('fees/adjustments.php', { method: 'POST', body: payload }),
   listFeeRefunds: (query: Record<string, any> = {}) =>
     request<{ migration_required?: boolean; items: any[] }>('fees/refunds.php', { query }),
