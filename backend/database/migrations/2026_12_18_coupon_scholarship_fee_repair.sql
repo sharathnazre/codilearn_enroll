@@ -42,7 +42,8 @@ UPDATE `crm_coupon_invitations` ci
 INNER JOIN `crm_coupon_assignments` ca ON ca.`id` = ci.`assignment_id`
 SET ci.`status` = ca.`status`,
     ci.`discount_applied` = 0,
-    ci.`discount_amount` = 0.00,
+    ci.`discount_amount_snapshot` = 0.00,
+    ci.`final_payable_snapshot` = COALESCE(ci.`original_fee_snapshot`, 0.00),
     ci.`revoked_at` = COALESCE(ci.`revoked_at`, ca.`revoked_at`),
     ci.`revoke_reason` = COALESCE(NULLIF(ci.`revoke_reason`, ''), ca.`revoke_reason`),
     ci.`reversed_at` = COALESCE(ci.`reversed_at`, ca.`reversed_at`),

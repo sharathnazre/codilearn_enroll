@@ -327,6 +327,13 @@ export interface EnquiryDetail extends EnquirySummary {
   referral_profile_id?: number | null;
   referral_attribution?: ReferralAttribution | null;
   coupon_invitations?: CouponInvitation[];
+  permissions_context?: {
+    can_view_offers?: boolean;
+    can_assign_offers?: boolean;
+    can_revoke_offers?: boolean;
+    can_reverse_redeemed?: boolean;
+    can_reverse_with_payments?: boolean;
+  };
 }
 
 export interface FollowUpItem {
@@ -1361,6 +1368,40 @@ export interface OfferHistoryEvent {
   actor_name?: string | null;
 }
 
+export interface RedemptionReversalImpact {
+  assignment_id?: number | null;
+  invitation_id?: number | null;
+  enrolment_id?: number | null;
+  student_fee_id?: number | null;
+  coupon_id: number;
+  coupon_code: string;
+  coupon_name: string;
+  category: string;
+  status: string;
+  already_reversed: boolean;
+  is_redeemed: boolean;
+  redeemed_at?: string | null;
+  original_fee: number;
+  scholarship_discount: number;
+  other_discount: number;
+  coupon_discount: number;
+  current_final_payable: number;
+  projected_final_payable: number;
+  net_paid: number;
+  total_refunded: number;
+  current_outstanding: number;
+  projected_outstanding: number;
+  additional_amount_due: number;
+  is_fully_paid_before_reversal: boolean;
+  has_dependent_payments: boolean;
+  verified_payment_count: number;
+  receipt_numbers: string[];
+  requires_financial_permission: boolean;
+  user_can_reverse_with_payments: boolean;
+  is_single_use_restricted: boolean;
+  single_use_notice: string;
+}
+
 export interface EnrolmentOfferBundle {
   assignments: CouponAssignment[];
   active_assignment: CouponAssignment | null;
@@ -1399,6 +1440,9 @@ export interface EnrolmentDetailBundle {
     can_assign_coupons?: boolean;
     can_create_coupons?: boolean;
     can_manage_coupons?: boolean;
+    can_revoke_offers?: boolean;
+    can_reverse_redeemed?: boolean;
+    can_reverse_with_payments?: boolean;
   };
 }
 

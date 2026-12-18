@@ -192,6 +192,7 @@ if (SchemaCompat::hasTable($pdo, 'crm_referral_attributions') && SchemaCompat::h
 
 $enquiry['coupon_invitations'] = [];
 if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
+    CouponHelper::ensureManualWorkflowSchema($pdo);
     $hasRefTbls = SchemaCompat::hasTable($pdo, 'crm_coupons') && SchemaCompat::hasTable($pdo, 'crm_referral_profiles');
     $ciStmt = $pdo->prepare(
         $hasRefTbls
@@ -225,11 +226,21 @@ if (SchemaCompat::hasTable($pdo, 'crm_coupon_invitations')) {
         $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
         $ir['otp_verified'] = !empty($ir['otp_verified_at']);
         $ir['require_otp'] = !empty($ir['require_otp']);
+        $ir = CouponHelper::reconcileOfferSnapshot($pdo, $ir, true);
         $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $ir, $rawTok);
         $ir['whatsapp_message'] = $waTpl['body'];
         unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
         $enquiry['coupon_invitations'][] = $ir;
     }
 }
+
+$isReadOnly = Auth::isReadOnlyRole($user);
+$enquiry['permissions_context'] = [
+    'can_view_offers' => Auth::hasAnyPermission($user, ['coupons.view', 'coupons.assign', 'coupons.manage', 'coupons.revoke']),
+    'can_assign_offers' => Auth::hasPermission($user, 'coupons.assign') && !$isReadOnly,
+    'can_revoke_offers' => Auth::hasAnyPermission($user, ['coupons.revoke', 'coupons.manage', 'coupons.assign']) && !$isReadOnly,
+    'can_reverse_redeemed' => Auth::hasAnyPermission($user, ['coupons.revoke', 'coupons.manage', 'fees.discounts']) && !$isReadOnly,
+    'can_reverse_with_payments' => (Auth::hasAnyPermission($user, ['fees.discounts', 'fees.configure']) || ($user['role_slug'] ?? '') === 'super_admin') && !$isReadOnly,
+];
 
 Response::ok($enquiry);

@@ -212,7 +212,7 @@ try {
 
         Auth::requireAnyPermission($pdo, ['coupons.reports', 'coupons.view', 'reports.view']);
         $stmt = $pdo->prepare(
-            "SELECT ca.coupon_code_snapshot, ca.coupon_name_snapshot, ca.category_snapshot,
+            "SELECT ca.enrolment_id, ca.coupon_code_snapshot, ca.coupon_name_snapshot, ca.category_snapshot,
                     COALESCE(rp_c.owner_name, rp_e.owner_name) AS referral_owner_name,
                     COALESCE(rp_c.referral_code, ra_e.referral_code) AS referral_code,
                     en.admission_number, en.full_name AS student_name, en.course_name, en.enrolment_status,
@@ -231,29 +231,29 @@ try {
         );
         $stmt->execute($aParams);
         $rows = $stmt->fetchAll();
-        $csvRows = array_map(static function (array $r): array {
-            $isApp = in_array((string)$r['status'], ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
+        $csvRows = array_map(static function (array $r) use ($pdo): array {
+            $rec = CouponHelper::reconcileOfferSnapshot($pdo, $r, false);
             return [
-                $r['coupon_code_snapshot'],
-                $r['coupon_name_snapshot'],
-                $r['category_snapshot'],
-                $r['referral_owner_name'] ?? '',
-                $r['referral_code'] ?? '',
-                $r['admission_number'],
-                $r['student_name'],
-                $r['course_name'],
-                $r['enrolment_status'],
-                $isApp ? 'Yes' : 'No',
-                $r['original_total_fee'],
-                $isApp ? $r['discount_amount'] : '0.00',
-                $isApp ? $r['final_payable_snapshot'] : $r['original_total_fee'],
-                $r['status'],
-                $r['status'] === 'Redeemed' ? 'Redeemed' : 'Not Redeemed',
-                $r['assigned_at'],
-                $r['viewed_at'] ?? '',
-                $r['accepted_at'] ?? '',
-                $r['redeemed_at'] ?? '',
-                $r['assigned_by_name'] ?? '',
+                $rec['coupon_code_snapshot'],
+                $rec['coupon_name_snapshot'],
+                $rec['category_snapshot'],
+                $rec['referral_owner_name'] ?? '',
+                $rec['referral_code'] ?? '',
+                $rec['admission_number'],
+                $rec['student_name'],
+                $rec['course_name'],
+                $rec['enrolment_status'],
+                !empty($rec['coupon_applied']) ? 'Yes' : 'No',
+                number_format((float)$rec['original_total_fee'], 2, '.', ''),
+                number_format((float)$rec['discount_amount'], 2, '.', ''),
+                number_format((float)$rec['final_payable_snapshot'], 2, '.', ''),
+                $rec['status'],
+                $rec['redemption_status'] ?? ($rec['status'] === 'Redeemed' ? 'Redeemed' : 'Not Redeemed'),
+                $rec['assigned_at'],
+                $rec['viewed_at'] ?? '',
+                $rec['accepted_at'] ?? '',
+                $rec['redeemed_at'] ?? '',
+                $rec['assigned_by_name'] ?? '',
             ];
         }, $rows);
         $sendCsv(
@@ -472,20 +472,7 @@ try {
     $assignStmt->execute($aParams);
     $assignments = [];
     foreach ($assignStmt->fetchAll() as $ar) {
-        $st = (string)$ar['status'];
-        $isApp = in_array($st, ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
-        $ar['coupon_applied'] = $isApp;
-        if (!$isApp) {
-            $ar['discount_amount'] = 0.0;
-            $ar['final_payable_snapshot'] = (float)$ar['original_total_fee'];
-        }
-        $ar['application_status'] = $st;
-        $ar['redemption_status'] = $st === 'Redeemed'
-            ? 'Redeemed'
-            : (in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
-        $ar['revoke_reason_clean'] = CouponHelper::formatCleanReason($ar['revoke_reason'] ?? null);
-        $ar['reversal_reason_clean'] = CouponHelper::formatCleanReason($ar['reversal_reason'] ?? null);
-        $assignments[] = $ar;
+        $assignments[] = CouponHelper::reconcileOfferSnapshot($pdo, $ar, false);
     }
 
     $totAssigned = 0;

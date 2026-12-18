@@ -266,10 +266,13 @@ $canManageStudentInfo = !Auth::isReadOnlyRole($user) && Auth::hasAnyPermission($
 $canVerifyStudentInfo = !Auth::isReadOnlyRole($user) && Auth::hasAnyPermission($user, ['student_info.verify', 'enrolments.edit']);
 $studentInfoBundle = StudentPortalHelper::getAdminStudentInfoBundle($pdo, $id, $enrolment, $canManageStudentInfo);
 
-$canViewCoupons = Auth::hasAnyPermission($user, ['coupons.view', 'coupons.assign', 'coupons.manage', 'fees.view']);
+$canViewCoupons = Auth::hasAnyPermission($user, ['coupons.view', 'coupons.assign', 'coupons.manage', 'coupons.revoke', 'fees.view']);
 $canAssignCoupons = Auth::hasPermission($user, 'coupons.assign') && !Auth::isReadOnlyRole($user);
 $canCreateCoupons = Auth::hasPermission($user, 'coupons.create') && !Auth::isReadOnlyRole($user);
 $canManageCoupons = Auth::hasPermission($user, 'coupons.manage') && !Auth::isReadOnlyRole($user);
+$canRevokeOffers = Auth::hasAnyPermission($user, ['coupons.revoke', 'coupons.manage', 'coupons.assign']) && !Auth::isReadOnlyRole($user);
+$canReverseRedeemed = Auth::hasAnyPermission($user, ['coupons.revoke', 'coupons.manage', 'fees.discounts']) && !Auth::isReadOnlyRole($user);
+$canReverseWithPayments = (Auth::hasAnyPermission($user, ['fees.discounts', 'fees.configure']) || ($user['role_slug'] ?? '') === 'super_admin') && !Auth::isReadOnlyRole($user);
 
 $offerBundle = [
     'assignments' => [],
@@ -278,6 +281,7 @@ $offerBundle = [
     'referral_attribution' => null,
 ];
 if (CouponHelper::tablesReady($pdo)) {
+    CouponHelper::ensureManualWorkflowSchema($pdo);
     $rawBundle = CouponHelper::getEnrolmentOfferBundle($pdo, $id, $enquiryId > 0 ? $enquiryId : null);
     $offerBundle['referral_attribution'] = $rawBundle['referral_attribution'];
     if ($canViewCoupons) {
@@ -322,6 +326,9 @@ Response::ok([
         'can_assign_coupons' => $canAssignCoupons,
         'can_create_coupons' => $canCreateCoupons,
         'can_manage_coupons' => $canManageCoupons,
+        'can_revoke_offers' => $canRevokeOffers,
+        'can_reverse_redeemed' => $canReverseRedeemed,
+        'can_reverse_with_payments' => $canReverseWithPayments,
     ],
 ]);
 } catch (\PDOException $e) {

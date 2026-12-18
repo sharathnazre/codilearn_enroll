@@ -932,8 +932,18 @@ export const api = {
       method: 'POST',
       body: { action: 'preview_discount', ...payload },
     }),
+  previewInvitationReversal: (invitation_id: number) =>
+    request<{ impact: import('../types/crm').RedemptionReversalImpact }>('coupons/invitations.php', {
+      method: 'POST',
+      body: { action: 'reversal_preview', invitation_id },
+    }),
+  previewAssignmentReversal: (enrolment_id: number, assignment_id: number) =>
+    request<{ impact: import('../types/crm').RedemptionReversalImpact }>('coupons/assign.php', {
+      method: 'POST',
+      body: { action: 'reversal_preview', enrolment_id, assignment_id },
+    }),
   assignCouponToEnrolment: (payload: {
-    action: 'assign' | 'revoke' | 'reverse_redeemed' | 'notify_email' | 'log_whatsapp';
+    action: 'assign' | 'revoke' | 'reversal_preview' | 'reverse_redeemed' | 'notify_email' | 'log_whatsapp';
     enrolment_id: number;
     assignment_id?: number;
     coupon_id?: number;
@@ -942,6 +952,7 @@ export const api = {
     send_offer_email?: boolean;
     portal_link?: string;
     reason?: string;
+    confirm_reversal?: boolean;
   } & Record<string, any>) =>
     request<any>('coupons/assign.php', { method: 'POST', body: payload }),
   listReferrals: (query: Record<string, any> = {}) =>

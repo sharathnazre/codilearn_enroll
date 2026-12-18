@@ -1473,6 +1473,44 @@ final class Migrations
             }
         );
 
+        // Step 18: Redeemed Coupon Reversal Support, Snapshot Integrity Repair (fix 1.00 snapshots) & coupons.revoke permission
+        $report[] = self::runStep(
+            $pdo,
+            'v2026_12_18_0018',
+            'Repair 1.00 final payable snapshots across coupon assignments/invitations and seed coupons.revoke permission',
+            static function (PDO $db): void {
+                $migrationPath = dirname(__DIR__) . '/database/migrations/2026_12_18_redeemed_coupon_reversal_and_fee_repair.sql';
+                if (is_file($migrationPath)) {
+                    $sql = (string)file_get_contents($migrationPath);
+                    $lines = preg_split('/\R/', $sql) ?: [];
+                    $buffer = '';
+                    foreach ($lines as $line) {
+                        $trimmed = trim($line);
+                        if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                            continue;
+                        }
+                        $buffer .= $line . "\n";
+                        if (str_ends_with($trimmed, ';')) {
+                            $stmtSql = trim($buffer);
+                            $buffer = '';
+                            if ($stmtSql !== '') {
+                                $db->exec($stmtSql);
+                            }
+                        }
+                    }
+                    if (trim($buffer) !== '') {
+                        $db->exec(trim($buffer));
+                    }
+                }
+
+                // Authoritative recalculation across existing student fee accounts and sync any 1.00 enrolment/assignment snapshots
+                $sfIds = $db->query("SELECT id FROM crm_student_fees ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN);
+                foreach ($sfIds as $sfId) {
+                    FeeHelper::recalculateStudentFee($db, (int)$sfId);
+                }
+            }
+        );
+
         return $report;
     }
 

@@ -13,6 +13,7 @@ use App\Validator;
 
 Security::requireMethod(['GET', 'POST']);
 $pdo = crm_db();
+CouponHelper::ensureManualWorkflowSchema($pdo);
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
     $user = Auth::requireAnyPermission($pdo, ['coupons.view', 'coupons.assign', 'coupons.manage', 'coupons.reports']);
@@ -78,12 +79,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
             $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
             $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
             $ir['otp_verified'] = !empty($ir['otp_verified_at']);
-            $isAppliedHist = in_array((string)$ir['status'], CouponHelper::APPLIED_STATUSES, true) || !empty($ir['discount_applied']);
-            $ir['coupon_applied'] = $isAppliedHist;
-            if (!$isAppliedHist) {
-                $ir['discount_amount_snapshot'] = 0.0;
-                $ir['final_payable_snapshot'] = (float)$ir['original_fee_snapshot'];
-            }
+            $ir = CouponHelper::reconcileOfferSnapshot($pdo, $ir, true);
             unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);
             $histInvs[] = $ir;
         }
@@ -168,15 +164,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $row['application_url'] = $appUrl;
         $row['otp_verified'] = !empty($row['otp_verified_at']);
         $row['require_otp'] = !empty($row['require_otp']);
-        $isAppliedRow = in_array((string)$row['status'], CouponHelper::APPLIED_STATUSES, true)
-            && !in_array((string)$row['status'], ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true);
-        $row['coupon_applied'] = $isAppliedRow;
-        if (!$isAppliedRow) {
-            $row['discount_amount_snapshot'] = 0.0;
-            $row['final_payable_snapshot'] = (float)$row['original_fee_snapshot'];
-        }
-        $row['revoke_reason_clean'] = CouponHelper::formatCleanReason($row['revoke_reason'] ?? null);
-        $row['reversal_reason_clean'] = CouponHelper::formatCleanReason($row['reversal_reason'] ?? null);
+        $row = CouponHelper::reconcileOfferSnapshot($pdo, $row, true);
         $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $row, $rawTok);
         $row['whatsapp_message'] = $waTpl['body'];
         unset($row['token_hash'], $row['token_ciphertext'], $row['otp_hash']);
@@ -569,7 +557,9 @@ if ($action === 'revoke_link') {
             $pdo->rollBack();
         }
         if ($e instanceof \RuntimeException) {
-            Response::error($e->getMessage(), 422);
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [403, 404, 409, 422], true) ? $code : 422;
+            Response::error($e->getMessage(), $httpCode);
         }
         throw $e;
     }
@@ -578,6 +568,52 @@ if ($action === 'revoke_link') {
         'already_revoked' => !empty($revRes['already_revoked']),
         'fee_summary' => $revRes['fee_summary'] ?? null,
     ], !empty($revRes['already_revoked']) ? 'Application link is already revoked.' : 'Application link and linked offer revoked cleanly.');
+}
+
+if ($action === 'reversal_preview') {
+    Auth::requireAnyPermission($pdo, ['coupons.revoke', 'coupons.manage', 'fees.discounts']);
+    try {
+        $impact = CouponHelper::inspectRedemptionReversalImpact($pdo, null, $invitationId, 0, $user);
+    } catch (\RuntimeException $e) {
+        $code = (int)$e->getCode();
+        Response::error($e->getMessage(), in_array($code, [403, 404, 409, 422], true) ? $code : 422);
+    }
+    Response::ok(['impact' => $impact]);
+}
+
+if ($action === 'reverse_redeemed') {
+    Auth::requireAnyPermission($pdo, ['coupons.revoke', 'coupons.manage', 'fees.discounts']);
+    $confirmReversal = !empty($body['confirm_reversal']);
+    $allowPaymentDependent = Auth::hasAnyPermission($user, ['fees.discounts', 'fees.configure']) || ($user['role_slug'] ?? '') === 'super_admin';
+
+    $pdo->beginTransaction();
+    try {
+        $revRes = CouponHelper::reverseRedeemedInvitationInTx(
+            $pdo,
+            $invitationId,
+            (int)$user['id'],
+            (string)($body['reason'] ?? ''),
+            $allowPaymentDependent,
+            $confirmReversal
+        );
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($e instanceof \RuntimeException) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [403, 404, 409, 422], true) ? $code : 422;
+            Response::error($e->getMessage(), $httpCode);
+        }
+        throw $e;
+    }
+
+    Response::ok([
+        'reversed' => true,
+        'impact' => $revRes['impact'] ?? null,
+        'fee_summary' => $revRes['fee_summary'] ?? null,
+    ], 'Redeemed coupon invitation reversed, usage count updated, and student fee balance recalculated.');
 }
 
 if ($action === 'regenerate_link') {

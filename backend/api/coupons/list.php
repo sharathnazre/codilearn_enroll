@@ -251,20 +251,7 @@ if (!$forEnrolment) {
          LIMIT 100"
     )->fetchAll();
     foreach ($rawAssignments as $ar) {
-        $st = (string)$ar['status'];
-        $isApplied = in_array($st, ['Applied', 'Accepted', 'Pending Enrolment', 'Redeemed'], true);
-        $ar['coupon_applied'] = $isApplied;
-        if (!$isApplied) {
-            $ar['discount_amount'] = 0.0;
-            $ar['final_payable_snapshot'] = (float)$ar['original_total_fee'];
-        }
-        $ar['application_status'] = $st;
-        $ar['redemption_status'] = $st === 'Redeemed'
-            ? 'Redeemed'
-            : (in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
-        $ar['revoke_reason_clean'] = CouponHelper::formatCleanReason($ar['revoke_reason'] ?? null);
-        $ar['reversal_reason_clean'] = CouponHelper::formatCleanReason($ar['reversal_reason'] ?? null);
-        $recentAssignments[] = $ar;
+        $recentAssignments[] = CouponHelper::reconcileOfferSnapshot($pdo, $ar, false);
     }
 
     if ($hasInvTable) {
@@ -288,23 +275,11 @@ if (!$forEnrolment) {
              LIMIT 100"
         )->fetchAll();
         foreach ($invRows as $ir) {
-            $st = (string)$ir['status'];
-            $isApplied = in_array($st, CouponHelper::APPLIED_STATUSES, true) && !in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true);
             $rawTok = CouponHelper::decryptInvitationToken($ir['token_ciphertext'] ?? null);
             $ir['application_url'] = $rawTok !== null ? CouponHelper::buildApplicationUrl($rawTok) : '';
             $ir['otp_verified'] = !empty($ir['otp_verified_at']);
             $ir['require_otp'] = !empty($ir['require_otp']);
-            $ir['coupon_applied'] = $isApplied;
-            if (!$isApplied) {
-                $ir['discount_amount_snapshot'] = 0.0;
-                $ir['final_payable_snapshot'] = (float)$ir['original_fee_snapshot'];
-            }
-            $ir['application_status'] = $st;
-            $ir['redemption_status'] = $st === 'Redeemed'
-                ? 'Redeemed'
-                : (in_array($st, ['Revoked', 'Reversed', 'Expired', 'Rejected', 'Removed'], true) ? $st : 'Not Redeemed');
-            $ir['revoke_reason_clean'] = CouponHelper::formatCleanReason($ir['revoke_reason'] ?? null);
-            $ir['reversal_reason_clean'] = CouponHelper::formatCleanReason($ir['reversal_reason'] ?? null);
+            $ir = CouponHelper::reconcileOfferSnapshot($pdo, $ir, true);
             $waTpl = CouponHelper::renderLifecycleTemplate($pdo, 'link_shared', 'WhatsApp', $ir, $rawTok);
             $ir['whatsapp_message'] = $waTpl['body'];
             unset($ir['token_hash'], $ir['token_ciphertext'], $ir['otp_hash']);

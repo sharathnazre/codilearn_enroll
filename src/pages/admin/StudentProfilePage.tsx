@@ -58,6 +58,7 @@ import {
   StudentInfoPortalSection,
   getStudentInfoStatusBadgeClass,
 } from '../../components/StudentInfoPortalSection';
+import { ReverseRedeemedCouponModal } from '../../components/ReverseRedeemedCouponModal';
 
 interface StudentProfilePageProps {
   enrolmentId: number;
@@ -222,7 +223,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const [inlineOfferTerms, setInlineOfferTerms] = useState('');
   const [savingAssignOffer, setSavingAssignOffer] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<CouponAssignment | null>(null);
-  const [revokeActionMode, setRevokeActionMode] = useState<'revoke' | 'reverse_redeemed'>('revoke');
+  const [reverseRedeemedTarget, setReverseRedeemedTarget] = useState<CouponAssignment | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revokingOffer, setRevokingOffer] = useState(false);
@@ -397,8 +398,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
   const handleRevokeOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!en || !revokeTarget) return;
-    const label = revokeActionMode === 'reverse_redeemed' ? 'Reversal reason' : 'Revocation reason';
-    const check = validateModerationReason(revokeReason, label);
+    const check = validateModerationReason(revokeReason, 'Revocation reason');
     if (!check.valid) {
       setRevokeError(check.error);
       return;
@@ -407,31 +407,20 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
     setRevokingOffer(true);
     try {
       await api.assignCouponToEnrolment({
-        action: revokeActionMode,
+        action: 'revoke',
         enrolment_id: en.id,
         assignment_id: revokeTarget.id,
         reason: check.reason,
       });
-      toast(
-        'success',
-        revokeActionMode === 'reverse_redeemed' ? 'Redemption Reversed' : 'Offer Revoked',
-        revokeActionMode === 'reverse_redeemed'
-          ? 'Redeemed coupon reversed, usage quota restored, and student fee recalculated.'
-          : 'Coupon assignment revoked and any unredeemed adjustment cleared.'
-      );
+      toast('success', 'Offer Revoked', 'Coupon assignment revoked and any unredeemed adjustment cleared.');
       setRevokeTarget(null);
       setRevokeReason('');
       setRevokeError(null);
       loadProfile();
     } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : revokeActionMode === 'reverse_redeemed'
-          ? 'Could not reverse coupon redemption.'
-          : 'Could not revoke coupon offer.';
+      const msg = err instanceof ApiError ? err.message : 'Could not revoke coupon offer.';
       setRevokeError(msg);
-      toast('error', revokeActionMode === 'reverse_redeemed' ? 'Reversal Failed' : 'Revoke Failed', msg);
+      toast('error', 'Revoke Failed', msg);
     } finally {
       setRevokingOffer(false);
     }
@@ -1281,10 +1270,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     const waText = `Hello ${en.full_name}, we have assigned coupon code ${offer.coupon_code_snapshot} (${offer.coupon_name_snapshot}) to your admission account. Enter this code on your student portal and click Apply Coupon to calculate your discounted payable fee.${portalLink ? ` Open your portal: ${portalLink}` : ''}`;
                     const waUrl = en.mobile_number ? buildWhatsAppUrl(en.mobile_number, waText) : '#';
                     const canRevoke =
-                      ctx.can_assign_coupons &&
+                      (ctx.can_revoke_offers ?? (ctx.can_assign_coupons || ctx.can_manage_coupons)) &&
                       !['Redeemed', 'Revoked', 'Reversed', 'Expired'].includes(offer.status);
                     const canReverseRedeemed =
-                      (ctx.can_manage_coupons || ctx.can_assign_coupons) && offer.status === 'Redeemed';
+                      (ctx.can_reverse_redeemed ?? (ctx.can_manage_coupons || ctx.can_manage_discounts)) &&
+                      offer.status === 'Redeemed';
                     return (
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1295,7 +1285,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                               </span>
                               <span className="text-sm font-bold text-slate-900 dark:text-white">{offer.coupon_name_snapshot}</span>
                               <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                                {offer.status}
+                                {offer.application_status || (offer.status === 'Reversed' ? 'Redemption Reversed' : offer.status)}
                               </span>
                               <span
                                 className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
@@ -1307,7 +1297,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                 {isApplied ? 'Coupon Applied' : 'Assigned Only (Not Applied)'}
                               </span>
                               <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                                Redemption: {offer.redemption_status || (offer.status === 'Redeemed' ? 'Redeemed' : offer.status === 'Reversed' ? 'Reversed' : 'Not Redeemed')}
+                                Redemption: {offer.redemption_status || (offer.status === 'Redeemed' ? 'Redeemed' : offer.status === 'Reversed' ? 'Redemption Reversed' : 'Not Redeemed')}
                               </span>
                             </div>
                             <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -1367,7 +1357,6 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                     type="button"
                                     onClick={() => {
                                       setRevokeTarget(offer);
-                                      setRevokeActionMode('revoke');
                                       setRevokeReason('');
                                       setRevokeError(null);
                                     }}
@@ -1379,15 +1368,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                 {canReverseRedeemed && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setRevokeTarget(offer);
-                                      setRevokeActionMode('reverse_redeemed');
-                                      setRevokeReason('');
-                                      setRevokeError(null);
-                                    }}
-                                    className="rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800 dark:text-rose-300"
+                                    onClick={() => setReverseRedeemedTarget(offer)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800 dark:text-rose-300"
                                   >
-                                    Reverse Redemption
+                                    <RotateCcw className="h-3.5 w-3.5" /> Reverse Redemption
                                   </button>
                                 )}
                               </>
@@ -1458,12 +1442,12 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                                       className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                                         ev.status === 'Redeemed' || ev.status === 'Applied'
                                           ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                          : ev.status === 'Revoked' || ev.status === 'Reversed' || ev.status === 'Rejected'
+                                          : ['Revoked', 'Reversed', 'Redemption Reversed', 'Rejected'].includes(ev.status)
                                           ? 'border-rose-200 bg-rose-50 text-rose-700'
                                           : 'border-slate-200 bg-slate-50 text-slate-700'
                                       }`}
                                     >
-                                      {ev.status}
+                                      {ev.status === 'Reversed' ? 'Redemption Reversed' : ev.status}
                                     </span>
                                     <span>
                                       {ev.actor_name ? `${ev.actor_name} · ` : ''}
@@ -3229,24 +3213,20 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
         </div>
       )}
 
-      {/* REVOKE / REVERSE REDEMPTION OFFER MODAL */}
+      {/* REVOKE UNREDEEMED OFFER MODAL */}
       {revokeTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {revokeActionMode === 'reverse_redeemed'
-                ? `Reverse Redeemed Coupon ${revokeTarget.coupon_code_snapshot}`
-                : `Revoke Offer ${revokeTarget.coupon_code_snapshot}`}
+              Revoke Offer {revokeTarget.coupon_code_snapshot}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              {revokeActionMode === 'reverse_redeemed'
-                ? 'Reversing removes this redeemed coupon from the student fee account, restores coupon usage quota, recalculates remaining balance and unpaid installments, and keeps any valid scholarship intact.'
-                : 'Revoking withdraws this assigned coupon from the student portal, blocks future apply/redemption, and clears any unredeemed coupon adjustment.'}
+              Revoking withdraws this assigned coupon from the student portal, blocks future apply/redemption, and clears any unredeemed coupon adjustment.
             </p>
             <form onSubmit={handleRevokeOffer} className="mt-4 space-y-3 text-xs">
               <div>
                 <label className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-                  {revokeActionMode === 'reverse_redeemed' ? 'Reversal Reason *' : 'Revocation Reason *'}
+                  Revocation Reason *
                 </label>
                 <textarea
                   rows={2}
@@ -3256,11 +3236,7 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                     setRevokeReason(e.target.value);
                     if (revokeError) setRevokeError(null);
                   }}
-                  placeholder={
-                    revokeActionMode === 'reverse_redeemed'
-                      ? 'Provide a clear audit reason (min 5 characters)...'
-                      : 'Provide a clear revocation reason (min 5 characters)...'
-                  }
+                  placeholder="Provide a clear revocation reason (min 5 characters)..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                 />
                 {revokeError && <p className="mt-1 text-[11px] font-medium text-rose-600">{revokeError}</p>}
@@ -3281,17 +3257,31 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({ enrolmen
                   disabled={revokingOffer}
                   className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50"
                 >
-                  {revokingOffer
-                    ? 'Processing...'
-                    : revokeActionMode === 'reverse_redeemed'
-                    ? 'Confirm Reversal'
-                    : 'Confirm Revoke'}
+                  {revokingOffer ? 'Processing...' : 'Confirm Revoke'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* CONTROLLED REDEEMED COUPON REVERSAL MODAL */}
+      <ReverseRedeemedCouponModal
+        isOpen={Boolean(reverseRedeemedTarget)}
+        assignmentId={reverseRedeemedTarget?.id}
+        enrolmentId={en?.id}
+        couponCodeFallback={reverseRedeemedTarget?.coupon_code_snapshot}
+        studentNameFallback={en?.full_name}
+        onClose={() => setReverseRedeemedTarget(null)}
+        onSuccess={(msg) => {
+          toast(
+            'success',
+            'Redemption Reversed',
+            msg || 'Redeemed coupon reversed, usage quota updated, and student fee recalculated.'
+          );
+          loadProfile();
+        }}
+      />
 
       {/* EDIT SCHOLARSHIP / DISCOUNT MODAL */}
       {editingAdj && (

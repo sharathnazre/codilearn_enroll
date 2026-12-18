@@ -16,6 +16,7 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Share2,
@@ -49,6 +50,7 @@ import {
   validateModerationReason,
 } from '../../utils/validation';
 import { buildWhatsAppUrl } from '../../utils/crmHelpers';
+import { ReverseRedeemedCouponModal } from '../../components/ReverseRedeemedCouponModal';
 
 function getMasterStatusClass(status: string): string {
   switch (status) {
@@ -122,6 +124,12 @@ export const CouponsReferralsPage: React.FC = () => {
   const canCreateCoupon = hasPermission('coupons.create') && !isReadOnly;
   const canManageCoupon = hasPermission('coupons.manage') && !isReadOnly;
   const canAssignCoupon = hasPermission('coupons.assign') && !isReadOnly;
+  const canRevokeCoupon =
+    (hasPermission('coupons.revoke') || hasPermission('coupons.manage') || hasPermission('coupons.assign')) &&
+    !isReadOnly;
+  const canReverseRedeemed =
+    (hasPermission('coupons.revoke') || hasPermission('coupons.manage') || hasPermission('fees.discounts')) &&
+    !isReadOnly;
   const canViewReferrals =
     hasPermission('referrals.view') ||
     hasPermission('referrals.manage') ||
@@ -211,15 +219,14 @@ export const CouponsReferralsPage: React.FC = () => {
     audit_logs: any[];
   } | null>(null);
 
-  // Confirmation modal (Disable Coupon, Disable Referral, Revoke Link, Regenerate Link, Revoke/Reverse Assignment)
+  // Confirmation modal (Disable Coupon, Disable Referral, Revoke Link, Regenerate Link, Revoke Assignment)
   const [confirmModal, setConfirmModal] = useState<{
     type:
       | 'toggle_coupon'
       | 'toggle_referral'
       | 'revoke_invitation'
       | 'regenerate_invitation'
-      | 'revoke_assignment'
-      | 'reverse_redeemed_assignment';
+      | 'revoke_assignment';
     id: number;
     enrolmentId?: number;
     title: string;
@@ -227,6 +234,13 @@ export const CouponsReferralsPage: React.FC = () => {
     nextStatus?: string;
     confirmLabel: string;
     danger?: boolean;
+  } | null>(null);
+  const [reverseRedeemedTarget, setReverseRedeemedTarget] = useState<{
+    assignmentId?: number;
+    invitationId?: number;
+    enrolmentId?: number;
+    couponCode: string;
+    studentName?: string;
   } | null>(null);
   const [confirmReason, setConfirmReason] = useState('');
   const [confirmReasonError, setConfirmReasonError] = useState<string | null>(null);
@@ -679,14 +693,8 @@ export const CouponsReferralsPage: React.FC = () => {
 
   const handleExecuteConfirmedAction = async () => {
     if (!confirmModal) return;
-    if (
-      confirmModal.type === 'revoke_invitation' ||
-      confirmModal.type === 'revoke_assignment' ||
-      confirmModal.type === 'reverse_redeemed_assignment'
-    ) {
-      const label =
-        confirmModal.type === 'reverse_redeemed_assignment' ? 'Reversal reason' : 'Revocation reason';
-      const check = validateModerationReason(confirmReason, label);
+    if (confirmModal.type === 'revoke_invitation' || confirmModal.type === 'revoke_assignment') {
+      const check = validateModerationReason(confirmReason, 'Revocation reason');
       if (!check.valid) {
         setConfirmReasonError(check.error);
         return;
@@ -723,15 +731,6 @@ export const CouponsReferralsPage: React.FC = () => {
           reason: confirmReason.trim(),
         });
         toast('success', 'Offer Revoked', 'Coupon assignment revoked and any unredeemed discount cleared.');
-        loadCoupons();
-      } else if (confirmModal.type === 'reverse_redeemed_assignment' && confirmModal.enrolmentId) {
-        await api.assignCouponToEnrolment({
-          action: 'reverse_redeemed',
-          enrolment_id: confirmModal.enrolmentId,
-          assignment_id: confirmModal.id,
-          reason: confirmReason.trim(),
-        });
-        toast('success', 'Redemption Reversed', 'Redeemed coupon reversed and student fee account recalculated.');
         loadCoupons();
       }
       setConfirmModal(null);
@@ -1573,7 +1572,7 @@ export const CouponsReferralsPage: React.FC = () => {
                                 <RefreshCw className="h-3 w-3" />
                               </button>
                             )}
-                            {(canAssignCoupon || canManageCoupon) &&
+                            {canRevokeCoupon &&
                               !['Redeemed', 'Revoked', 'Reversed'].includes(inv.status) && (
                               <button
                                 type="button"
@@ -1593,6 +1592,23 @@ export const CouponsReferralsPage: React.FC = () => {
                                 title="Revoke application link"
                               >
                                 <ShieldAlert className="h-3 w-3" />
+                              </button>
+                            )}
+                            {canReverseRedeemed && inv.status === 'Redeemed' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReverseRedeemedTarget({
+                                    invitationId: inv.id,
+                                    enrolmentId: inv.enrolment_id || undefined,
+                                    couponCode: inv.coupon_code_snapshot,
+                                    studentName: inv.student_name,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                                title="Reverse redeemed coupon"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Reverse
                               </button>
                             )}
                           </td>
@@ -1641,10 +1657,10 @@ export const CouponsReferralsPage: React.FC = () => {
                       const cleanRevoke = a.revoke_reason_clean ?? cleanModerationReasonDisplay(a.revoke_reason);
                       const cleanReversal = a.reversal_reason_clean ?? cleanModerationReasonDisplay(a.reversal_reason);
                       const canRevoke =
-                        (canAssignCoupon || canManageCoupon) &&
+                        canRevokeCoupon &&
                         !['Redeemed', 'Revoked', 'Reversed', 'Expired'].includes(a.status);
                       const canReverse =
-                        (canManageCoupon || canAssignCoupon) && a.status === 'Redeemed';
+                        canReverseRedeemed && a.status === 'Redeemed';
                       return (
                         <tr key={a.id}>
                           <td className="py-2.5">
@@ -1695,11 +1711,11 @@ export const CouponsReferralsPage: React.FC = () => {
                           </td>
                           <td className="py-2.5">
                             <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${getAssignmentStatusClass(a.status)}`}>
-                              {a.application_status || a.status}
+                              {a.application_status || (a.status === 'Reversed' ? 'Redemption Reversed' : a.status)}
                             </span>
                           </td>
                           <td className="py-2.5 text-slate-600 dark:text-slate-300">
-                            {a.redemption_status || (a.status === 'Redeemed' ? 'Redeemed' : a.status === 'Reversed' ? 'Reversed' : 'Not Redeemed')}
+                            {a.redemption_status || (a.status === 'Redeemed' ? 'Redeemed' : a.status === 'Reversed' ? 'Redemption Reversed' : 'Not Redeemed')}
                           </td>
                           <td className="py-2.5 text-slate-500">{formatDateTime(a.assigned_at)}</td>
                           <td className="py-2.5 text-right whitespace-nowrap">
@@ -1727,22 +1743,17 @@ export const CouponsReferralsPage: React.FC = () => {
                             {canReverse && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setConfirmReason('');
-                                  setConfirmReasonError(null);
-                                  setConfirmModal({
-                                    type: 'reverse_redeemed_assignment',
-                                    id: a.id,
+                                onClick={() =>
+                                  setReverseRedeemedTarget({
+                                    assignmentId: a.id,
                                     enrolmentId: a.enrolment_id,
-                                    title: `Reverse Redeemed ${a.coupon_code_snapshot}?`,
-                                    message: `Reversing removes this redeemed discount from ${a.student_name || 'the student'}'s fee ledger, restores coupon quota, and recalculates balance/installments.`,
-                                    confirmLabel: 'Confirm Reversal',
-                                    danger: true,
-                                  });
-                                }}
-                                className="rounded border border-rose-300 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                                    couponCode: a.coupon_code_snapshot,
+                                    studentName: a.student_name,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
                               >
-                                Reverse
+                                <RotateCcw className="h-3 w-3" /> Reverse
                               </button>
                             )}
                           </td>
@@ -3352,24 +3363,16 @@ export const CouponsReferralsPage: React.FC = () => {
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">{confirmModal.title}</h2>
             <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">{confirmModal.message}</p>
-            {(confirmModal.type === 'revoke_invitation' ||
-              confirmModal.type === 'revoke_assignment' ||
-              confirmModal.type === 'reverse_redeemed_assignment') && (
+            {(confirmModal.type === 'revoke_invitation' || confirmModal.type === 'revoke_assignment') && (
               <div className="mt-3">
-                <label className="block text-xs font-medium mb-1">
-                  {confirmModal.type === 'reverse_redeemed_assignment' ? 'Reversal Reason *' : 'Revocation Reason *'}
-                </label>
+                <label className="block text-xs font-medium mb-1">Revocation Reason *</label>
                 <input
                   value={confirmReason}
                   onChange={(e) => {
                     setConfirmReason(e.target.value);
                     if (confirmReasonError) setConfirmReasonError(null);
                   }}
-                  placeholder={
-                    confirmModal.type === 'reverse_redeemed_assignment'
-                      ? 'Clear audit reason for reversing redemption (min 5 chars)...'
-                      : 'Clear audit reason for revoking offer (min 5 chars)...'
-                  }
+                  placeholder="Clear audit reason for revoking offer (min 5 chars)..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
                 {confirmReasonError && (
@@ -3402,6 +3405,28 @@ export const CouponsReferralsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Controlled Redeemed Coupon Reversal Modal */}
+      <ReverseRedeemedCouponModal
+        isOpen={Boolean(reverseRedeemedTarget)}
+        assignmentId={reverseRedeemedTarget?.assignmentId}
+        invitationId={reverseRedeemedTarget?.invitationId}
+        enrolmentId={reverseRedeemedTarget?.enrolmentId}
+        couponCodeFallback={reverseRedeemedTarget?.couponCode}
+        studentNameFallback={reverseRedeemedTarget?.studentName}
+        onClose={() => setReverseRedeemedTarget(null)}
+        onSuccess={(msg) => {
+          toast(
+            'success',
+            'Redemption Reversed',
+            msg || 'Redeemed coupon reversed, usage quota updated, and student fee recalculated.'
+          );
+          loadCoupons();
+          if (canViewReferrals) {
+            loadReferrals();
+          }
+        }}
+      />
     </AdminLayout>
   );
 };

@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Send,
   ShieldAlert,
@@ -50,6 +51,7 @@ import {
   getPriorityBadgeClass,
   interpolateTemplate,
 } from '../../utils/crmHelpers';
+import { ReverseRedeemedCouponModal } from '../../components/ReverseRedeemedCouponModal';
 
 interface EnquiryDetailPageProps {
   enquiryId: number;
@@ -62,9 +64,15 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
     hasPermission('coupons.view') || hasPermission('coupons.assign') || hasPermission('coupons.manage');
   const canAssignOffer = hasPermission('coupons.assign') && !isReadOnly;
   const canCreateCoupon = hasPermission('coupons.create') && !isReadOnly;
-  const canRevokeOffer = (hasPermission('coupons.manage') || hasPermission('coupons.assign')) && !isReadOnly;
-
   const [enquiry, setEnquiry] = useState<EnquiryDetail | null>(null);
+  const canRevokeOffer =
+    (enquiry?.permissions_context?.can_revoke_offers ??
+      (hasPermission('coupons.revoke') || hasPermission('coupons.manage') || hasPermission('coupons.assign'))) &&
+    !isReadOnly;
+  const canReverseRedeemed =
+    (enquiry?.permissions_context?.can_reverse_redeemed ??
+      (hasPermission('coupons.revoke') || hasPermission('coupons.manage') || hasPermission('fees.discounts'))) &&
+    !isReadOnly;
   const [statuses, setStatuses] = useState<EnquiryStatus[]>([]);
   const [counsellors, setCounsellors] = useState<any[]>([]);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
@@ -99,6 +107,7 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
     action: 'revoke_link' | 'regenerate_link';
     inv: CouponInvitation;
   } | null>(null);
+  const [reverseRedeemedInv, setReverseRedeemedInv] = useState<CouponInvitation | null>(null);
   const [revokeReasonInput, setRevokeReasonInput] = useState('');
   const [revokeReasonError, setRevokeReasonError] = useState<string | null>(null);
 
@@ -930,7 +939,11 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                 ) : (
                   <div className="mt-4 space-y-3">
                     {(enquiry.coupon_invitations || []).map((inv) => {
-                      const isTerminal = inv.status === 'Redeemed' || inv.status === 'Revoked' || inv.status === 'Expired';
+                      const isTerminal =
+                        inv.status === 'Redeemed' ||
+                        inv.status === 'Revoked' ||
+                        inv.status === 'Reversed' ||
+                        inv.status === 'Expired';
                       const canShare = !isTerminal && Boolean(inv.application_url);
                       const isApplied = Boolean(
                         inv.coupon_applied ??
@@ -1093,6 +1106,16 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
                                 className="inline-flex items-center gap-1 rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:bg-slate-900 dark:text-red-300"
                               >
                                 <ShieldAlert className="h-3 w-3" /> Revoke
+                              </button>
+                            )}
+                            {canReverseRedeemed && inv.status === 'Redeemed' && (
+                              <button
+                                type="button"
+                                disabled={invBusyId === inv.id}
+                                onClick={() => setReverseRedeemedInv(inv)}
+                                className="inline-flex items-center gap-1 rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900 dark:bg-slate-900 dark:text-rose-300"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Reverse Redemption
                               </button>
                             )}
                           </div>
@@ -1819,6 +1842,23 @@ export const EnquiryDetailPage: React.FC<EnquiryDetailPageProps> = ({ enquiryId 
           </div>
         </div>
       )}
+      {/* Controlled Redeemed Coupon Reversal Modal */}
+      <ReverseRedeemedCouponModal
+        isOpen={Boolean(reverseRedeemedInv)}
+        invitationId={reverseRedeemedInv?.id}
+        enrolmentId={reverseRedeemedInv?.enrolment_id || enquiry?.enrolment?.id || undefined}
+        couponCodeFallback={reverseRedeemedInv?.coupon_code_snapshot}
+        studentNameFallback={reverseRedeemedInv?.student_name || enquiry?.full_name}
+        onClose={() => setReverseRedeemedInv(null)}
+        onSuccess={(msg) => {
+          toast(
+            'success',
+            'Redemption Reversed',
+            msg || 'Redeemed coupon reversed and student fee balance recalculated.'
+          );
+          loadDetail();
+        }}
+      />
     </AdminLayout>
   );
 };

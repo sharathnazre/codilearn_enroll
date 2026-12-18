@@ -149,7 +149,9 @@ if ($action === 'revoke') {
             $pdo->rollBack();
         }
         if ($e instanceof \RuntimeException) {
-            Response::error($e->getMessage(), 422);
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [403, 404, 409, 422], true) ? $code : 422;
+            Response::error($e->getMessage(), $httpCode);
         }
         throw $e;
     }
@@ -162,33 +164,62 @@ if ($action === 'revoke') {
     ], !empty($revRes['already_revoked']) ? 'Offer is already revoked.' : 'Assigned coupon offer revoked and fee balance updated.');
 }
 
-// 3b. Controlled Reversal of an already-Redeemed coupon offer
-if ($action === 'reverse_redeemed') {
-    Auth::requireAnyPermission($pdo, ['coupons.revoke', 'coupons.manage']);
+// 3a. Inspect pre-reversal fee & payment dependency impact for a Redeemed coupon assignment
+if ($action === 'reversal_preview') {
+    Auth::requireAnyPermission($pdo, ['coupons.revoke', 'coupons.manage', 'fees.discounts']);
     $assignmentId = isset($body['assignment_id']) && is_numeric($body['assignment_id']) ? (int)$body['assignment_id'] : 0;
     if ($assignmentId <= 0) {
         Response::error('Valid assignment_id is required.', 422);
     }
+    try {
+        $impact = CouponHelper::inspectRedemptionReversalImpact($pdo, $assignmentId, null, $enrolmentId, $user);
+    } catch (\RuntimeException $e) {
+        $code = (int)$e->getCode();
+        Response::error($e->getMessage(), in_array($code, [403, 404, 409, 422], true) ? $code : 422);
+    }
+    Response::ok(['impact' => $impact]);
+}
+
+// 3b. Controlled Reversal of an already-Redeemed coupon offer
+if ($action === 'reverse_redeemed') {
+    Auth::requireAnyPermission($pdo, ['coupons.revoke', 'coupons.manage', 'fees.discounts']);
+    $assignmentId = isset($body['assignment_id']) && is_numeric($body['assignment_id']) ? (int)$body['assignment_id'] : 0;
+    if ($assignmentId <= 0) {
+        Response::error('Valid assignment_id is required.', 422);
+    }
+    $confirmReversal = !empty($body['confirm_reversal']);
+    $allowPaymentDependent = Auth::hasAnyPermission($user, ['fees.discounts', 'fees.configure']) || ($user['role_slug'] ?? '') === 'super_admin';
 
     $pdo->beginTransaction();
     try {
-        $revRes = CouponHelper::reverseRedeemedAssignmentInTx($pdo, $assignmentId, (int)$user['id'], (string)($body['reason'] ?? ''), $enrolmentId);
+        $revRes = CouponHelper::reverseRedeemedAssignmentInTx(
+            $pdo,
+            $assignmentId,
+            (int)$user['id'],
+            (string)($body['reason'] ?? ''),
+            $enrolmentId,
+            $allowPaymentDependent,
+            $confirmReversal
+        );
         $pdo->commit();
     } catch (\Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
         if ($e instanceof \RuntimeException) {
-            Response::error($e->getMessage(), 422);
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [403, 404, 409, 422], true) ? $code : 422;
+            Response::error($e->getMessage(), $httpCode);
         }
         throw $e;
     }
 
     Response::ok([
         'reversed' => true,
+        'impact' => $revRes['impact'] ?? null,
         'fee_summary' => $revRes['fee_summary'] ?? null,
         'offer_bundle' => CouponHelper::getEnrolmentOfferBundle($pdo, $enrolmentId, !empty($enrolment['enquiry_id']) ? (int)$enrolment['enquiry_id'] : null),
-    ], 'Redeemed coupon reversed, usage count restored, and student fee balance updated.');
+    ], 'Redeemed coupon reversed, usage count updated, and student fee balance recalculated.');
 }
 
 // 4. Assign an existing coupon OR create + assign an Individual coupon to an existing enrolment
